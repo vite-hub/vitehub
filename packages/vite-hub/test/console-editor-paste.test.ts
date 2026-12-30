@@ -20,12 +20,16 @@ function createEditor(active = () => true) {
   return editor
 }
 
+function dispatchHappyDomEvent(editor: Editor, event: unknown) {
+  editor.view.dom.dispatchEvent(event as Event)
+}
+
 function paste(editor: Editor, text: string, rich?: string | File) {
   const clipboardData = new DataTransfer()
   clipboardData.setData("text/plain", text)
   if (typeof rich === "string") clipboardData.setData("text/html", rich)
   else if (rich) clipboardData.items.add(rich)
-  editor.view.dom.dispatchEvent(new ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData }))
+  dispatchHappyDomEvent(editor, new ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData }))
 }
 
 it("replaces a selection with a Comark block in one undo step", async () => {
@@ -67,7 +71,7 @@ it("keeps Markdown literal in code and for paste without formatting", () => {
   paste(editor, "## Code")
   expect(editor.getHTML()).toContain("<code>## Code</code>")
   editor.commands.clearContent()
-  editor.view.dom.dispatchEvent(new KeyboardEvent("keydown", { key: "v", ctrlKey: true, shiftKey: true }))
+  dispatchHappyDomEvent(editor, new KeyboardEvent("keydown", { key: "v", ctrlKey: true, shiftKey: true }))
   paste(editor, "## **Plain**", "<h2>Plain</h2>")
   expect(editor.getHTML()).toContain("<p>## **Plain**</p>")
   expect(verify).not.toHaveBeenCalled()

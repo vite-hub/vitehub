@@ -1,12 +1,13 @@
-import { and, desc, eq, inArray, isNotNull, lt, sql } from "drizzle-orm"
+import { and, desc, eq, isNotNull, lt, sql } from "drizzle-orm"
 
 import { workspaceErrorDiagnostics } from "../error-diagnostics.ts"
 import { workspaceHistorySchema } from "./history-schema.ts"
 
+import type { SQL } from "drizzle-orm"
 import type { RuntimeDrizzleDatabase } from "@vite-hub/database"
 import type { HistoryIndex } from "./history-index.ts"
 
-const { workspaceHistoryWorkspaces: workspaces, workspaceHistoryRefs: refs, workspaceHistoryRevisions: revisions, workspaceHistoryObjects: objects, workspaceHistoryMetadata: metadata } = workspaceHistorySchema
+const { workspaceHistoryWorkspaces: workspaces, workspaceHistoryRefs: refs, workspaceHistoryRevisions: revisions, workspaceHistoryObjects: objects, workspaceHistoryMetadata: metadata, workspaceHistoryPartitions: partitions } = workspaceHistorySchema
 const revisionSummaryColumns = {
   id: revisions.id,
   ref: revisions.ref,
@@ -22,6 +23,18 @@ const revisionSummaryColumns = {
 /** A SQLite, libSQL, or D1 Drizzle database with the tables of `workspaceHistorySchema`. */
 export type SqliteHistoryDatabase = Pick<RuntimeDrizzleDatabase<Record<string, unknown>>, "all" | "batch" | "delete" | "insert" | "run" | "select" | "update" | "values">
 
+function fileChanged(left: SQL, right: SQL) {
+  return sql`(
+    ${left} <> ${right}
+    and (
+      json_extract(${left}, '$.digest') is not json_extract(${right}, '$.digest')
+      or json_extract(${left}, '$.size') is not json_extract(${right}, '$.size')
+      or json_extract(${left}, '$.mediaType') is not json_extract(${right}, '$.mediaType')
+      or json_extract(${left}, '$.metadata') is not json_extract(${right}, '$.metadata')
+    )
+  )`
+}
+
 function activeObject(workspace: string, digest: string | ReturnType<typeof sql>) {
   return sql`${objects.workspace} = ${workspace} and ${objects.size} >= 0
     and ${objects.digest} >= ${digest} and ${objects.digest} < ${digest} || '.'`
@@ -31,11 +44,11 @@ function active(workspace: string) {
   return sql`exists (select 1 from ${workspaces} where ${workspaces.workspace} = ${workspace} and ${workspaces.deleted} = 0)`
 }
 
-function missingTable(error: unknown): boolean {
+function schemaError(error: unknown): unknown {
   for (let value = error; value instanceof Error; value = value.cause) {
-    if (/no such table/i.test(value.message)) return true
+    if (/no such table/i.test(value.message)) return workspaceErrorDiagnostics.WORKSPACE_HISTORY_SCHEMA_MISSING({ cause: error })
   }
-  return false
+  return error
 }
 
 /** Each write is one atomic batch. */
@@ -60,8 +73,33 @@ export function sqliteHistoryIndex(db: SqliteHistoryDatabase): HistoryIndex {
         return currentRows[0]?.workspace ?? legacyRows[0]?.workspace ?? current
       }
       catch (error) {
-        if (missingTable(error)) throw workspaceErrorDiagnostics.WORKSPACE_HISTORY_SCHEMA_MISSING({ cause: error })
-        throw error
+        throw schemaError(error)
+      }
+    },
+
+    async claimPartition(parent, partition, workspace) {
+      try {
+        await db.batch([
+          db.insert(workspaces).values({ workspace }).onConflictDoNothing(),
+          db.insert(partitions).values({ parent, partition, workspace }).onConflictDoNothing(),
+        ])
+        return workspace
+      }
+      catch (error) {
+        throw schemaError(error)
+      }
+    },
+
+    async partitions(parent, options) {
+      const { ref, deleted = false } = options ?? {}
+      try {
+        const rows = await db.select({ partition: partitions.partition }).from(partitions)
+          .innerJoin(workspaces, and(eq(workspaces.workspace, partitions.workspace), deleted ? undefined : eq(workspaces.deleted, false)))
+          .where(and(eq(partitions.parent, parent), ref === undefined ? undefined : sql`exists (select 1 from ${refs} where ${refs.workspace} = ${partitions.workspace} and ${refs.ref} = ${ref} and ${refs.head} is not null)`))
+        return rows.map(row => row.partition)
+      }
+      catch (error) {
+        throw schemaError(error)
       }
     },
 
@@ -117,30 +155,25 @@ export function sqliteHistoryIndex(db: SqliteHistoryDatabase): HistoryIndex {
             and previous.committed = 1
         ), '{}')
       `
-      const pathFilter = path === undefined ? undefined : sql`(
-        exists (
-          select 1
-          from json_each(${revisions.entries}) as current_file
-          left join json_each(${previousEntries}) as previous_file
-            on previous_file.key = current_file.key
-          where (current_file.key = ${path} or substr(current_file.key, 1, length(${path}) + 1) = ${path} || '/')
-            and (
-              previous_file.key is null
-              or json_extract(current_file.value, '$.digest') is not json_extract(previous_file.value, '$.digest')
-              or json_extract(current_file.value, '$.size') is not json_extract(previous_file.value, '$.size')
-              or json_extract(current_file.value, '$.mediaType') is not json_extract(previous_file.value, '$.mediaType')
-              or json_extract(current_file.value, '$.metadata') is not json_extract(previous_file.value, '$.metadata')
-            )
-        )
-        or exists (
-          select 1
-          from json_each(${previousEntries}) as previous_file
-          left join json_each(${revisions.entries}) as current_file
-            on current_file.key = previous_file.key
-          where (previous_file.key = ${path} or substr(previous_file.key, 1, length(${path}) + 1) = ${path} || '/')
-            and current_file.key is null
-        )
-      )`
+      const prefixSize = 8
+      const matchesPath = (key: SQL) => sql`(${key} = ${path} or substr(${key}, 1, length(${path}) + 1) = ${path} || '/')`
+      const pathFilter = path === undefined ? undefined : sql`(exists (
+        select 1
+        from (select key, value from json_each(${revisions.entries}) limit ${prefixSize}) as current_file
+        join (select key, value from json_each(${previousEntries}) limit ${prefixSize}) as parent_file using (key)
+        where ${matchesPath(sql`current_file.key`)}
+          and ${fileChanged(sql`current_file.value`, sql`parent_file.value`)}
+      ) or exists (
+        select 1
+        from (
+          select key, value from json_each(${revisions.entries})
+          union all
+          select key, value from json_each(${previousEntries})
+        ) as file
+        where ${matchesPath(sql`file.key`)}
+        group by file.key
+        having count(*) = 1 or ${fileChanged(sql`min(file.value)`, sql`max(file.value)`)}
+      ))`
       return await db.select(revisionSummaryColumns).from(revisions).where(and(
         eq(revisions.workspace, workspace), eq(revisions.ref, ref), eq(revisions.committed, true),
         before === undefined ? undefined : lt(revisions.sequence, before),
@@ -179,7 +212,7 @@ export function sqliteHistoryIndex(db: SqliteHistoryDatabase): HistoryIndex {
     async objectKeys(workspace, digests) {
       return await db.values<[digest: string, key: string]>(sql`
         select needed.value, ${objects.digest}
-        from json_each(${JSON.stringify(digests)}) as needed join ${objects} on ${activeObject(workspace, sql`needed.value`)}
+        from json_each(${JSON.stringify(digests)}) as needed cross join ${objects} on ${activeObject(workspace, sql`needed.value`)}
       `)
     },
 
@@ -252,7 +285,8 @@ export function sqliteHistoryIndex(db: SqliteHistoryDatabase): HistoryIndex {
     },
 
     async dropMarkedObjects(workspace, keys) {
-      await db.delete(objects).where(and(eq(objects.workspace, workspace), inArray(objects.digest, keys), sql`${objects.size} < 0`))
+      if (!keys.length) return
+      await db.delete(objects).where(and(eq(objects.workspace, workspace), sql`${objects.digest} in (select value from json_each(${JSON.stringify(keys)}))`, sql`${objects.size} < 0`))
     },
 
     async tombstone(workspace) {

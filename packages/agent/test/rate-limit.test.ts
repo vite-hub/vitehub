@@ -12,6 +12,8 @@ import {
 import { toHttpErrorResponse } from "../src/http-error.ts"
 
 import type { AgentRunMetadata, AgentRuntimeName } from "../src/index.ts"
+import { defineAgent } from "../src/index.ts"
+import { runAgentWithContext } from "../src/internal/agent-run.ts"
 
 const runtime = (options: {
   request?: Request
@@ -43,8 +45,6 @@ function providerError(code: "RATE_LIMIT_LIMITED" | "RATE_LIMIT_UNAVAILABLE", ca
 
 describe("rateLimit capability", () => {
   it.each(["built-in", "custom"])("preserves peek and reset on %s callback limiters", async (kind) => {
-    const { defineAgent } = await import("../src/index.ts")
-    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
     const counter = limiter()
     const { enforcement, rejectedAttempts, scope } = counter.capabilities
     const custom = { ...counter, capabilities: { enforcement, rejectedAttempts, scope } }
@@ -59,8 +59,6 @@ describe("rateLimit capability", () => {
   })
 
   it("rejects before the Agent Invocation when an identity exhausts its limiter", async () => {
-    const { defineAgent } = await import("../src/index.ts")
-    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
     const run = vi.fn((context: { context: { get: (id: string) => unknown } }) => context.context.get("rate-limit"))
     const agent = defineAgent({
       capabilities: [
@@ -96,8 +94,6 @@ describe("rateLimit capability", () => {
   })
 
   it("keeps Agent identity and scope resolution above the portable limiter", async () => {
-    const { defineAgent } = await import("../src/index.ts")
-    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
     const sharedLimiter = limiter()
     const agent = defineAgent({
       capabilities: [
@@ -128,8 +124,6 @@ describe("rateLimit capability", () => {
   })
 
   it("resolves a user's preferred limiter from Agent Invocation Context", async () => {
-    const { defineAgent } = await import("../src/index.ts")
-    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
     const free = limiter(1)
     const pro = limiter(2)
     const agent = defineAgent({
@@ -157,8 +151,6 @@ describe("rateLimit capability", () => {
   })
 
   it("runs callbacks with the Agent decision and resolved limiter", async () => {
-    const { defineAgent } = await import("../src/index.ts")
-    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
     const onAllowed = vi.fn()
     const onDecision = vi.fn()
     const onRejected = vi.fn()
@@ -189,8 +181,6 @@ describe("rateLimit capability", () => {
   })
 
   it("uses only explicitly trusted request headers for IP identity", async () => {
-    const { defineAgent } = await import("../src/index.ts")
-    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
     const request = new Request("https://example.com/api/agent", {
       headers: { "x-forwarded-for": "203.0.113.10, 10.0.0.1" },
     })
@@ -221,8 +211,6 @@ describe("rateLimit capability", () => {
   })
 
   it("gives each anonymous caller its own budget under auto identity", async () => {
-    const { defineAgent } = await import("../src/index.ts")
-    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
     const agent = defineAgent({
       capabilities: [rateLimit({ limiter: limiter(1), trustedIpHeaders: ["cf-connecting-ip"] })],
       driver: { run: context => context.context.get("rate-limit") },
@@ -237,8 +225,6 @@ describe("rateLimit capability", () => {
   })
 
   it("requires stable Agent Run metadata for run identity", async () => {
-    const { defineAgent } = await import("../src/index.ts")
-    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
     const agent = defineAgent({
       capabilities: [
         rateLimit({
@@ -257,8 +243,6 @@ describe("rateLimit capability", () => {
     vi.useFakeTimers()
     try {
       vi.setSystemTime(0)
-      const { defineAgent } = await import("../src/index.ts")
-      const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
       const agent = defineAgent({
         capabilities: [
           rateLimit({
@@ -289,8 +273,6 @@ describe("rateLimit capability", () => {
   })
 
   it("omits retry headers when a provider cannot report reset metadata", async () => {
-    const { defineAgent } = await import("../src/index.ts")
-    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
     const providerLimiter = {
       capabilities: {
         enforcement: "best-effort" as const,
@@ -319,8 +301,6 @@ describe("rateLimit capability", () => {
   })
 
   it("preserves provider unavailability as a service error", async () => {
-    const { defineAgent } = await import("../src/index.ts")
-    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
     const cause = new Error("provider offline")
     const providerLimiter = {
       capabilities: {

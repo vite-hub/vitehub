@@ -3,19 +3,14 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 import { createOperationRegistry } from "@vite-hub/internal/operations"
 
 import { emailOperations } from "../src/operations.ts"
-import { createEmailDevOutboxDriver } from "../src/runtime/outbox.ts"
+import { captureToOutbox } from "./support/drivers.ts"
+import { captureStateSymbol, clearOutboxGlobals } from "./support/env.ts"
 
-import type { EmailDriver, EmailMessage } from "../src/types.ts"
+import type { EmailMessage } from "../src/types.ts"
 
 vi.mock("#vitehub/email/definition", () => ({}))
 
-const outboxState = Symbol.for("vitehub.email.outbox")
-const captureState = Symbol.for("vitehub.email.devCapture")
-
-afterEach(() => {
-  Reflect.deleteProperty(globalThis, outboxState)
-  Reflect.deleteProperty(globalThis, captureState)
-})
+afterEach(clearOutboxGlobals)
 
 const registry = createOperationRegistry([{ operations: emailOperations }])
 const access = { mode: "local", sections: "all" } as const
@@ -34,12 +29,7 @@ const message: EmailMessage = {
   to: "ada@example.com",
 }
 
-async function capture(input: EmailMessage = message): Promise<void> {
-  const driver: EmailDriver = await createEmailDevOutboxDriver({ deliver: false, driver: () => {
-    throw new Error("The provider driver must not be created.")
-  }, provider: "resend", runtimeId: "app" })
-  await driver.send(input, { attempt: 1, driver: driver.name, meta: {} })
-}
+const capture = (input: EmailMessage = message) => captureToOutbox(input, { runtimeId: "app" })
 
 describe("email outbox operations", () => {
   it("lists, shows, and clears the captured messages", async () => {
@@ -66,12 +56,12 @@ describe("email outbox operations", () => {
   })
 
   it("reports a disabled outbox", async () => {
-    Reflect.set(globalThis, captureState, false)
+    Reflect.set(globalThis, captureStateSymbol, false)
     expect(await call("email.outbox-list")).toMatchObject({ failure: { code: "EMAIL_OUTBOX_DISABLED", fix: expect.stringContaining("outbox: false"), status: 409 }, ok: false })
   })
 
   it("reports that build output has no outbox", async () => {
-    Reflect.set(globalThis, captureState, "build")
+    Reflect.set(globalThis, captureStateSymbol, "build")
     const result = await call("email.outbox-list")
     expect(result).toMatchObject({
       failure: { code: "EMAIL_OUTBOX_IN_BUILD", fix: "Run the command against the `vite dev` server. With `driver: 'log'`, check the server log. If you use a provider, check its delivery logs.", why: expect.stringContaining("Build output has no outbox."), status: 409 },

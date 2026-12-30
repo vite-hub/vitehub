@@ -1,9 +1,10 @@
 // @vitest-environment happy-dom
 
-import { Editor, Node } from "@tiptap/core";
+import { Node } from "@tiptap/core";
 import StarterKit from "@tiptap/starter-kit";
-import { afterEach, expect, it } from "vitest";
+import { expect, it } from "vitest";
 import { tiptapAdapter } from "../src/ui-sdk/editor.ts";
+import { createTestEditor } from "./support/stubs.ts";
 
 const Badge = Node.create({
   name: "badge",
@@ -14,12 +15,8 @@ const Badge = Node.create({
   renderHTML: () => ["span", { "data-badge": "" }, 0],
 });
 
-let editor: Editor;
-
-afterEach(() => editor.destroy());
-
 it("reports slash text offsets that match document positions after an inline component", () => {
-  editor = new Editor({ extensions: [StarterKit.configure({ trailingNode: false }), Badge], content: "<p><span data-badge>Demo</span> Before /h2 after</p>" });
+  const editor = createTestEditor({ extensions: [StarterKit.configure({ trailingNode: false }), Badge], content: "<p><span data-badge>Demo</span> Before /h2 after</p>" });
   let slash = 0;
   editor.state.doc.descendants((node, pos) => {
     if (node.isText && node.text!.includes("/h2")) slash = pos + node.text!.indexOf("/h2");

@@ -1,25 +1,19 @@
-import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises"
+import { mkdir, symlink, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { dirname, join, resolve } from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
 
-import { afterEach, describe, expect, it } from "vitest"
+import { describe, expect, it } from "vitest"
 
+import { tempRoot } from "./support/temp-root.ts"
 import { discoverWorkflowDefinitions } from "../src/discovery.ts"
 import { createWorkflowRegistryContents } from "../src/internal/vite-build.ts"
 import { executeWorkflow } from "../src/runtime/execute.ts"
 
 const packageRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..")
-const directories: string[] = []
-
-afterEach(async () => {
-  await Promise.all(directories.splice(0).map(directory => rm(directory, { force: true, recursive: true })))
-})
-
 describe("Workflow registry", () => {
   it("loads a discovered index-only folder as an orchestrator", async () => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-workflow-registry-index-"))
-    directories.push(root)
+    const root = await tempRoot("vitehub-workflow-registry-index-", tmpdir())
     const server = join(root, "server")
     const folder = join(server, "workflows", "approval")
     const registryFile = join(root, "registry.mjs")
@@ -39,8 +33,7 @@ describe("Workflow registry", () => {
   })
 
   it.each(["plain", "agent"] as const)("preserves prototype-like names for %s definitions", async (kind) => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-workflow-registry-name-"))
-    directories.push(root)
+    const root = await tempRoot("vitehub-workflow-registry-name-", tmpdir())
     const registryFile = join(root, "registry.mjs")
     const handler = join(root, "definition.mjs")
     await mkdir(join(root, "node_modules", "@vite-hub"), { recursive: true })

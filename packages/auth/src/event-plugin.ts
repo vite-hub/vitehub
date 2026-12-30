@@ -198,15 +198,15 @@ export function createAuthEventsPlugin(options: AuthEventsConfiguration): Better
             return found
           }
           const storageOnly = ctx.context.options.secondaryStorage && !ctx.context.options.session?.storeSessionInDatabase
-          ctx.context.internalAdapter = {
-            ...adapter,
-            findSession,
-            ...storageOnly ? {
-              deleteSession: (token: string) => deletionContext.run(ctx, () => adapter.deleteSession(token)),
-              deleteSessions: (tokens: string[]) => deletionContext.run(ctx, () => adapter.deleteSessions(tokens)),
-              deleteUserSessions: (userId: string) => deletionContext.run(ctx, () => adapter.deleteUserSessions(userId)),
-            } : {},
+          // SAFETY: Object.create(adapter) inherits every method and property of Better Auth's internalAdapter.
+          const wrappedInternal = Object.create(adapter) as typeof adapter
+          wrappedInternal.findSession = findSession
+          if (storageOnly) {
+            wrappedInternal.deleteSession = (token: string) => deletionContext.run(ctx, () => adapter.deleteSession(token))
+            wrappedInternal.deleteSessions = (tokens: string[]) => deletionContext.run(ctx, () => adapter.deleteSessions(tokens))
+            wrappedInternal.deleteUserSessions = (userId: string) => deletionContext.run(ctx, () => adapter.deleteUserSessions(userId))
           }
+          ctx.context.internalAdapter = wrappedInternal
           if (ctx.path?.startsWith("/two-factor/verify-") && !await getSessionFromCtx(ctx, { disableRefresh: true })) {
             const cookie = ctx.context.createAuthCookie("two_factor")
             const token = await ctx.getSignedCookie(cookie.name, ctx.context.secret)
@@ -218,32 +218,34 @@ export function createAuthEventsPlugin(options: AuthEventsConfiguration): Better
         handler: createAuthMiddleware(async (ctx) => {
           const adapter = ctx.context.adapter
           if (wrappedAdapters.has(adapter)) return
-          await getSessionFromCtx(ctx, { disableRefresh: true })
           async function consentEvent(type: "oauth.consent_granted" | "oauth.consent_revoked", value: unknown) {
             const consent = record(value)
             const userId = identifier(consent.userId)
             const clientId = identifier(consent.clientId)
-            if (userId && clientId) await append(type, userId, ctx, { clientId })
+            if (userId && clientId) {
+              if (!ctx.context.session) await getSessionFromCtx(ctx, { disableRefresh: true })
+              await append(type, userId, ctx, { clientId })
+            }
           }
-          ctx.context.adapter = {
-            ...adapter,
-            async create<T extends Record<string, unknown>, R = T>(input: Parameters<typeof adapter.create<T, R>>[0]) {
-              const result = await adapter.create<T, R>(input)
-              if (input.model === "oauthConsent") await consentEvent("oauth.consent_granted", result)
-              return result
-            },
-            async update<T>(input: Parameters<typeof adapter.update<T>>[0]) {
-              const result = await adapter.update<T>(input)
-              if (input.model === "oauthConsent" && result) await consentEvent("oauth.consent_granted", result)
-              return result
-            },
-            async delete(input) {
-              const consent = input.model === "oauthConsent" ? await adapter.findOne(input) : undefined
-              await adapter.delete(input)
-              if (consent) await consentEvent("oauth.consent_revoked", consent)
-            },
+          // SAFETY: Object.create(adapter) inherits every method and property of Better Auth's database adapter.
+          const wrappedAdapter = Object.create(adapter) as typeof adapter
+          wrappedAdapter.create = async <T extends Record<string, unknown>, R = T>(input: Parameters<typeof adapter.create<T, R>>[0]) => {
+            const result = await adapter.create<T, R>(input)
+            if (input.model === "oauthConsent") await consentEvent("oauth.consent_granted", result)
+            return result
           }
-          wrappedAdapters.add(ctx.context.adapter)
+          wrappedAdapter.update = async <T>(input: Parameters<typeof adapter.update<T>>[0]) => {
+            const result = await adapter.update<T>(input)
+            if (input.model === "oauthConsent" && result) await consentEvent("oauth.consent_granted", result)
+            return result
+          }
+          wrappedAdapter.delete = async (input) => {
+            const consent = input.model === "oauthConsent" ? await adapter.findOne(input) : undefined
+            await adapter.delete(input)
+            if (consent) await consentEvent("oauth.consent_revoked", consent)
+          }
+          ctx.context.adapter = wrappedAdapter
+          wrappedAdapters.add(wrappedAdapter)
         }),
       }],
       after: [{

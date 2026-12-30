@@ -143,7 +143,7 @@ describe("Workflow chat history attachment portability", () => {
   const followUp = createMessage({ id: "follow-up", metadata: { chat: { skippedCount: 1 } }, parts: [{ text: "continue", type: "text" }], role: "user" })
 
   it("hands off a Telegram text follow-up even when one history photo has expired", async () => {
-    const history = createMessage({ id: "history", parts: [photo, { data: new Uint8Array([1, 2, 3]), mediaType: "image/jpeg", type: "image" }, { text: "earlier photos", type: "text" }], role: "user" })
+    const history = createMessage({ id: "history", parts: [photo, { data: new Uint8Array([0, 1, 2, 3, 0]).subarray(1, 4), mediaType: "image/jpeg", type: "image" }, { text: "earlier photos", type: "text" }], role: "user" })
     const queued = createMessage({ id: "queued", parts: [{ text: "and this", type: "text" }], role: "user" })
 
     const portable = await portableAgentWorkflowInput({ context, messages: [history, queued, followUp] }, followUp.id)

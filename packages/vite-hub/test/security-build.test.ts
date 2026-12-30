@@ -1,17 +1,19 @@
-import { readFile, rm } from "node:fs/promises"
-import { request as httpRequest } from "node:http"
+import { readFile } from "node:fs/promises"
+import { request as httpRequest, type IncomingMessage } from "node:http"
 import { join } from "node:path"
+import { json } from "node:stream/consumers"
 
 import { createBuilder } from "vite"
 import { describe, expect, it } from "vitest"
 
 import { vitehub } from "../src/index.ts"
 import viteHubNuxt from "../src/nuxt.ts"
-import { createNuxt, nuxtFixture } from "./support/nuxt-nitro-build.ts"
+import { createNuxt } from "./support/nuxt-nitro-build.ts"
 import { startBuiltServer } from "./content-preview-fixture.ts"
 import { createProject } from "./support/content-cms.ts"
 
 import type { ViteHubOptions } from "../src/index.ts"
+import { tempNuxtFixture } from "./support/slice-b/temp-dir.ts"
 
 const routes = {
   "server/routes/__vitehub_fixture_ready.ts": "export default () => 'ok'\n",
@@ -82,6 +84,16 @@ async function build(options: ViteHubOptions, files: Record<string, string> = {}
   return root
 }
 
+function postOversizedStream(port: number, path: string): Promise<IncomingMessage> {
+  return new Promise((resolve, reject) => {
+    const req = httpRequest({ agent: false, host: "127.0.0.1", port, path, method: "POST" }, resolve)
+    req.on("error", reject)
+    req.cork()
+    for (let i = 0; i < 16; i++) req.write("a".repeat(256))
+    req.end()
+  })
+}
+
 function chunks(text: string): ReadableStream<Uint8Array> {
   const bytes = new TextEncoder().encode(text)
   let offset = 0
@@ -107,12 +119,13 @@ describe("security in a built Node server", () => {
 
       const small = await server.fetch("/api/notes", { method: "POST", body: "a".repeat(1024) })
       expect(await small.json()).toEqual({ size: 1024 })
-      const large = await server.fetch("/api/notes", { method: "POST", body: "a".repeat(1025) })
+      const large = await server.fetch("/api/notes", { method: "POST", headers: { connection: "close" }, body: "a".repeat(1025) })
       expect(large.status).toBe(413)
       expect(large.headers.get("x-content-type-options")).toBe("nosniff")
       expect(await large.json()).toMatchObject({ data: { code: "VITE_HUB_REQUEST_BODY_TOO_LARGE" } })
-      const streamed = await server.fetch("/api/notes", { method: "POST", body: chunks("a".repeat(4096)), duplex: "half" } as RequestInit)
-      expect(streamed.status).toBe(413)
+      const streamed = await postOversizedStream(server.port, "/api/notes")
+      expect(streamed.statusCode).toBe(413)
+      expect(await json(streamed)).toMatchObject({ data: { code: "VITE_HUB_REQUEST_BODY_TOO_LARGE" } })
 
       const foreign = await server.fetch("/api/notes", { method: "POST", body: "a", headers: { cookie: "session=1", origin: "https://evil.test" } })
       expect(foreign.status).toBe(403)
@@ -125,7 +138,7 @@ describe("security in a built Node server", () => {
 
   it("sends the default headers and no body limit when security is unset", async () => {
     const root = await build({ host: "node" })
-    const server = await startBuiltServer(root, {})
+    const server = await startBuiltServer(root, {}, { port: 0 })
     try {
       const page = await server.fetch("/api/page")
       expect(page.headers.get("built-with")).toBe("ViteHub")
@@ -148,7 +161,7 @@ describe("security in a built Node server", () => {
 
   it("runs H3 Node handlers with the default headers", async () => {
     const root = await build({ host: "node" }, nodeRoutes)
-    const server = await startBuiltServer(root, {})
+    const server = await startBuiltServer(root, {}, { port: 0 })
     try {
       const read = await server.fetch("/native")
       expect(read.status).toBe(200)
@@ -169,18 +182,18 @@ describe("security in a built Node server", () => {
 
   it("runs H3 Node handlers with the body limit and keeps their own headers", async () => {
     const root = await build({ host: "node", security: { headers: { "X-Frame-Options": "SAMEORIGIN" }, maxBodySize: "1kb" } }, nodeRoutes)
-    const server = await startBuiltServer(root, {})
+    const server = await startBuiltServer(root, {}, { port: 0 })
     try {
       expect((await server.fetch("/native")).headers.get("x-frame-options")).toBe("SAMEORIGIN")
       expect((await server.fetch("/native?own")).headers.get("x-frame-options")).toBe("DENY")
       const small = await server.fetch("/native", { method: "POST", body: chunks("a".repeat(1024)), duplex: "half" } as RequestInit)
       expect(await small.json()).toEqual({ method: "POST", size: 1024 })
-      const large = await server.fetch("/native", { method: "POST", body: "a".repeat(1025) })
+      const large = await server.fetch("/native", { method: "POST", headers: { connection: "close" }, body: "a".repeat(1025) })
       expect(large.status).toBe(413)
-      const streamed = await server.fetch("/native", { method: "POST", body: chunks("a".repeat(4096)), duplex: "half" } as RequestInit)
-      expect(streamed.status).toBe(413)
-      expect(streamed.headers.get("x-frame-options")).toBe("SAMEORIGIN")
-      expect(await streamed.json()).toMatchObject({ data: { code: "VITE_HUB_REQUEST_BODY_TOO_LARGE" } })
+      const streamed = await postOversizedStream(server.port, "/native")
+      expect(streamed.statusCode).toBe(413)
+      expect(streamed.headers["x-frame-options"]).toBe("SAMEORIGIN")
+      expect(await json(streamed)).toMatchObject({ data: { code: "VITE_HUB_REQUEST_BODY_TOO_LARGE" } })
     }
     finally {
       await server.close()
@@ -189,7 +202,7 @@ describe("security in a built Node server", () => {
 
   it.each([undefined, "1kb"] as const)("keeps a header that Node middleware sets before next() (maxBodySize: %s)", async (maxBodySize) => {
     const root = await build({ host: "node", security: { maxBodySize } }, nodeRoutes)
-    const server = await startBuiltServer(root, {})
+    const server = await startBuiltServer(root, {}, { port: 0 })
     try {
       expect((await server.fetch("/connect")).headers.get("referrer-policy")).toBe("strict-origin-when-cross-origin")
       expect((await server.fetch("/connect?own")).headers.get("referrer-policy")).toBe("no-referrer")
@@ -201,7 +214,7 @@ describe("security in a built Node server", () => {
 
   it("sends a configured header value that Node accepts", async () => {
     const root = await build({ host: "node", security: { headers: { "X-Robots-Tag": "noindex\n" } } }, nodeRoutes)
-    const server = await startBuiltServer(root, {})
+    const server = await startBuiltServer(root, {}, { port: 0 })
     try {
       const read = await server.fetch("/native")
       expect(read.status).toBe(200)
@@ -214,7 +227,7 @@ describe("security in a built Node server", () => {
 
   it.each([undefined, "1kb"] as const)("gives Node handlers one request with its header metadata (maxBodySize: %s)", async (maxBodySize) => {
     const root = await build({ host: "node", security: { maxBodySize } }, nodeRoutes)
-    const server = await startBuiltServer(root, {})
+    const server = await startBuiltServer(root, {}, { port: 0 })
     try {
       expect(await postWithTwoLabels(server.port, "/request", "abcd")).toEqual({ size: 4, same: true, labels: ["a", "b"] })
     }
@@ -225,7 +238,7 @@ describe("security in a built Node server", () => {
 
   it("keeps the attribution without security headers", async () => {
     const root = await build({ host: "node", security: { headers: false } })
-    const server = await startBuiltServer(root, {})
+    const server = await startBuiltServer(root, {}, { port: 0 })
     try {
       const page = await server.fetch("/api/page")
       expect(page.headers.get("built-with")).toBe("ViteHub")
@@ -239,18 +252,13 @@ describe("security in a built Node server", () => {
 })
 
 it.each([true, false])("passes poweredBy: %s to the Nuxt production policy", async (poweredBy) => {
-  const { app, root } = await nuxtFixture()
-  try {
-    const { nitroConfig, nuxt } = createNuxt(app, false)
-    await viteHubNuxt({ host: "node", poweredBy }, nuxt)
-    await nitroConfig()
-    const policy = await readFile(join(app, ".vitehub/nitro/request-policy.mjs"), "utf8")
-    expect(policy.includes('"Built-With","ViteHub"')).toBe(poweredBy)
-    expect(policy).toContain("Strict-Transport-Security")
-  }
-  finally {
-    await rm(root, { force: true, recursive: true })
-  }
+  const { app } = await tempNuxtFixture()
+  const { nitroConfig, nuxt } = createNuxt(app, false)
+  await viteHubNuxt({ host: "node", poweredBy }, nuxt)
+  await nitroConfig()
+  const policy = await readFile(join(app, ".vitehub/nitro/request-policy.mjs"), "utf8")
+  expect(policy.includes('"Built-With","ViteHub"')).toBe(poweredBy)
+  expect(policy).toContain("Strict-Transport-Security")
 })
 
 describe("security headers for static files on hosts that serve them without the server", () => {

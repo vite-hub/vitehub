@@ -100,10 +100,13 @@ const storageLost = new Error("The stored Sync copy was lost.")
 const resultLifetime = 10 * 60_000
 
 /** Applies the row part of `change`. A changed row keeps its place, and a new row goes last. */
-function applyRowChange(rows: Map<SyncKey, SyncRow>, change: SyncStorageChange): Map<SyncKey, SyncRow> {
+function applyRowChange(rows: Map<SyncKey, SyncRow>, change: SyncStorageChange, equal?: (a: SyncRow, b: SyncRow) => boolean): Map<SyncKey, SyncRow> {
   const next = change.reset ? new Map<SyncKey, SyncRow>() : rows
   for (const key of change.delete ?? []) next.delete(key)
-  for (const [key, row] of change.put ?? []) next.set(key, row)
+  for (const [key, row] of change.put ?? []) {
+    const previous = equal && next.get(key)
+    if (!previous || !equal?.(previous, row)) next.set(key, row)
+  }
   return next
 }
 

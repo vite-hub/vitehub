@@ -345,7 +345,7 @@ Before each run, `mcp()` connects to each server and lists its tools.
 - A server that fails, including one that rejects its credential, is left out and the run continues without it.
 - Configuration, cancellation, protocol, integrity, cleanup, and other resolver failures stop the run.
 
-Client configs set `protocolVersionDiscovery` to `false` by default, so older servers that expect `initialize` first work. Set `true` when the server supports discovery.
+Client configs set `protocolVersionDiscovery` to `false` by default, so older servers that expect `initialize` first work. Set `true` when the server supports discovery. `appMcp()` always uses discovery.
 
 ## Pin tool definitions
 

@@ -21,12 +21,8 @@ icon: i-lucide-triangle-alert
 
 ## Errors
 
-`bootWebContainer()` throws `WEB_CONTAINER_UNSUPPORTED` when the page cannot run a WebContainer, `container.run("dev")` throws `WEB_CONTAINER_DEV_RUNNING` when a dev server is already running, and `createNodeModulesSnapshot()` throws `WEB_CONTAINER_SNAPSHOT_LOCKFILE_MISMATCH` when the `lockfile` that you pass no longer matches the app. Each error has a `fix` and a `docs` link to its page in [WebContainer diagnostics](/docs/web-container/diagnostics).
+`bootWebContainer()` throws `WEB_CONTAINER_UNSUPPORTED` when the page cannot run a WebContainer, `container.run("dev")` (or a run with `preview: true`) throws [`WEB_CONTAINER_DEV_RUNNING`](/docs/web-container/diagnostics/web_container_dev_running) when a dev or preview run is already active (call `kill()` on the first run and await its `exit` before restarting), and `createNodeModulesSnapshot()` throws `WEB_CONTAINER_SNAPSHOT_LOCKFILE_MISMATCH` when the `lockfile` that you pass no longer matches the app. Each error has a `fix` and a `docs` link to its page in [WebContainer diagnostics](/docs/web-container/diagnostics).
 
 ### `RangeError: Offset is outside the bounds of the DataView`
 
 One container failed with this error after two full ViteHub installs. Use one container for each app, and call `teardown()` before you boot the next.
-
-### A second `run("dev")` rejects
-
-Only one `dev` run, or run with `preview: true`, may be active, also while it spawns. Another call rejects with [`WEB_CONTAINER_DEV_RUNNING`](/docs/web-container/diagnostics/web_container_dev_running). Call `kill()` on the first run and await its `exit` before you start it again.

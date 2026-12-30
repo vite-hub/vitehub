@@ -3,7 +3,6 @@ import type { CodeResultSpec } from "../types";
 const spec: CodeResultSpec = {
   "key": "device",
   "type": "code-result",
-  "label": "browser · stored copy",
   "summary": "The device opens before the first render, so Ada's project list shows at once from the stored copy. The server answer then updates it. A later 500 does not replace the list.",
   "files": [
     {
@@ -105,8 +104,6 @@ const spec: CodeResultSpec = {
       "hot": "err"
     }
   ],
-  "hosts": [],
-  "off": []
 };
 
 export default spec;

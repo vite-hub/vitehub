@@ -32,7 +32,7 @@ Read [README.md](README.md) for the purpose of this doc and its rules. Paths are
 
 **One host decision for the whole build.** `resolveBuildHost` reads `VITEHUB_HOST`, then the `host` option, then the detected provider, then `node` (`packages/internal/src/deployment.ts:226`). In Nuxt, a missing `host` comes from `nitro.preset` (`src/nuxt.ts:1776`, #4672). A provider variable that names another host fails a production build (`src/plugins.ts:1335`, `test/vite.test.ts:1613`), and so does a Nuxt preset that disagrees (`test/nuxt.test.ts:602`, #5631).
 
-**`vitehub()` is the only Database owner.** A `hubDatabase()` plugin next to it fails with `VITE_HUB_DATABASE_PLUGIN_CONFLICT` (`src/internal/cms-preset-features.ts:257`, `:269`, #5851, `test/database-disabled.test.ts:159`). Pass the options as `vitehub({ database })`.
+**`vitehub()` is the only Database owner.** A `hubDatabase()` plugin next to it fails with `VITE_HUB_DATABASE_PLUGIN_CONFLICT` (`src/internal/cms-store-features.ts:258`, `:270`, #5851, `test/database-disabled.test.ts:161`, `:173`). Pass the options as `vitehub({ database })`.
 
 **Generated code imports ViteHub by path or by a `vite-hub/*` subpath.** Under strict pnpm, the app does not list `@vite-hub/*`, so a bare import in a generated file does not resolve (`src/plugins.ts:2158`, #4887, `../../test/generated-imports.test.ts:38`). Import H3 values from `nitro/h3`, not from `h3`, because an `h3` value import turns on the Nitro v2 compatibility layer of Nuxt 5 (`src/cache.ts:2`, #4449, `../../test/nitro-h3-imports.test.ts:25`).
 

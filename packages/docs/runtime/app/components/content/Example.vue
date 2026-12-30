@@ -95,7 +95,7 @@ function onKeydown(event: KeyboardEvent) {
 .vh-example-play {
   display: inline-flex;
   align-items: center;
-  gap: 0.35rem;
+  gap: 0.375rem;
   color: var(--ui-text-dimmed);
   font-size: 0.75rem;
   font-weight: 500;
@@ -114,13 +114,13 @@ function onKeydown(event: KeyboardEvent) {
   display: inline-flex;
   border-radius: calc(var(--ui-radius) * 2);
   background: var(--ui-bg-elevated);
-  padding: 3px;
+  padding: 2px;
 }
 
 .vh-seg button {
   position: relative;
   border-radius: 6px;
-  padding: 0.2rem 0.65rem;
+  padding: 0.25rem 0.625rem;
   color: var(--ui-text-muted);
   font-size: 0.75rem;
   font-weight: 500;
@@ -144,7 +144,7 @@ function onKeydown(event: KeyboardEvent) {
 @media (pointer: coarse) {
   .vh-seg button {
     min-height: 2.75rem;
-    padding: 0.45rem 0.85rem;
+    padding: 0.5rem 0.75rem;
   }
 
   .vh-example-play {

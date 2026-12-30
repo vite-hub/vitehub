@@ -41,9 +41,9 @@ export function inspectWorkflowDefinitions(options: WorkflowInspectionOptions): 
  * Lists the Cloudflare Workflows that the build binds, with the same binding and Workflow names as the generated Wrangler
  * config. Agent recovery Workflows are listed too, since the Worker needs their bindings. Reads local files only.
  */
-export function inspectWorkflowResources(options: WorkflowInspectionOptions & { binding?: string, name?: string }): ViteHubResourceSummary[] {
+export function inspectWorkflowResources(options: WorkflowInspectionOptions & { binding?: string, name?: string, namePrefix?: string }): ViteHubResourceSummary[] {
   const definitions = withAgentInvocationRecoveryDefinitions(discoverWorkflowDefinitions({ contributions: options.contributions, rootDir: options.rootDir, serverDirs: options.serverDirs }))
-  const bindings = createCloudflareWorkflowBindings(definitions, { binding: options.binding, name: options.name }) ?? []
+  const bindings = createCloudflareWorkflowBindings(definitions, { binding: options.binding, name: options.name, namePrefix: options.namePrefix }) ?? []
   return bindings.map((workflow, index) => ({
     binding: workflow.binding,
     definition: definitions[index]!.name,

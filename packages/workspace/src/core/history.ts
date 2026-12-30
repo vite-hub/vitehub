@@ -207,8 +207,8 @@ function readHistoryCommit(options: WorkspaceHistoryCommitOptions): HistoryCommi
   return { mode: "changes", puts, deletes }
 }
 
-export function createWorkspaceHistory(definition: WorkspaceDefinition, store: WorkspaceStore, files: WorkspaceSourceView): WorkspaceRetainedHistory {
-  const policy = createWorkspaceWritePolicy(definition)
+export function createWorkspaceHistory(definition: WorkspaceDefinition, store: WorkspaceStore, files: WorkspaceSourceView, partition?: string): WorkspaceRetainedHistory {
+  const policy = createWorkspaceWritePolicy(definition, partition)
   const history = (operation: "retainedHistory" | "revisionStats" = "retainedHistory") => {
     if (!store.history) throw historyUnavailable(workspaceStoreCapabilities(store), operation)
     return store.history

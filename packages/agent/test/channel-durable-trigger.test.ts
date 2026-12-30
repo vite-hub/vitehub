@@ -1,20 +1,11 @@
-import { mkdtemp, rm } from "node:fs/promises"
-import { tmpdir } from "node:os"
-import { join } from "node:path"
-import { afterEach, describe, expect, it, vi } from "vitest"
+import { describe, expect, it, onTestFinished, vi } from "vitest"
 
 import { channelAdapter, defineChannelTrigger } from "../src/channels.ts"
 import { defineAgent, resolveAgentTriggerInvocation } from "../src/index.ts"
 import { createAgentRuntimeContext } from "../src/runtime/context.ts"
 import { createChannelWebhookRouteHandler } from "../src/server/internal.ts"
-import { createLibsqlAgentState } from "../src/state/sqlite.ts"
+import { tempState } from "./support/temp-state.ts"
 import type { AgentChannelStateBinding, AgentTriggerInvokeResult } from "../src/types.ts"
-
-const cleanups: Array<() => Promise<void> | void> = []
-
-afterEach(async () => {
-  for (const cleanup of cleanups.splice(0).reverse()) await cleanup()
-})
 
 const runtime = { ...createAgentRuntimeContext({ runtime: "unknown", waitUntil: vi.fn() }), capabilities: {} }
 
@@ -42,15 +33,10 @@ function agentWith(
 }
 
 async function routeFor(agent: ReturnType<typeof agentWith>["agent"]) {
-  const stateDir = await mkdtemp(join(tmpdir(), "vitehub-durable-trigger-"))
-  const state = createLibsqlAgentState({ url: `file:${join(stateDir, "state.sqlite")}` })
+  const state = await tempState("vitehub-durable-trigger-")
   const handler = createChannelWebhookRouteHandler(agent as never)
   const stop = handler.resume({ agentName: "support", webhookState: state })
-  cleanups.push(async () => {
-    stop()
-    await state.disconnect()
-    await rm(stateDir, { force: true, recursive: true })
-  })
+  onTestFinished(stop)
   const send = () => handler(new Request("https://example.com/api/tickets/webhook", {
     body: "{}",
     headers: { "content-type": "application/json" },

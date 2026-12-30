@@ -24,13 +24,13 @@ Read [README.md](README.md) for the purpose of this doc and its rules. Paths are
 
 **A Node start migrates runtime SQLite URLs only when the live client opens a local file.** The build picks candidates with `selectLocalStartDatabases` (`src/internal/migrate-on-start.ts:69`), and the server checks the client (`src/runtime/migrate-on-start.ts:399`). The build cannot tell `env({ default: "file:..." })` from a remote libSQL URL (#5819, `test/migrate-on-start.test.ts:1316`).
 
-**Postgres clients close when a long-running server stops.** The shutdown plugin is only in Node and Bun server builds (`src/internal/vite-build.ts:236`, `src/runtime/postgres-shutdown.ts:11`, #5937, `test/postgres-shutdown.test.ts:129`). An idle connection kept the process alive after `SIGTERM`.
+**Postgres clients close when a long-running server stops.** The shutdown plugin is only in Node and Bun server builds (`src/internal/vite-build.ts:237`, `src/runtime/postgres-shutdown.ts:11`, #5937, `test/postgres-shutdown.test.ts:129`). An idle connection kept the process alive after `SIGTERM`.
 
 **Dev Postgres is created synchronously.** The Nuxt runtime evaluates the generated registry synchronously, so PGlite loads through `createRequire` and `withDevPglite`, not a top-level `await import()` (`src/runtime/pglite.ts:129`, `src/internal/runtime-config-expression.ts:95`, #5913, `test/nuxt-local-runtime.test.ts:183`).
 
-**In Nuxt dev, the Node copy of this package gets the app's Databases.** Vite and Node each load a copy. The generated registry shares its Databases at startup (`src/nuxt.ts:621`, `src/runtime/use-database.ts:27`, `src/runtime/drizzle-runtime.ts:73`, #5517, `test/nuxt-local-runtime.test.ts:126`, `test/shared-runtime.test.ts:25`). Without it, `useDatabase()` in a Node-loaded package such as Agent finds no Database.
+**In Nuxt dev, the Node copy of this package gets the app's Databases.** Vite and Node each load a copy. The generated registry shares its Databases at startup (`src/nuxt.ts:623`, `src/runtime/use-database.ts:27`, `src/runtime/drizzle-runtime.ts:73`, #5517, `test/nuxt-local-runtime.test.ts:126`, `test/shared-runtime.test.ts:25`). Without it, `useDatabase()` in a Node-loaded package such as Agent finds no Database.
 
-**`database.driver` accepts only `"cloudflare"`.** `assertDatabaseOptionsDriver` refuses other values in the Vite and the Nuxt entry (`src/config.ts:967`, `:987`, `src/nuxt.ts:677`, #4745, `test/config.test.ts:748`). The old `"d1"` value was ignored, and the build failed much later.
+**`database.driver` accepts only `"cloudflare"`.** `assertDatabaseOptionsDriver` refuses other values in the Vite and the Nuxt entry (`src/config.ts:967`, `:987`, `src/nuxt.ts:679`, #4745, `test/config.test.ts:748`). The old `"d1"` value was ignored, and the build failed much later.
 
 **An empty `db.batch([])` returns `[]` on D1.** D1 refuses an empty batch and libSQL accepts it, so a list that code builds failed only on D1 (`src/runtime/d1-limits.ts:48`, `src/runtime/d1-http.ts:124`, #4712, `test/d1-limits.test.ts:105`).
 
@@ -39,9 +39,9 @@ Read [README.md](README.md) for the purpose of this doc and its rules. Paths are
 ## Easy to break
 
 - **Unique columns from 0.x.** Before `generate` on a SQLite folder, `hasUnrecordedUniques` finds unique indexes that Drizzle Kit 1.0 declares as constraints (`src/cli.ts:738`, `:1340`), and `database up` records them (`src/cli.ts:922`). Without this step, each `generate` rebuilds every table with a `.unique()` column (#4458, #4748, `test/cli-migrate.test.ts:234`).
-- **Nitro module paths on Windows.** Write them with `writeNitroModule`, which returns forward slashes (`src/vite.ts:493`, `:496`, #6046). Nitro puts the path in an import string, where a backslash starts an escape.
+- **Nitro module paths on Windows.** Write them with `writeNitroModule`, which returns forward slashes (`src/vite.ts:495`, `:498`, #6046). Nitro puts the path in an import string, where a backslash starts an escape.
 - **The idempotency sweep.** `withIdempotency` runs the callback when the sweep of expired keys fails, and logs the failure (`src/runtime/idempotency.ts:95`, #5310, `test/idempotency.test.ts:209`).
-- **Postgres on Vercel.** A Postgres Database without `connection.url` is valid, because postgres.js reads the `PG*` variables (`src/internal/vite-build.ts:184`, #4671). Check Vercel connections in `assertVercelDatabaseConnections`, which also runs for Vite builds and late Nitro presets (`src/internal/vite-build.ts:220`, #5770).
+- **Postgres on Vercel.** A Postgres Database without `connection.url` is valid, because postgres.js reads the `PG*` variables (`src/internal/vite-build.ts:184`, #4671). Check Vercel and Netlify connections in `assertServerlessDatabaseConnections`, which also runs for Vite builds and late Nitro presets (`src/internal/vite-build.ts:220`, #5770).
 
 ## Rejected designs
 

@@ -1,8 +1,7 @@
 import { execFile, spawn } from "node:child_process"
 import { once } from "node:events"
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
+import { mkdir, readFile, writeFile } from "node:fs/promises"
 import { createServer } from "node:net"
-import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 import { promisify } from "node:util"
 
@@ -10,6 +9,7 @@ import { expect, it } from "vitest"
 
 import { packedWorkspacePackages, syncPackedWorkspaceDependencies } from "../../internal/test-utils/published-types.js"
 import { createLibsqlAgentState } from "../src/state/sqlite.ts"
+import { tempDir } from "./support/temp-dir-g.ts"
 
 const execFileAsync = promisify(execFile)
 const packageRoot = resolve(import.meta.dirname, "..")
@@ -72,7 +72,7 @@ async function waitForFile(path: string, value: string, attempts = 50): Promise<
 }
 
 it("stops a packed Agent webhook queue through Nitro 3 Node shutdown and resumes it after restart", { timeout: installTimeout + 120_000 }, async () => {
-  const root = await mkdtemp(join(tmpdir(), "vitehub-agent-nitro-shutdown-"))
+  const root = await tempDir("vitehub-agent-nitro-shutdown-")
   const statePath = join(root, "state.sqlite")
   const proofPath = join(root, "queue-proof.log")
   let child: ReturnType<typeof spawn> | undefined
@@ -304,6 +304,5 @@ finally {
       child.kill("SIGKILL")
       await once(child, "exit").catch(() => undefined)
     }
-    await rm(root, { force: true, recursive: true })
   }
 })

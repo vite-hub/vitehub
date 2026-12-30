@@ -30,6 +30,7 @@ export async function* retryProviderLaunch<T>(
   signal: AbortSignal | undefined,
   delaysMs: readonly number[],
 ): AsyncGenerator<T> {
+  let retriedHandshake = false
   for (let attempt = 0; ; attempt++) {
     let started = false
     try {
@@ -41,7 +42,13 @@ export async function* retryProviderLaunch<T>(
     }
     catch (error) {
       const delayMs = delaysMs[attempt]
-      if (started || delayMs === undefined || signal?.aborted || !isProviderLaunchFailure(error)) throw error
+      if (started || delayMs === undefined || signal?.aborted) throw error
+      const failure = error instanceof AggregateError ? error.errors[0] : error
+      if (failure instanceof Error && /^Codex (initialize|thread\/start) timed out$/.test(failure.message)) {
+        if (retriedHandshake) throw error
+        retriedHandshake = true
+      }
+      else if (!isProviderLaunchFailure(failure)) throw error
       console.warn(`[vitehub] Provider launch failed; launching again in ${delayMs} ms (attempt ${attempt + 2} of ${delaysMs.length + 1}).`, getViteHubErrorShape(error)?.details?.stderr ?? error)
       await waitForRetry(delayMs, signal)
       if (signal?.aborted) throw signal.reason ?? new DOMException("[vitehub] Provider launch retry aborted.", "AbortError")

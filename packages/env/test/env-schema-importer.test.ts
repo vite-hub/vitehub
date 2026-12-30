@@ -1,8 +1,8 @@
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { afterEach, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 
 import { descriptorVariable, env } from "../src/core/declarations.ts";
 import { createRuntimeRegistry } from "../src/core/resolve.ts";
@@ -14,30 +14,13 @@ import { describeServerEnv, loadServerEnv, resolveServerEnv } from "../src/serve
 
 import type { EnvSchemaOptions } from "../src/env-schema/index.ts";
 import { cloudflareRequest } from "./cloudflare-request.ts";
-
-const directories: string[] = [];
-
-afterEach(() => {
-  for (const directory of directories.splice(0))
-    rmSync(directory, { recursive: true, force: true });
-});
+import { captureError as capture, tempDirSync } from "./support/env.ts";
 
 function contract(source: string, options?: EnvSchemaOptions) {
-  const directory = mkdtempSync(fileURLToPath(new URL("./fixtures/.env-schema-", import.meta.url)));
-  directories.push(directory);
+  const directory = tempDirSync(".env-schema-", fileURLToPath(new URL("./fixtures/", import.meta.url)));
   const filename = join(directory, "contract.env");
   writeFileSync(filename, source);
   return envSchema(filename, options);
-}
-
-function capture(operation: () => unknown): Error {
-  try {
-    operation();
-  } catch (error: unknown) {
-    if (error instanceof Error) return error;
-    throw error;
-  }
-  throw new Error("Expected an error");
 }
 
 describe("envSchema()", () => {

@@ -1,3 +1,4 @@
+import { fromBase64 } from "../../internal/base64.ts"
 import type { Duration } from "@vite-hub/runtime"
 import { BoundedMap } from "./bounded-map.ts";
 
@@ -194,17 +195,4 @@ function remember(memory: GitHubReadMemory, id: string, stored: StoredAnswer): v
 async function counted(response: Promise<Response>): Promise<Response> {
   stats.requests++
   return await response
-}
-
-export function toBase64(bytes: Uint8Array): string {
-  let binary = ""
-  for (let index = 0; index < bytes.length; index += 0x8000) binary += String.fromCharCode(...bytes.subarray(index, index + 0x8000))
-  return btoa(binary)
-}
-
-export function fromBase64(text: string): Uint8Array {
-  const binary = atob(text)
-  const bytes = new Uint8Array(binary.length)
-  for (let index = 0; index < binary.length; index++) bytes[index] = binary.charCodeAt(index)
-  return bytes
 }

@@ -148,17 +148,7 @@ Store the result in a `text` column. `secret` takes a string, a Secret Env value
 
 ## Errors
 
-`unseal()` returns `[error, undefined]` or `[undefined, value]`:
-
-| Code | When |
-| --- | --- |
-| `ENV_SEAL_EXPIRED` | The `ttl` has passed. |
-| `ENV_SEAL_INVALID` | The string is not a sealed value, someone changed it, or a root secret that is not in `VITEHUB_SECRET` or `VITEHUB_SECRET_PREVIOUS` sealed it. |
-| `ENV_SEAL_SCHEMA_MISMATCH` | The value opened, but it does not match `schema`. `error.cause` has the schema issues. |
-| `ENV_SEAL_USED_UP` | The value was sealed with `uses`, and every use is taken. |
-| `ENV_SEAL_WRONG_PURPOSE` | The value was sealed for another purpose. |
-
-A missing root secret is a configuration error, so `seal()` and `unseal()` throw `ENV_REQUIRED_MISSING`, as `deriveSecret()` does. A secret in `VITEHUB_SECRET_PREVIOUS` that is shorter than 32 characters throws `ENV_RUNTIME_VALUE_INVALID`. A bad argument, such as an empty purpose, a zero `ttl`, or a value that is not JSON, throws `ENV_SEAL_ARGUMENT_INVALID`.
+`unseal()` returns `[error, undefined]` or `[undefined, value]` with `ENV_SEAL_USED_UP` (all `uses` taken) or a code from [Seal errors](/docs/env/limits-and-errors#seal-errors). A missing root secret throws `ENV_REQUIRED_MISSING`, a secret in `VITEHUB_SECRET_PREVIOUS` shorter than 32 characters throws `ENV_RUNTIME_VALUE_INVALID`, and a bad argument throws `ENV_SEAL_ARGUMENT_INVALID`.
 
 ## When to use something else
 

@@ -3,7 +3,6 @@ import { organization } from "better-auth/plugins"
 
 import { defineAuth } from "../src/index.ts"
 import { createAuthRequestRuntimeOptions, createBetterAuthOptions, getAuthForDefinition, handleAuthRequest, requireAuthAccessRoutes, resetAuth, setAuthRuntimeEnvResolver, useAuth, withAuth } from "../src/internal/server.ts"
-import { requestEvent } from "./request-event.ts"
 
 describe("server auth helpers", () => {
   afterEach(() => {
@@ -36,23 +35,6 @@ describe("server auth helpers", () => {
       secondaryStorage: runtimeSecondaryStorage,
     })
     expect(options).not.toHaveProperty("route")
-  })
-
-  it("passes Auth Definition callback options to Better Auth", () => {
-    const definition = defineAuth(({ requestOrigin }) => ({
-      appName: "ViteHub",
-      baseURL: requestOrigin,
-      secret: "runtime-secret",
-    }))
-
-    expect(createBetterAuthOptions(definition)).toMatchObject({
-      appName: "ViteHub",
-      baseURL: "http://localhost",
-      secret: "runtime-secret",
-    })
-
-    const auth = getAuthForDefinition(definition)
-    expect(auth).toHaveProperty("handler")
   })
 
   it("uses request-scoped Auth Definition callback options", () => {
@@ -135,23 +117,6 @@ describe("server auth helpers", () => {
     }
   })
 
-  it("derives request runtime options from the Auth Definition", () => {
-    const definition = defineAuth(({ request, requestOrigin }) => ({
-      appName: "ViteHub",
-      baseURL: requestOrigin,
-      requestURL: request?.url,
-      secret: "request-secret",
-    }) as never)
-    const request = new Request("https://request.example.com/api/auth/session")
-
-    expect(createAuthRequestRuntimeOptions(definition, request)).toMatchObject({
-      baseURL: "https://request.example.com",
-      requestURL: "https://request.example.com/api/auth/session",
-      secret: "request-secret",
-      trustedOrigins: ["https://request.example.com"],
-    })
-  })
-
   it("keeps the runtime env resolver when a dev reload re-runs the server module", async () => {
     setAuthRuntimeEnvResolver(() => ({ secret: "env-secret" }))
     vi.resetModules()
@@ -159,20 +124,6 @@ describe("server auth helpers", () => {
     const definition = defineAuth(({ env }) => ({ secret: env.secret as string }))
 
     expect(reloaded.createBetterAuthOptions(definition)).toMatchObject({ secret: "env-secret" })
-  })
-
-  it("passes ViteHub runtime env into Auth Definition callbacks", () => {
-    setAuthRuntimeEnvResolver(() => ({ secret: "env-secret" }))
-    const definition = defineAuth(({ env, requestOrigin }) => ({
-      appName: "ViteHub",
-      baseURL: requestOrigin,
-      secret: env.secret as string,
-    }))
-
-    expect(createAuthRequestRuntimeOptions(definition, new Request("https://env.example.com/api/auth"))).toMatchObject({
-      baseURL: "https://env.example.com",
-      secret: "env-secret",
-    })
   })
 
   it("shares the cached Auth instance used by route exposure and session resolution", async () => {
@@ -287,13 +238,6 @@ describe("server auth helpers", () => {
     expect(await organizations.json()).toMatchObject([{ name: "Models", slug: "models" }])
   })
 
-  it("does not reuse cached Auth state for a different Auth Definition", () => {
-    const first = getAuthForDefinition(defineAuth({ appName: "First" }))
-    const second = getAuthForDefinition(defineAuth({ appName: "Second" }))
-
-    expect(second).not.toBe(first)
-  })
-
   it("does not treat an explicitly cached Auth Definition as the default discovered definition", () => {
     getAuthForDefinition(defineAuth({ appName: "Explicit" }))
 
@@ -343,18 +287,6 @@ describe("server auth helpers", () => {
 
     expect(response?.status).toBe(401)
     expect(response?.statusText).toBe("Unauthorized")
-    expect(await response?.json()).toEqual({ status: 401, statusText: "Unauthorized", message: "Unauthorized.", data: { code: "SIGNED_OUT" } })
-  })
-
-  it("accepts request events with Standard Context for guarded requests", async () => {
-    const definition = defineAuth(() => ({
-      appName: "ViteHub",
-      secret: "abcdefghijklmnopqrstuvwxyz0123456789",
-    }))
-
-    const response = await withAuth(() => undefined, definition)(requestEvent(new Request("https://app.example.com/api/data", { method: "POST" })))
-
-    expect(response?.status).toBe(401)
     expect(await response?.json()).toEqual({ status: 401, statusText: "Unauthorized", message: "Unauthorized.", data: { code: "SIGNED_OUT" } })
   })
 

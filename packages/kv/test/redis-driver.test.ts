@@ -24,6 +24,7 @@ vi.mock("ioredis", () => ({
     set = async (key: string, value: string) => { redis.values.set(key, value); return "OK" }
     scan = redis.scan
     unlink = redis.unlink
+    on() {}
     disconnect() {}
   },
 }))

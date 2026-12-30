@@ -17,8 +17,6 @@ ViteHub's nightly Vercel smoke currently misses both Queue completion markers. V
 
 [Vercel Queues](https://vercel.com/docs/queues) is Vercel's message queue, in beta on all plans. A producer sends a message to a topic. A consumer function gets it, and Vercel retries until the consumer acknowledges it or it expires. Delivery is at least once.
 
-You write the handler and the send call. ViteHub writes the topic name, consumer function, and trigger, and the same files run on [Cloudflare Queues](/docs/queue/cloudflare-queues) with another host.
-
 ## Set up Vercel Queues
 
 ### Install the packages
@@ -32,70 +30,17 @@ The generated Queue code imports `@vercel/queue`. To typecheck it, set `lib: ['D
 
 ### Enable Queue with the Vercel host
 
-::tabs{sync="framework"}
-:::tabs-item{label="Nuxt"}
-```ts [nuxt.config.ts]
-export default defineNuxtConfig({
-  modules: ['vite-hub/nuxt'],
-  vitehub: { host: 'vercel' },
-})
-```
-:::
+Set `host: 'vercel'` in your Nuxt or Vite config, as in [Queue configuration](/docs/queue/configure#configure-the-vite-integration). The `vercel` host picks the Vercel Queue Provider, and `vitehub()` includes the Nitro Vite plugin, so `vite build` writes Vercel Build Output to `.vercel/output`.
 
-:::tabs-item{label="Vite"}
-```ts [vite.config.ts]
-import { defineConfig } from 'vite'
-import { vitehub } from 'vite-hub'
+### Define and send a job
 
-export default defineConfig({
-  plugins: [vitehub({ host: 'vercel' })],
-})
-```
-:::
-::
+Create `server/queues/welcome-email.ts` and a route that calls `useQueue('welcome-email').send()`, as in [Get started](/docs/queue/get-started#define-the-job). Vercel can deliver the same job twice, so make side effects safe to repeat.
 
-The `vercel` host picks the Vercel Queue Provider. `vitehub()` includes the Nitro Vite plugin, so `vite build` writes Vercel Build Output to `.vercel/output`. See [Queue configuration](/docs/queue/configure) for all options.
-
-### Define a queue
-
-```ts [server/queues/welcome-email.ts]
-import { defineQueue } from 'vite-hub/queue'
-
-// The file name is the queue name: welcome-email
-export default defineQueue<{ email: string }>({
-  run: async ({ payload, id, attempts }) => {
-    console.log(`Welcome job ${id} for ${payload.email}, attempt ${attempts}`)
-  },
-})
-```
-
-::warning
-Vercel can deliver the same job twice. A handler that sends mail or charges a card must first check that the work is not done yet.
-::
-
-### Send a job from a route
-
-```ts [server/api/signup.post.ts]
-import { defineEventHandler, HTTPError, readBody } from 'vite-hub/server'
-import { useQueue } from 'vite-hub/queue'
-
-export default defineEventHandler(async (event) => {
-  const body = await readBody<{ email?: unknown }>(event)
-  if (typeof body?.email !== 'string' || !body.email.trim()) {
-    throw new HTTPError({ status: 400, message: 'Send a non-empty email.' })
-  }
-
-  const [error, result] = await useQueue('welcome-email').send({ email: body.email.trim() })
-  if (error) throw error
-  return result
-})
-```
-
-`useQueue(name).send()` returns `[error, result]`. When Vercel accepts the job, `result` is `{ status: 'queued', messageId }` with the Vercel message id, or `undefined` for deferred processing. The handler runs later in another function, so its result is not here. See [Queue server API](/docs/queue/server-api) for `useQueue()` and `useQueue(name).defer()`.
+When Vercel accepts a job, `useQueue(name).send()` returns `[undefined, { status: 'queued', messageId }]` with the Vercel message id, or `undefined` for deferred processing. The handler runs later in another function, so its result is not here. See [Queue server API](/docs/queue/server-api) for `useQueue()` and `useQueue(name).defer()`.
 
 ### Use the Vercel enqueue options
 
-Vercel accepts more options than Cloudflare. Pass them as the second argument of `send()`.
+Vercel accepts more options than Cloudflare. Pass them as the second argument of `send()` (see [Vercel options](/docs/queue/server-api#vercel-options)):
 
 ```ts [server/utils/enqueue-welcome.ts]
 import { useQueue } from 'vite-hub/queue'
@@ -110,13 +55,6 @@ export async function enqueueWelcome(email: string) {
   return result
 }
 ```
-
-| Option | Description |
-| --- | --- |
-| `delay` | Time to wait before delivery, such as `'10m'`. Cloudflare accepts it too. |
-| `idempotencyKey` | Vercel drops a second send with the same key. Defaults to the message `id`. |
-| `region` | The Vercel region for this send. |
-| `retention` | How long Vercel keeps the message before it expires, such as `'1h'`, or a number of seconds. |
 
 `idempotencyKey`, `region`, and `retention` work only on Vercel. On Cloudflare, they return `QUEUE_OPERATION_UNSUPPORTED` and the job is not sent.
 
@@ -188,17 +126,7 @@ Vercel Queues has no dead letter queue. Acknowledge a job that can never succeed
 
 ## How to use Vercel Queues locally
 
-`pnpm dev` runs jobs in the dev server, with no Vercel project or token. It uses Vercel's defaults: a retry every 60 seconds until the job expires, 24 hours of retention (set by `retention`), a `delay` of up to 7 days, and payloads up to 100 MB. It does not call `callbackOptions.retry`. See [Dev delivery](/docs/queue/limits-and-errors#dev-delivery).
-
-```bash [Terminal]
-pnpm dev
-curl -X POST http://localhost:3000/api/signup \
-  -H 'content-type: application/json' \
-  -d '{"email":"dev@example.com"}'
-pnpm vitehub queue jobs list
-```
-
-A failed job waits 60 seconds before the next attempt, as on Vercel. `vitehub queue jobs retry <message-id>` runs it now, and `vitehub queue jobs clear --yes` removes stored jobs.
+`pnpm dev` runs jobs in the dev server, with no Vercel project or token. It uses Vercel's defaults: a retry every 60 seconds until the job expires, 24 hours of retention (set by `retention`), a `delay` of up to 7 days, and payloads up to 100 MB. It does not call `callbackOptions.retry`. Send and inspect jobs with the CLI as in [Get started](/docs/queue/get-started#run-the-job-in-the-dev-server) and [Dev delivery](/docs/queue/limits-and-errors#dev-delivery); `vitehub queue jobs clear --yes` removes stored jobs.
 
 Build to check that ViteHub finds your queues and writes the Vercel output:
 
@@ -212,15 +140,7 @@ The list must include `welcome-email`, and `.vc-config.json` must have the queue
 
 ## Deploy to Vercel
 
-Vercel deploys Vite and Nitro apps with [zero configuration](https://vercel.com/docs/frameworks/full-stack/vite-with-nitro). Connect the Git repository to a Vercel project, or run `vercel deploy` from the app root. Then send a job:
-
-```bash [Terminal]
-curl -X POST https://your-app.vercel.app/api/signup \
-  -H 'content-type: application/json' \
-  -d '{"email":"dev@example.com"}'
-```
-
-The response is `{ "status": "queued", "messageId": "..." }`. The handler log shows in the Vercel runtime logs. [Queues observability](https://vercel.com/docs/queues/observability) shows throughput and message age.
+Vercel deploys Vite and Nitro apps with [zero configuration](https://vercel.com/docs/frameworks/full-stack/vite-with-nitro). Connect the Git repository to a Vercel project, or run `vercel deploy` from the app root. Send a job to your deployed route; it responds with `{ "status": "queued", "messageId": "..." }` and the handler log shows in the Vercel runtime logs. [Queues observability](https://vercel.com/docs/queues/observability) shows throughput and message age.
 
 ## Vercel Queues limits
 

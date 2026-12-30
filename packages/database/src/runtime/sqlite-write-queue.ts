@@ -87,7 +87,35 @@ const readPragmaGetters = new Set([
   "page_count", "page_size", "query_only", "schema_version", "synchronous", "user_version",
 ])
 
+function isSqlWordCode(code: number): boolean {
+  return (code >= 48 && code <= 57) || (code >= 65 && code <= 90) || (code >= 97 && code <= 122) || code === 95 || code === 36 || code >= 128
+}
+
+function matchesLeadingKeyword(sql: string, start: number, lowerKeyword: string): boolean {
+  const end = start + lowerKeyword.length
+  if (end > sql.length) return false
+  if (end < sql.length && isSqlWordCode(sql.charCodeAt(end))) return false
+  for (let offset = 0; offset < lowerKeyword.length; offset++) {
+    if ((sql.charCodeAt(start + offset) | 32) !== lowerKeyword.charCodeAt(offset)) return false
+  }
+  return true
+}
+
 function isSqliteRead(sql: string): boolean {
+  let index = 0
+  while (index < sql.length && sql.charCodeAt(index) <= 32) index++
+  if (index >= sql.length) return false
+  const first = sql.charCodeAt(index) | 32
+  if (first === 115 && matchesLeadingKeyword(sql, index, "select")) return true
+  if (
+    (first === 105 && matchesLeadingKeyword(sql, index, "insert"))
+    || (first === 117 && matchesLeadingKeyword(sql, index, "update"))
+    || (first === 100 && matchesLeadingKeyword(sql, index, "delete"))
+    || (first === 99 && (matchesLeadingKeyword(sql, index, "create") || matchesLeadingKeyword(sql, index, "commit")))
+    || (first === 114 && (matchesLeadingKeyword(sql, index, "replace") || matchesLeadingKeyword(sql, index, "rollback")))
+    || (first === 98 && matchesLeadingKeyword(sql, index, "begin"))
+    || (first === 97 && matchesLeadingKeyword(sql, index, "alter"))
+  ) return false
   const tokens = sql.matchAll(/\s+|--[^\n]*|\/\*[\s\S]*?(?:\*\/|$)|'(?:''|[^'])*'|"(?:""|[^"])*"|`(?:``|[^`])*`|\[[^\]]*\]|[\w\u0080-\uFFFF$]+|./g)
   function next(): string | undefined {
     for (const [token] of tokens) {

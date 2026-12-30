@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
+import { mkdir, writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 
 import { collectViteHubConfigInspection } from "@vite-hub/internal/inspect"
@@ -7,19 +7,16 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest"
 
 import { layerViteHubOptions } from "../src/config-file.ts"
 import { loadVitehubConfig, vitehub } from "../src/index.ts"
+import { tempDir } from "./support/temp-dir.ts"
 
 let root: string
 
 beforeEach(async () => {
-  const cache = resolve(import.meta.dirname, "../../../.cache")
-  await mkdir(cache, { recursive: true })
-  root = await mkdtemp(join(cache, "config-file-"))
-  await writeFile(join(root, "package.json"), JSON.stringify({ private: true, type: "module" }))
+  root = await tempDir("config-file-", { "package.json": JSON.stringify({ private: true, type: "module" }) }, { parent: resolve(import.meta.dirname, "../../../.cache") })
 })
 
-afterEach(async () => {
+afterEach(() => {
   vi.restoreAllMocks()
-  await rm(root, { force: true, recursive: true })
 })
 
 it("returns no file and no options when the project has no config file", () => {
@@ -94,4 +91,14 @@ it("uses the selected Vite root, not the workspace, and lets inline options turn
   const off = await inspect(vitehub({ kv: false }))
   expect(off.kv).toBe(false)
   expect(off.config).toMatchObject({ options: { kv: false, host: "node" }, sources: { kv: "inline", host: "default" } })
+
+  const bareApp = join(root, "bare-app")
+  await mkdir(bareApp)
+  const resolvedBare = await resolveConfig({ configFile: false, logLevel: "silent", plugins: vitehub({ host: "node", kv: true }), root: bareApp }, "serve", undefined, undefined, true)
+  expect(resolvedBare.plugins.some(plugin => plugin.name === "@vite-hub/kv/vite")).toBe(true)
+  expect(await collectViteHubConfigInspection(resolvedBare.plugins)).toEqual({
+    file: undefined,
+    options: { host: "node", kv: true },
+    sources: { host: "inline", kv: "inline" },
+  })
 })

@@ -56,12 +56,36 @@ export function readEnvironmentReportFolder(dir: string): BundleEnvironmentRepor
   })
 }
 
+const bundleBuildFile = ".build"
+
+function readBuildMarker(dir: string): string | undefined {
+  try {
+    return readFileSync(join(dir, bundleBuildFile), "utf8").split("\n", 1)[0]
+  }
+  catch {
+    return undefined
+  }
+}
+
 /** Writes the report of one environment and removes the reports of older builds. */
 export function writeEnvironmentReport(root: string, report: BundleEnvironmentReport): void {
   const dir = join(root, bundleReportDir)
   mkdirSync(dir, { recursive: true })
-  for (const old of readEnvironmentReports(root)) {
-    if (old.build !== report.build) rmSync(join(dir, `${old.environment}.json`), { force: true })
+  const fileName = `${report.environment}.json`
+  if (readBuildMarker(dir) !== report.build) {
+    for (const file of readdirSync(dir, { withFileTypes: true })) {
+      if (!file.isFile() || !file.name.endsWith(".json")) continue
+      const path = join(dir, file.name)
+      let value: unknown
+      try {
+        value = JSON.parse(readFileSync(path, "utf8"))
+      }
+      catch {
+        continue
+      }
+      if (isReport(value) && value.build !== report.build) rmSync(path, { force: true })
+    }
+    writeFileSync(join(dir, bundleBuildFile), `${report.build}\n`)
   }
-  writeFileSync(join(dir, `${report.environment}.json`), `${JSON.stringify(report)}\n`)
+  writeFileSync(join(dir, fileName), `${JSON.stringify(report)}\n`)
 }

@@ -14,9 +14,8 @@
  *
  * This module does not decide whether transcripts are on, read transcripts, or resolve the Chat State.
  */
-import { Chat } from "chat"
 import { isRuntimeRecord } from "../internal/runtime-type.ts"
-import type { Adapter, Message as ChatSdkMessage, MessageContext, StateAdapter, Thread } from "chat"
+import type { Adapter, Chat, Message as ChatSdkMessage, MessageContext, StateAdapter, Thread } from "chat"
 
 interface TranscriptRecorder {
   chat?: Chat
@@ -32,7 +31,29 @@ export function channelTranscriptAdmissionKey(prefix: string, threadId: string):
   return `${prefix}transcripts:admitted:${threadId}`
 }
 
+const maxKnownTranscriptParticipants = 4_096
+
 export function createTranscriptRecorder(state: StateAdapter, keyPrefix: string): TranscriptRecorder {
+  const knownParticipants = new Set<string>()
+  const rememberParticipant = (key: string) => {
+    if (knownParticipants.has(key)) return
+    if (knownParticipants.size >= maxKnownTranscriptParticipants) {
+      const oldest = knownParticipants.values().next().value
+      if (oldest !== undefined) knownParticipants.delete(oldest)
+    }
+    knownParticipants.add(key)
+  }
+  const recordParticipant = async (threadId: string, userKey: string) => {
+    const membershipKey = `${threadId}\0${userKey}`
+    if (knownParticipants.has(membershipKey)) return
+    const index = channelTranscriptParticipantsKey(keyPrefix, threadId)
+    const participants = await state.getList<string>(index)
+    for (const participant of participants) {
+      if (typeof participant === "string") rememberParticipant(`${threadId}\0${participant}`)
+    }
+    if (!participants.includes(userKey)) await state.appendToList(index, userKey)
+    rememberParticipant(membershipKey)
+  }
   const recorder: TranscriptRecorder = {
     async inbound(thread, message, context) {
       const history = recorder.chat?.history.user
@@ -40,11 +61,7 @@ export function createTranscriptRecorder(state: StateAdapter, keyPrefix: string)
       for (const entry of [...(context?.skipped ?? []), message]) {
         try {
           const saved = await history.append(thread, entry)
-          if (saved?.userKey) {
-            const index = channelTranscriptParticipantsKey(keyPrefix, thread.id)
-            const participants = await state.getList<string>(index)
-            if (!participants.includes(saved.userKey)) await state.appendToList(index, saved.userKey)
-          }
+          if (saved?.userKey) await recordParticipant(thread.id, saved.userKey)
         }
         catch {
           console.warn("[vitehub] Could not record an inbound Channel transcript or its participant.")
@@ -57,9 +74,7 @@ export function createTranscriptRecorder(state: StateAdapter, keyPrefix: string)
       try {
         // SAFETY: The transcript store reads the adapter name and the id of the thread, which this stand-in has.
         await history.append({ adapter, id: threadId } as unknown as Thread, { ...(id ? { platformMessageId: id } : {}), role: "assistant", text }, { userKey })
-        const index = channelTranscriptParticipantsKey(keyPrefix, threadId)
-        const participants = await state.getList<string>(index)
-        if (!participants.includes(userKey)) await state.appendToList(index, userKey)
+        await recordParticipant(threadId, userKey)
       }
       catch {
         console.warn("[vitehub] Could not record an outbound Channel transcript or its participant.")

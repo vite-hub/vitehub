@@ -4,13 +4,14 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { useConsoleProjects } from "../src/console/runtime/client/project-session"
 import ConsoleAccountAgents from "../src/console/runtime/components/console-account-agents.vue"
+import { stubOperationFetch } from "./support/operation-rpc.ts"
 
 const projects = useConsoleProjects()
 const url = `${projects.pageOrigin}/mcp/account`
 
 async function render(response: Response) {
   projects.account.value = { user: { id: "ada", name: "Ada", email: "ada@example.com" }, hasEmail: true, roles: [], teams: [], projects: [] }
-  vi.stubGlobal("fetch", async () => response)
+  stubOperationFetch(async () => response)
   const wrapper = mount(ConsoleAccountAgents, { global: { stubs: { Icon: true } } })
   await flushPromises()
   return wrapper
@@ -51,7 +52,7 @@ describe("Connect your AI in Account settings", () => {
   it("shows a new connection when the user returns from setup", async () => {
     const wrapper = await render(Response.json({ ok: true, output: { connections: [] } }))
     const connections = [{ clientId: "review", name: "Review Agent", connectedAt: 1, lastUsedAt: null }]
-    vi.stubGlobal("fetch", async () => Response.json({ ok: true, output: { connections } }))
+    stubOperationFetch(async () => Response.json({ ok: true, output: { connections } }))
     const window: EventTarget = Reflect.get(globalThis, "window")
     window.dispatchEvent(new Event("focus"))
     await flushPromises()
@@ -69,7 +70,7 @@ describe("Connect your AI in Account settings", () => {
       let resolveStale!: (response: Response) => void
       const stale = new Promise<Response>((resolve) => { resolveStale = resolve })
       const fetch = vi.fn<() => Promise<Response>>().mockReturnValueOnce(stale).mockImplementationOnce(async () => connected())
-      vi.stubGlobal("fetch", fetch)
+      stubOperationFetch(fetch)
       const window: EventTarget = Reflect.get(globalThis, "window")
       window.dispatchEvent(new Event("focus"))
       window.dispatchEvent(new Event("focus"))

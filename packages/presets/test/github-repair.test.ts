@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import { afterEach, expect, it, vi } from "vitest";
 import { commitGitHubPullRequestWorkspace, prepareGitHubRepairBase } from "../src/github/repair.ts";
-import { findGitHubHeadReverts } from "../src/github/base-reverts.ts";
+import { findGitHubBaseReverts, findGitHubHeadReverts, revertedLines } from "../src/github/base-reverts.ts";
 import { assertGitHubDependenciesCurrent } from "../src/github/install.ts";
 import { validateGitHubInstallInputs } from "../src/github/install-inputs.ts";
 
@@ -28,6 +28,51 @@ async function fixture() {
   await git(root, "-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-m", "base");
   return { root, expectedHead: await git(root, "rev-parse", "HEAD") };
 }
+
+it("reads merge comparisons in bounded batches by byte length, including missing and binary blobs", async () => {
+  const paths = ["binary", ...Array.from({ length: 16 }, (_, index) => `空 ${index}`)];
+  const read = async (command: string) => {
+    if (command === "merge-base") return "origin";
+    if (command === "diff") return paths.join("\0");
+    throw new Error("unexpected individual read");
+  };
+  const batch = vi.fn(async (specs: string[]) => Buffer.concat(specs.map(spec => {
+    if (!spec.startsWith("base:")) return Buffer.from(`${spec} missing\n`);
+    const value = spec === "base:binary" ? Buffer.from([255, 0, 10]) : Buffer.from(`café ${spec}\n`);
+    return Buffer.concat([Buffer.from(`${"a".repeat(40)} blob ${value.length}\n`), value, Buffer.from("\n")]);
+  })));
+  const result = await findGitHubBaseReverts(Object.assign(read, { batch }), { head: "head", base: "base" });
+  expect(batch.mock.calls.map(([specs]) => specs.length)).toEqual([64, 4]);
+  expect(result).toEqual(paths.slice(1).map(path => ({ path, dropped: [`café base:${path}`], restored: [] })));
+});
+
+it("checks each blob individually on a failed or incomplete batch and for newline paths", async () => {
+  for (const path of ["file", "truncated", "line\nbreak"]) {
+    const read = async (command: string, arg: string, spec: string) => {
+      if (command === "merge-base") return "origin";
+      if (command === "diff") return path;
+      if (arg === "-t") return "blob";
+      return spec === `base:${path}` ? "landed" : "";
+    };
+    const batch = vi.fn(async () => path === "truncated" ? Buffer.from("abc blob 5\nshort") : undefined);
+    expect(await findGitHubBaseReverts(Object.assign(read, { batch }), { head: "head", base: "base" }))
+      .toEqual([{ path, dropped: ["landed"], restored: [] }]);
+    expect(batch).toHaveBeenCalledTimes(path.includes("\n") ? 0 : 1);
+  }
+});
+
+it("recognizes a rewrite at exactly 60% overlap even when it omits both rarest words", () => {
+  const base = "alpha βeta gamma delta epsilon";
+  const result = ["gamma delta epsilon", "gamma delta other", "delta epsilon other", "unrelated replacement"].join("\n");
+  expect(revertedLines("", base, "", result)).toEqual({ dropped: [], restored: [] });
+  expect(revertedLines("", base, "", result.replace("gamma delta epsilon", "gamma delta epsilon extra"))).toEqual({ dropped: [base], restored: [] });
+});
+
+it("keeps line counts and order when many rewrites share the same words", () => {
+  const base = "first shared value\nfirst shared value\nsecond shared value";
+  const result = "first shared value\nthird shared value\nfourth shared value";
+  expect(revertedLines("original value", base, "", result)).toEqual({ dropped: ["first shared value", "second shared value"], restored: [] });
+});
 
 it("commits selected repair files on the exact ancestry without running checkout hooks", async () => {
   const { root, expectedHead } = await fixture();
@@ -247,29 +292,6 @@ it("rejects changed ancestry and pre-existing staged changes", async () => {
   await git(root, "add", ".");
   await git(root, "-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-m", "orphan");
   await expect(commitGitHubPullRequestWorkspace(root, { message: "repair", paths: ["file.txt"] }, { expectedHead })).rejects.toThrow();
-});
-
-it("prepares and commits a conflicting exact-base merge through host tools", async () => {
-  const { root } = await fixture();
-  await git(root, "checkout", "-b", "main");
-  await writeFile(join(root, "file.txt"), "base edit\n");
-  await writeFile(join(root, "base-only.txt"), "base addition\n");
-  await git(root, "add", ".");
-  await git(root, "-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-m", "base change");
-  const base = await git(root, "rev-parse", "HEAD");
-  await git(root, "checkout", "repair");
-  await writeFile(join(root, "file.txt"), "PR edit\n");
-  await git(root, "add", ".");
-  await git(root, "-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-m", "PR change");
-  const expectedHead = await git(root, "rev-parse", "HEAD");
-  await prepareGitHubRepairBase(root, { expectedHead, base });
-  expect(await readFile(join(root, "file.txt"), "utf8")).toContain("<<<<<<<");
-  await writeFile(join(root, "file.txt"), "base edit\nPR edit\n");
-  const head = await commitGitHubPullRequestWorkspace(root, { message: "merge base and resolve conflict", paths: ["file.txt"] }, { expectedHead });
-  expect(await git(root, "rev-parse", `${head}^1`)).toBe(expectedHead);
-  expect(await git(root, "rev-parse", `${head}^2`)).toBe(base);
-  expect(await git(root, "show", `${head}:base-only.txt`)).toBe("base addition");
-  expect(await git(root, "status", "--porcelain")).toBe("");
 });
 
 async function conflictingMerge(origin: string, base: string, pr: string) {

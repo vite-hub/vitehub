@@ -20,7 +20,7 @@ export function health() {
 }
 ```
 
-Use the import path from the feature page. Do not import `.vitehub` registry files: their structure can change.
+Use the import path from the feature page, and do not import `.vitehub` registry files because their structure can change. If an import fails, check the package page, Vite plugin registration, generated types, [Import paths](/docs/reference/import-paths), and [Provider Output](/docs/reference/provider-output).
 
 ## Keep configuration and runtime code separate
 
@@ -32,10 +32,6 @@ Use the import path from the feature page. Do not import `.vitehub` registry fil
 | Provider Output | Generated routes, bindings, functions, workers, or other host files. |
 
 The helper reads Runtime Context, so you never build provider objects.
-
-## Check an import failure
-
-Check the import on the package page, the Vite plugin registration, and the generated types. See [Import paths](/docs/reference/import-paths) for path rules and [Provider Output](/docs/reference/provider-output) for generated files.
 
 ## Write a time as a duration
 

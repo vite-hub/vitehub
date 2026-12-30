@@ -35,10 +35,6 @@ interface ParsedProvisionArgs {
 }
 
 const PROVISION_HOSTS = ["cloudflare", "vercel"] as const satisfies readonly ProvisionProvider[]
-const HOST_CREDENTIALS = {
-  cloudflare: "CLOUDFLARE_ACCOUNT_ID and a Cloudflare login (`wrangler login` or CLOUDFLARE_API_TOKEN)",
-  vercel: "VERCEL_TOKEN",
-} as const satisfies Record<ProvisionProvider, string>
 const USAGE = {
   run: "vitehub provision run [--host <cloudflare|vercel>] [--dry-run] [--json]",
   status: "vitehub provision status [--host <cloudflare|vercel>] [--json]",
@@ -185,6 +181,13 @@ async function resolveHost(command: ProvisionCommand, parsed: ParsedProvisionArg
   return { host, ...(link ? { link } : {}) }
 }
 
+function requiredHostCredentials(host: ProvisionProvider): string {
+  switch (host) {
+    case "cloudflare": return "CLOUDFLARE_ACCOUNT_ID and a Cloudflare login (`wrangler login` or CLOUDFLARE_API_TOKEN)"
+    case "vercel": return "VERCEL_TOKEN"
+  }
+}
+
 function hasHostCredentials(host: ProvisionProvider, env: ProvisionFeatureContext["env"]): boolean {
   return Boolean(host === "cloudflare" ? resolveCloudflareProvisionConfig(env) : resolveVercelProvisionConfig(env))
 }
@@ -225,13 +228,13 @@ function findUndeclaredEntries(
   env: ProvisionFeatureContext["env"],
   stateFile: string,
 ): UndeclaredProvisionEntry[] {
-  const categories = new Map<string, ProvisionStateCategory>()
+  const categories = new Map<string, { description: ProvisionStateCategory, declared: Set<string> }>()
   const unverifiedDeclarations = new Set<string>()
   const activeDeclarations = new Set<string>()
   for (const step of steps) {
     if (step.provider !== provider) continue
     const described = step.recordedState?.({ env }) ?? []
-    for (const category of described) categories.set(category.category, category)
+    for (const category of described) categories.set(category.category, { description: category, declared: new Set(category.declared) })
     if (described.some(category => category.declared.length)) {
       for (const category of described) activeDeclarations.add(category.category)
     }
@@ -246,13 +249,13 @@ function findUndeclaredEntries(
     }
   }
   const resourceIdentity = (category: string, key: string, id: string) => {
-    const describe = categories.get(category)?.resourceIdentity
+    const describe = categories.get(category)?.description.resourceIdentity
     return describe ? describe({ id, key }) : id
   }
   const isDeclared = (category: string, key: string, id: string) => {
-    const description = categories.get(category)
-    if (!description?.declared.includes(key)) return false
-    const expected = description.declaredResourceIdentity?.(key)
+    const entry = categories.get(category)
+    if (!entry?.declared.has(key)) return false
+    const expected = entry.description.declaredResourceIdentity?.(key)
     const identity = resourceIdentity(category, key, id)
     return expected === undefined || identity === undefined || identity === expected
   }
@@ -276,7 +279,7 @@ function findUndeclaredEntries(
         fix = "A current Definition may still use this recorded resource, but its identity cannot be verified from local state and config. Verify its resource id before deleting anything by comparing the provider's resource names and bindings with current Definitions."
       }
       else {
-        const deleteHint = categories.get(category)?.deleteHint({ id, key }) ?? `delete resource ${id} in the ${provider === "cloudflare" ? "Cloudflare" : "Vercel"} dashboard`
+        const deleteHint = categories.get(category)?.description.deleteHint({ id, key }) ?? `delete resource ${id} in the ${provider === "cloudflare" ? "Cloudflare" : "Vercel"} dashboard`
         fix = `No Definition declares it. If no deployment uses ${id}, ${deleteHint}, then ${stateEdit}.`
       }
       entries.push({ category, fix, id, key })
@@ -309,16 +312,23 @@ export function writeProvisionActions(actions: readonly PlannedProvisionAction[]
   }
 }
 
-async function runProvision(args: string[], cliContext: ProvisionFeatureContext, load: LoadProvision): Promise<number> {
-  const parsed = parseArgs("run", args)
-  const resolved = await resolveHost("run", parsed, cliContext)
-  if ("exitCode" in resolved) return resolved.exitCode
+async function loadProvisionContext(command: ProvisionCommand, args: string[], cliContext: ProvisionFeatureContext, load: LoadProvision) {
+  const parsed = parseArgs(command, args)
+  const resolved = await resolveHost(command, parsed, cliContext)
+  if ("exitCode" in resolved) return resolved
   const { host: provider } = resolved
   const { env = cliContext.env, rootDir, steps } = await load(provider)
   const context = await withHostCredentials(provider, { ...cliContext, env, rootDir }, cliContext.rootDir, resolved.link)
+  return { context, parsed, provider, steps }
+}
+
+async function runProvision(args: string[], cliContext: ProvisionFeatureContext, load: LoadProvision): Promise<number> {
+  const loaded = await loadProvisionContext("run", args, cliContext, load)
+  if ("exitCode" in loaded) return loaded.exitCode
+  const { context, parsed, provider, steps } = loaded
 
   if (!parsed.dryRun && !hasHostCredentials(provider, context.env)) {
-    context.stderr.write(`Provision requires ${HOST_CREDENTIALS[provider]}. Dry-run preview does not require credentials (--dry-run).\n`)
+    context.stderr.write(`Provision requires ${requiredHostCredentials(provider)}. Dry-run preview does not require credentials (--dry-run).\n`)
     return 1
   }
 
@@ -369,12 +379,9 @@ async function runProvision(args: string[], cliContext: ProvisionFeatureContext,
 }
 
 async function runProvisionStatus(args: string[], cliContext: ProvisionFeatureContext, load: LoadProvision): Promise<number> {
-  const parsed = parseArgs("status", args)
-  const resolved = await resolveHost("status", parsed, cliContext)
-  if ("exitCode" in resolved) return resolved.exitCode
-  const { host: provider } = resolved
-  const { env = cliContext.env, rootDir, steps } = await load(provider)
-  const context = await withHostCredentials(provider, { ...cliContext, env, rootDir }, cliContext.rootDir, resolved.link)
+  const loaded = await loadProvisionContext("status", args, cliContext, load)
+  if ("exitCode" in loaded) return loaded.exitCode
+  const { context, parsed, provider, steps } = loaded
 
   const recorded = (await readProvisionState(context.rootDir))[provider] ?? {}
   const stateFile = provisionStateFile(context.rootDir, context.cwd)
@@ -382,7 +389,7 @@ async function runProvisionStatus(args: string[], cliContext: ProvisionFeatureCo
   const hasCredentials = hasHostCredentials(provider, context.env)
   const { actions, checked, warnings } = hasCredentials
     ? await planProvision(provider, context, steps, parsed.json)
-    : { actions: [], checked: false, warnings: [`provision: plan not checked, missing ${HOST_CREDENTIALS[provider]}.`] }
+    : { actions: [], checked: false, warnings: [`provision: plan not checked, missing ${requiredHostCredentials(provider)}.`] }
   const pending = actions.filter(({ action }) => action.pending ?? !action.exists).length
 
   if (parsed.json) {
@@ -402,9 +409,16 @@ async function runProvisionStatus(args: string[], cliContext: ProvisionFeatureCo
     return 0
   }
 
-  const isUndeclared = (category: string, key: string) => undeclared.some(entry => entry.category === category && entry.key === key)
-  const recordedEntries = Object.entries(recorded)
-    .flatMap(([category, ids]) => Object.entries(ids).map(([key, id]) => `${category}\t${key}\t${id}${isUndeclared(category, key) ? "\tnot declared" : ""}\n`))
+  const byCategory = new Map<string, Set<string>>()
+  for (const { category, key } of undeclared) {
+    let keys = byCategory.get(category)
+    if (!keys) byCategory.set(category, keys = new Set())
+    keys.add(key)
+  }
+  const recordedEntries = Object.entries(recorded).flatMap(([category, ids]) => {
+    const keys = byCategory.get(category)
+    return Object.entries(ids).map(([key, id]) => `${category}\t${key}\t${id}${keys?.has(key) ? "\tnot declared" : ""}\n`)
+  })
   if (recordedEntries.length) {
     context.stdout.write(`recorded ${provider} ids (${stateFile}):\n`)
     for (const entry of recordedEntries) context.stdout.write(entry)

@@ -8,13 +8,7 @@ icon: i-lucide-sliders-horizontal
 
 ## Isolation headers
 
-`vitehub({ webContainer: { routes } })` sends `Cross-Origin-Opener-Policy: same-origin` and `Cross-Origin-Embedder-Policy: credentialless` on `routes`:
-
-- In `vite dev` and `vite preview`, from a Vite middleware.
-- From the built server, as Nitro route rules. A route rule that the app already has for the same path keeps its other keys and headers.
-- In Nuxt, a client route middleware loads a new document when a link crosses into or out of `routes`. Without it, the page keeps the headers of the document it loaded first.
-
-Set the headers only on the routes that boot a container. With `credentialless`, the page can still load cross-origin images and scripts without credentials.
+`vitehub({ webContainer: { routes } })` sends the cross-origin isolation headers ([Make the page cross-origin isolated](/docs/web-container/get-started#make-the-page-cross-origin-isolated)) through a Vite middleware in `vite dev` and `vite preview`, Nitro route rules in the built server (preserving existing rule keys and headers), and a Nuxt client route middleware that loads a new document across `routes`. With `credentialless`, the page can still load cross-origin images and scripts without credentials.
 
 If the page sends `Cross-Origin-Embedder-Policy: require-corp` instead, pass `coep: "require-corp"` to `bootWebContainer()`.
 
@@ -38,13 +32,7 @@ const seed = await container.run(["node", "scripts/seed.js"], { cwd: "." })
 console.log(await seed.text())
 ```
 
-- `"install"` runs `npm install`. `"pnpm-install"` uses pnpm with a flat `node_modules` directory. `"dev"` and `"build"` run the npm scripts of the app. An array runs that command line.
-- Only one `run("dev")` or `run(command, { preview: true })` may be active, also while it spawns. Another call rejects until the process exits. Call `kill()` and await `exit` before you start it again.
-- `output` is a stream that you read once. It buffers up to 65,536 characters and drops more output until its reader catches up.
-- `text()` resolves with the last 65,536 characters of output after the process exits.
-- Pass `signal` to kill the process with an `AbortController`.
-
-`container.fs` is the WebContainer file system API: `readFile`, `writeFile`, `readdir`, `mkdir`, `rm`, and `watch`. Only one container runs per page. Call `container.teardown()` before you boot another.
+`output` buffers up to 65,536 characters and drops more output until its reader catches up. See [`container.run()`](/docs/web-container/reference#containerruncommand-options) for all command names, options, and return members, and [Limits](/docs/web-container/limits-and-errors#limits) for single-container and single-`dev` rules. Call `container.teardown()` before you boot another container.
 
 ## Run a built server from an archive
 
@@ -61,17 +49,9 @@ const { url } = await server.previewReady
 
 `previewReady` rejects if the process exits before a server listens on `PORT`.
 
-## Pass secrets to one process
-
-`run()` takes `env` for that process only. Nothing is stored in the container or sent to a ViteHub server:
-
-```ts [src/playground.ts] fragment
-await container.run("dev", { env: { OPENAI_API_KEY: key } })
-```
-
 ## Describe connectable accounts
 
-`vite-hub/web-container/connect` describes the accounts that a page offers to the reader. It does not run an OAuth flow: for a provider with `auth: "oauth"`, `ConnectPanel` emits `oauth`, and the page signs the reader in through its own server, which holds the client secret. `connectEnv()` maps the credentials that the reader gives to the `env` variables of each provider:
+`run()` takes `env` for that process only, so secrets are not stored in the container or sent to a ViteHub server. `vite-hub/web-container/connect` describes the accounts that a page offers to the reader. It does not run an OAuth flow: for a provider with `auth: "oauth"`, `ConnectPanel` emits `oauth`, and the page signs the reader in through its own server, which holds the client secret. `connectEnv()` maps the credentials that the reader gives to the `env` variables of each provider:
 
 ```ts [src/playground.ts] fragment
 import { connectEnv, defineConnect } from "vite-hub/web-container/connect"

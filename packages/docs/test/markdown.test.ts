@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest"
 
 import { textContent } from "comark/utils"
 
-import { createDocsParser, docsImageSizes, docsSearchSections } from "../src/markdown.ts"
+import { createDocsParser, createDocsSearchParser, docsImageSizes, docsSearchSections } from "../src/markdown.ts"
 
 import type { ComarkPlugin, Node as ComarkNode } from "comark"
 
@@ -37,7 +37,7 @@ const source = [
 
 function find(nodes: ComarkNode[], tag: string): Extract<ComarkNode, unknown[]> | undefined {
   for (const node of nodes) {
-    if (typeof node === "string") continue
+    if (typeof node === "string" || node[0] === null) continue
     if (node[0] === tag) return node
     const found = find(node.slice(2) as ComarkNode[], tag)
     if (found) return found
@@ -161,16 +161,6 @@ describe("docs search sections", () => {
 })
 
 describe("comark-ui blocks", () => {
-  function find(nodes: ComarkNode[], tag: string): Extract<ComarkNode, unknown[]> | undefined {
-    for (const node of nodes) {
-      if (typeof node === "string" || node[0] === null) continue
-      if (node[0] === tag) return node
-      const found = find(node.slice(2) as ComarkNode[], tag)
-      if (found) return found
-    }
-    return undefined
-  }
-
   it("turns a GitHub alert into comark-ui's callout", async () => {
     const { nodes } = await parse("> [!WARNING]\n> Rotate the key first.\n")
 
@@ -450,5 +440,106 @@ describe("docs examples", () => {
     const [page] = docsSearchSections("/docs/bold", "Bold", nodes)
 
     expect(page?.content).toBe("Some **bold** text.")
+  })
+
+  it("gives search plugins the same highlighted code as a cached page", async () => {
+    const caption: ComarkPlugin = {
+      name: "caption",
+      post({ tree }) {
+        if (String(find(tree.nodes, "pre")?.[1].class).includes("github-light-default")) {
+          tree.nodes = [["p", {}, "Highlighted example"]]
+        }
+      },
+    }
+    const options = { plugins: [caption] }
+    const markdown = "```ts\nconst x = 1\n```"
+    const cold = await createDocsSearchParser(options)(markdown)
+    const warm = await createDocsParser(options)(markdown)
+    const sections = docsSearchSections("/example", "Example", cold.nodes)
+    expect(sections).toEqual(docsSearchSections("/example", "Example", warm.nodes))
+    expect(JSON.stringify(sections)).toContain("Highlighted example")
+  })
+
+  it("extracts identical search sections from createDocsSearchParser and createDocsParser", async () => {
+    const options = {
+      examples: { ButtonExample: "<template><button>Save</button></template>" },
+    }
+    const full = createDocsParser(options)
+    const fast = createDocsSearchParser(options)
+    const doc = [
+      source,
+      "",
+      "::file-tree",
+      "```",
+      "src/hello.ts",
+      "```",
+      "::",
+      "",
+      "## :time[2020-01-01]",
+      "",
+      "Color: `#1e90ff`",
+      "",
+      "## See :ref{#fig-login}",
+      "",
+      "![The login page](login.png){#fig-login}",
+      "",
+      "Press ++ctrl+shift+k++",
+      "",
+      "```ts",
+      "const x = 1 // <1>",
+      "```",
+      "",
+      "1. A note.",
+      "",
+      "```mermaid",
+      "graph TD",
+      "  Start --> End",
+      "```",
+      "",
+      '## Run :suggestion[npm]{to="pnpm"}',
+      "",
+      "::diff",
+      "```ts",
+      "const before = 1",
+      "```",
+      "```ts",
+      "const after = 2",
+      "```",
+      "::",
+      "",
+      "::question{#callback}",
+      "Which callback runs first?",
+      "",
+      "- [x] A promise",
+      "- [ ] A timer",
+      "::",
+      "",
+      ":::example",
+      "```md",
+      "## Ignored preview heading",
+      "",
+      "Preview text.",
+      "```",
+      ":::",
+      "",
+      '::example{name="ButtonExample"}',
+      "::",
+    ].join("\n")
+    expect(docsSearchSections("/docs/parity", "Parity", (await fast(doc)).nodes))
+      .toEqual(docsSearchSections("/docs/parity", "Parity", (await full(doc)).nodes))
+    const replaceCode = {
+      name: "replace-code",
+      post(state: { tree: { nodes: ComarkNode[] } }) {
+        if (state.tree.nodes[0]?.[0] === "pre") state.tree.nodes = [["p", {}, "Replacement text"]]
+      },
+    }
+    const custom = { ...options, plugins: [replaceCode] }
+    const named = '::example{name="ButtonExample"}\n::'
+    const sections = docsSearchSections("/docs/example", "Example", (await createDocsSearchParser(custom)(named)).nodes)
+    expect(sections).toEqual(docsSearchSections("/docs/example", "Example", (await createDocsParser(custom)(named)).nodes))
+    expect(JSON.stringify(sections)).toContain("Replacement text")
+    const withPlugin = { plugins: [{ name: "custom-note", post: (state: { tree: { nodes: ComarkNode[] } }) => { state.tree.nodes.push(["p", {}, "Custom plugin text."]) } }] }
+    expect(docsSearchSections("/docs/plugin", "Plugin", (await createDocsSearchParser(withPlugin)("## Intro\n\nBody.\n")).nodes))
+      .toEqual(docsSearchSections("/docs/plugin", "Plugin", (await createDocsParser(withPlugin)("## Intro\n\nBody.\n")).nodes))
   })
 })

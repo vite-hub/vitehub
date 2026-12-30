@@ -16,6 +16,10 @@ icon: i-lucide-circle-alert
 - OAuth callbacks accept each `state` once, from the same browser and manager that started the flow.
 - All management, connect, callback, and return URLs preserve Vite `base`.
 - A database lease serializes rotating refresh-token refreshes.
+- An actor can have about 500 requests that wait for approval on one Connection. Requests sent at the same moment can pass the limit by a few. After that, ViteHub stores no more until a manager approves or denies some.
+- A sign-in or key belongs to the address that the Definition had when you connected: its `mcp`, `tokenEndpoint` and API origins, and its `issuer` when ViteHub finds the sign-in server through `mcp`. If one of them changes, or ChatGPT is replaced by another provider, calls that depend on it return `CONNECTIONS_NEEDS_RECONNECT` and nothing is sent. Connect again to use the new address. The same URL written another way, for example with `:443`, is not a change.
+- APIs are compared by origin. Connect again before you call an API on a new origin. An API that moves to another path on the same origin keeps the connection.
+- A connection from an earlier release has no address yet. A sign-in takes the current one from the Definition at its next refresh, and one that you started just before the upgrade takes it when it finishes. A sign-in without a refresh token follows the Definition until you connect again, and an API key until you set it again. Update every worker, because an older one drops the address when it refreshes a token.
 
 ## Errors
 
@@ -23,11 +27,11 @@ Management routes return `{ error: { code, message, fix, docs } }`. `message` sa
 
 ### CONNECTIONS_APPROVAL_REQUIRED
 
-The action needs approval.
+The action needs approval. `isConnectionError(error, ['CONNECTIONS_APPROVAL_REQUIRED'])` narrows the error, and `error.data?.approval` is the id to pass to `approve()` or `deny()`.
 
 ### CONNECTIONS_AUTHORIZATION_EXPIRED
 
-The callback carried a `state` that the server does not know. Each link works once, for 10 minutes, so the sign-in took longer, the link was used, or the server lost the pending sign-in. `vitehub connections connect` waits 10 minutes and prints the expiry. Run it again, and finish in time.
+The callback carried a `state` that the server does not know. Each link works once, for 10 minutes, so the sign-in took longer, the link was used, the address in the Definition changed, or the server lost the pending sign-in. `vitehub connections connect` waits 10 minutes and prints the expiry. Run it again, and finish in time.
 
 ### CONNECTIONS_AUTHORIZATION_CANCELLED
 
@@ -43,7 +47,7 @@ Send `application/json`.
 
 ### CONNECTIONS_DENIED
 
-Access rules deny this actor.
+Access rules deny this actor, or about 500 of its requests on this Connection already wait for approval. Approve or deny some of them, then try again.
 
 ### CONNECTIONS_EXECUTION_UNKNOWN
 
@@ -101,7 +105,7 @@ Use the method in `Allow`.
 
 ### CONNECTIONS_NEEDS_RECONNECT
 
-Connect the Connection again.
+Connect the Connection again. The grant ended, or the address in the Definition changed after you connected.
 
 ### CONNECTIONS_NOT_CONFIGURED
 

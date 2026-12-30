@@ -1,0 +1,251 @@
+{
+  "type": "diff",
+  "version": "10",
+  "dialect": "postgres",
+  "id": "eeed3aa2-5d64-4acf-a2e4-b26447a8274e",
+  "prevIds": [
+    "8e7d10e9-9c0f-4468-8bf5-663c445d9d0f"
+  ],
+  "footprints": [
+    {
+      "statementType": "create_table",
+      "statementTarget": [
+        "table",
+        "public",
+        "vitehub_agent_invocations_steps"
+      ],
+      "writes": [
+        "s|tbl|public.vitehub_agent_invocations_steps",
+        "n|tbl|public.vitehub_agent_invocations_steps",
+        "e|tbl|public.vitehub_agent_invocations_steps",
+        "n|rel|public.vitehub_agent_invocations_steps",
+        "n|type|public.vitehub_agent_invocations_steps",
+        "n|rel|public.vitehub_agent_invocations_steps_pk"
+      ],
+      "reads": [
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "create_table",
+      "statementTarget": [
+        "table",
+        "public",
+        "workspace_history_partitions"
+      ],
+      "writes": [
+        "s|tbl|public.workspace_history_partitions",
+        "n|tbl|public.workspace_history_partitions",
+        "e|tbl|public.workspace_history_partitions",
+        "n|rel|public.workspace_history_partitions",
+        "n|type|public.workspace_history_partitions",
+        "n|rel|public.workspace_history_partitions_pkey",
+        "n|rel|public.workspace_history_partitions_workspace_key"
+      ],
+      "reads": [
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": [
+        "table",
+        "public",
+        "vitehub_agent_invocations_steps"
+      ],
+      "writes": [
+        "s|fk|public.vitehub_agent_invocations_steps.vitehub_agent_invocations_steps_invocation_fk",
+        "n|fk|public.vitehub_agent_invocations_steps.vitehub_agent_invocations_steps_invocation_fk",
+        "e|fk|public.vitehub_agent_invocations_steps.vitehub_agent_invocations_steps_invocation_fk",
+        "n|con|public.vitehub_agent_invocations_steps.vitehub_agent_invocations_steps_invocation_fk"
+      ],
+      "reads": [
+        "n|tbl|public.vitehub_agent_invocations_steps",
+        "n|sch|public",
+        "n|tbl|public.vitehub_agent_invocations",
+        "n|sch|public",
+        "n|col|public.vitehub_agent_invocations_steps.invocation_sequence",
+        "n|col|public.vitehub_agent_invocations.sequence",
+        "e|uniqueness|public.vitehub_agent_invocations.sequence"
+      ]
+    }
+  ],
+  "deltas": [
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "name": "vitehub_agent_invocations_steps",
+        "isRlsEnabled": false,
+        "entityType": "tables"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "name": "workspace_history_partitions",
+        "isRlsEnabled": false,
+        "entityType": "tables"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "vitehub_agent_invocations_steps",
+        "name": "invocation_sequence",
+        "type": "bigint",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "vitehub_agent_invocations_steps",
+        "name": "key",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "vitehub_agent_invocations_steps",
+        "name": "value",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "workspace_history_partitions",
+        "name": "parent",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "workspace_history_partitions",
+        "name": "partition",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "workspace_history_partitions",
+        "name": "workspace",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "vitehub_agent_invocations_steps",
+        "name": "vitehub_agent_invocations_steps_invocation_fk",
+        "nameExplicit": true,
+        "columns": [
+          "invocation_sequence"
+        ],
+        "schemaTo": "public",
+        "tableTo": "vitehub_agent_invocations",
+        "columnsTo": [
+          "sequence"
+        ],
+        "onUpdate": "NO ACTION",
+        "onDelete": "CASCADE",
+        "entityType": "fks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "vitehub_agent_invocations_steps",
+        "name": "vitehub_agent_invocations_steps_pk",
+        "columns": [
+          "invocation_sequence",
+          "key"
+        ],
+        "nameExplicit": true,
+        "entityType": "pks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "workspace_history_partitions",
+        "name": "workspace_history_partitions_pkey",
+        "columns": [
+          "parent",
+          "partition"
+        ],
+        "nameExplicit": false,
+        "entityType": "pks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "workspace_history_partitions",
+        "name": "workspace_history_partitions_workspace_key",
+        "nameExplicit": false,
+        "columns": [
+          "workspace"
+        ],
+        "nullsNotDistinct": false,
+        "entityType": "uniques"
+      }
+    }
+  ]
+}

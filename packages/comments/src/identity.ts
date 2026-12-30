@@ -19,6 +19,8 @@ export function personOf(user: CommentUser): CommentUser {
   return {
     id: guest && !isGuestId(user.id) ? `${guestIdPrefix}${user.id}` : user.id,
     ...(user.name ? { name: user.name } : {}),
+    ...(text(user.username) ? { username: user.username } : {}),
+    ...(user.kind === "agent" || user.kind === "user" ? { kind: user.kind } : {}),
     ...(user.image ? { image: user.image } : {}),
     ...(guest ? { guest: true } : {}),
   }

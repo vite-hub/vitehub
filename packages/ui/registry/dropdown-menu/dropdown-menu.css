@@ -44,7 +44,7 @@
     backdrop-filter: blur(12px);
     background: var(--vh-popover);
     border: 0;
-    border-radius: calc(var(--vh-radius) * 1.125);
+    border-radius: calc(var(--vh-radius) * 1.5);
     box-shadow: var(--vh-shadow-popover);
     color: var(--vh-text);
     font-size: 0.875rem;
@@ -64,7 +64,7 @@
     [data-slot="dropdown-menu-sub-trigger"]
   ) {
     align-items: center;
-    border-radius: calc(var(--vh-radius) * 0.75 - 0.125rem);
+    border-radius: calc(var(--vh-radius) * 0.75);
     cursor: default;
     display: flex;
     gap: 0.5rem;

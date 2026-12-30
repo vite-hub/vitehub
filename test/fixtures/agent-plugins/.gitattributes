@@ -1,0 +1,3 @@
+* -text linguist-vendored=true
+README.md text linguist-vendored=false
+.gitattributes text linguist-vendored=false

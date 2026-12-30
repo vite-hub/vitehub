@@ -3,7 +3,7 @@
  * Wrap the card in a Vue Transition to keep a closing thread mounted through its leave animation.
  */
 import { defineComponent, h, type PropType, ref, shallowRef, type SlotsType, type VNode, watchPostEffect } from "vue";
-import { type CommentCardAnchor, type CommentCardInset, type CommentCardKind, placeCommentCard } from "../headless/comment-card.ts";
+import { type CommentCardAnchor, type CommentCardInset, type CommentCardKind, type CommentCardPlacement, closesCommentCard, commentCardStyle, followCommentCard } from "../headless/comment-card.ts";
 
 export interface CommentCardProps {
   kind: CommentCardKind;
@@ -36,35 +36,17 @@ export const CommentCard = defineComponent({
   slots: Object as SlotsType<CommentCardSlots>,
   setup(props, { emit, slots }) {
     const root = ref<HTMLElement>();
-    const placement = shallowRef<ReturnType<typeof placeCommentCard>>();
+    const placement = shallowRef<CommentCardPlacement>();
 
     watchPostEffect((cleanup) => {
       const element = root.value;
       const anchor = props.anchor;
       if (!element || !anchor) return;
-      const place = () => {
-        placement.value = placeCommentCard({
-          kind: props.kind,
-          anchor,
-          inset: props.inset,
-          size: { width: 0, height: element.offsetHeight },
-          viewport: { width: window.innerWidth, height: window.innerHeight },
-        });
-      };
-      place();
-      const observer = new ResizeObserver(place);
-      observer.observe(element, { box: "border-box" });
-      window.addEventListener("scroll", place, true);
-      window.addEventListener("resize", place);
-      cleanup(() => {
-        observer.disconnect();
-        window.removeEventListener("scroll", place, true);
-        window.removeEventListener("resize", place);
-      });
+      cleanup(followCommentCard(element, () => ({ kind: props.kind, anchor, inset: props.inset }), (next) => (placement.value = next)));
     });
 
     return () => {
-      const card = props.anchor && placement.value;
+      const card = props.anchor ? placement.value : undefined;
       const thread = props.kind === "thread";
       return h("section", {
         "aria-label": props.label ?? (thread ? "Comment thread" : "New comment"),
@@ -75,16 +57,9 @@ export const CommentCard = defineComponent({
         "data-docked": !props.anchor || props.anchor.rail ? "" : undefined,
         ref: root,
         role: thread ? "dialog" : undefined,
-        style: card ? {
-          "--vh-card-available-height": `${card.maxHeight}px`,
-          position: "fixed",
-          left: `${card.left}px`,
-          top: `${card.top}px`,
-          width: `${card.width}px`,
-          transformOrigin: card.origin,
-        } : undefined,
+        style: commentCardStyle(card),
         onKeydown(event: KeyboardEvent) {
-          if (event.key === "Escape" && !event.defaultPrevented && !event.isComposing) emit("close");
+          if (closesCommentCard(event)) emit("close");
         },
       }, slots.default?.());
     };

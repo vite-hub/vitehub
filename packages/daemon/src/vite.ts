@@ -4,7 +4,8 @@ import { join, relative, resolve } from "node:path"
 
 import { argumentExpression, defaultExportExpression, dynamic, objectProperties, scanModule, staticString, staticValue, unwrapExpression } from "@vite-hub/internal/build/scan-module"
 import { getDeploymentHost, isProductionBuild, resolveViteHubProjectRoot, VITEHUB_PROJECT_ROOT, VITEHUB_SERVER_DIRS } from "@vite-hub/internal/build/vite"
-import { discoverDaemons, writeFileIfChangedSync } from "@vite-hub/internal/definition-catalog"
+import { discoverDaemons } from "@vite-hub/internal/build/suffix-definitions"
+import { writeFileIfChangedSync } from "@vite-hub/internal/definition-catalog"
 import { resolveHost } from "@vite-hub/internal/hosting"
 import { relativeDefinitionFile } from "@vite-hub/internal/inspect"
 import { createNitroServerKit } from "@vite-hub/internal/nitro-kit"
@@ -229,7 +230,10 @@ export function renderCloudflareDaemonPlugin(daemons: readonly DiscoveredDefinit
     "export default definePlugin((nitroApp) => {",
     "  if (import.meta.prerender) return",
     `  const ensure = startCloudflareDaemons({ daemons: ${daemonMap(daemons)} })`,
-    "  nitroApp.hooks.hook(\"request\", event => ensure(event.req.runtime.cloudflare))",
+    "  nitroApp.hooks.hook(\"request\", (event) => {",
+    "    const cloudflare = event.req.runtime?.cloudflare",
+    "    if (cloudflare) ensure(cloudflare)",
+    "  })",
     "  for (const hook of [\"cloudflare:scheduled\", \"cloudflare:queue\", \"cloudflare:email\"]) nitroApp.hooks.hook(hook, ensure)",
     "})",
     "",

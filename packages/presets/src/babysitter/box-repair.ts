@@ -2,6 +2,7 @@ import { execFile } from "node:child_process";
 import { chmod, lstat, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { dirname, isAbsolute, join, posix, relative } from "node:path";
 import { promisify } from "node:util";
+import { mapWithLimit } from "@vite-hub/internal/concurrency";
 import type { SandboxSession } from "@vite-hub/sandbox";
 import { presetsErrorDiagnostics } from "../error-diagnostics.ts";
 
@@ -83,16 +84,37 @@ export async function publishSandboxDependencies(session: SandboxSession, checko
     }
   }
   await visit("");
-  async function visitSandbox(path: string) {
-    for (const entry of await session.fs.list(posix.join(session.cwd, path), { signal })) {
-      const name = posix.basename(entry.path);
-      if (name === ".git" || name === ".yarn") continue;
-      const child = path ? `${path}/${name}` : name;
-      if (name === "node_modules") outputs.add(child);
-      else if (entry.type === "directory") await visitSandbox(child);
+  const limit = Math.max(1, Math.min(8, session.inspectionConcurrency ?? 8));
+  type Directory = { path: string; children: (Directory | string)[] };
+  const root: Directory = { path: "", children: [] };
+  let level = [root];
+  while (level.length) {
+    const batches = await mapWithLimit(level, limit, async ({ path, children }) => {
+      signal.throwIfAborted();
+      const directories: Directory[] = [];
+      for (const entry of await session.fs.list(posix.join(session.cwd, path), { signal })) {
+        const name = posix.basename(entry.path);
+        if (name === ".git" || name === ".yarn") continue;
+        const child = path ? `${path}/${name}` : name;
+        if (name === "node_modules") children.push(child);
+        else if (entry.type === "directory") {
+          const directory = { path: child, children: [] };
+          children.push(directory);
+          directories.push(directory);
+        }
+      }
+      return directories;
+    });
+    level = batches.flat();
+  }
+  function collect({ children }: Directory) {
+    for (const child of children) {
+      if (typeof child === "string") outputs.add(child);
+      else collect(child);
     }
   }
-  await visitSandbox("");
+  collect(root);
+  signal.throwIfAborted();
   const present: string[] = [];
   for (const path of outputs) {
     if (await lstat(join(checkout, path)).catch(() => undefined)) present.push(path);

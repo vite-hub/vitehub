@@ -15,6 +15,13 @@
       "when": 1794049197760,
       "tag": "0001_comments_and_rate_limit",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "6",
+      "when": 1797635461569,
+      "tag": "0002_workspace_history_partitions",
+      "breakpoints": true
     }
   ]
 }

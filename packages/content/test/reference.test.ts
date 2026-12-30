@@ -1,36 +1,30 @@
 import { afterEach, describe, expect, expectTypeOf, it, vi } from "vitest"
 import { z } from "zod"
 
-import { createOperationRegistry } from "@vite-hub/internal/operations"
 import { openWorkspaceFiles } from "@vite-hub/workspace/internal/files"
 
-import { runContentCli } from "../src/cli.ts"
 import { documents, optional, reference } from "../src/collections.ts"
 import { defineContent } from "../src/index.ts"
-import { contentOperations } from "../src/operations.ts"
-import { operationRpcRequest, operationRpcResponse } from "../../internal/test-utils/operation-rpc.ts"
-import { historyWorkspace } from "./history-workspace.ts"
+import { createContentCli } from "./support/cli.ts"
+import { createContent, createHistoryWorkspace } from "./support/workspace.ts"
 
 import type { ContentAuthorize } from "../src/index.ts"
 
-const cleanup: Array<() => Promise<void> | void> = []
-
-afterEach(async () => {
+afterEach(() => {
   vi.unstubAllEnvs()
-  for (const dispose of cleanup.splice(0).reverse()) await dispose()
 })
 
 const authorFields = { name: z.string().min(1) }
 const postFields = { title: z.string().min(1), author: reference("authors"), related: optional(reference("posts", { many: true })) }
 
 async function setup(options: { authorize?: ContentAuthorize, draftFiles?: Record<string, string>, localized?: boolean } = {}) {
-  const workspace = await historyWorkspace(cleanup, { sessions: true })
+  const workspace = await createHistoryWorkspace({ sessions: true })
   if (options.draftFiles) {
     await openWorkspaceFiles(workspace as never, { mode: "write" }).history.commit({
       ref: "draft", ifHead: null, changes: { put: options.draftFiles },
     })
   }
-  const content = defineContent({
+  const content = createContent({
     workspace,
     ...options.authorize ? { authorize: options.authorize } : {},
     collections: {
@@ -41,28 +35,13 @@ async function setup(options: { authorize?: ContentAuthorize, draftFiles?: Recor
       notes: documents({ path: "notes/*.json", fields: { author: optional(reference("authors")), "editor.author": optional(reference("authors")) } }),
       links: documents({ path: "links/*.json", fields: { note: reference("notes") } }),
     },
-    logger: false,
   })
-  cleanup.push(() => content.dispose())
   return { content, authors: content.collection("authors"), posts: content.collection("posts"), notes: content.collection("notes") }
 }
 
 function cli(content: unknown, surface: "cli" | "http" = "cli") {
   vi.stubEnv("NODE_ENV", "development")
-  const registry = createOperationRegistry([{ operations: contentOperations }])
-  Reflect.set(globalThis, Symbol.for("vitehub.content.module"), async () => ({ default: content }))
-  cleanup.push(() => { Reflect.deleteProperty(globalThis, Symbol.for("vitehub.content.module")) })
-  const fetch = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
-    const { input, operation } = operationRpcRequest(url, init?.body)
-    return operationRpcResponse(url, await registry.call(operation, input, { app: { access: { mode: surface === "cli" ? "local" : "open", sections: "all" }, development: true, ...(surface === "cli" ? { surface } : {}), user: null }, caller: "http" }))
-  })
-  return async (...args: string[]) => {
-    let stdout = ""
-    let stderr = ""
-    const write = (append: (chunk: string) => void) => ({ write: (chunk: string | Uint8Array) => (append(String(chunk)), true) })
-    const code = await runContentCli(args, { cwd: "/app", env: { VITEHUB_DEV_SERVER_URL: "http://localhost:5173" }, rootDir: "/app", stderr: write(chunk => stderr += chunk), stdout: write(chunk => stdout += chunk) }, { fetch })
-    return { code, stderr, stdout }
-  }
+  return createContentCli(content, { surface }).run
 }
 
 describe("reference()", { timeout: 30_000 }, () => {
@@ -81,7 +60,7 @@ describe("reference()", { timeout: 30_000 }, () => {
   })
 
   it("rejects a reference to a collection that is not defined", async () => {
-    const workspace = await historyWorkspace(cleanup)
+    const workspace = await createHistoryWorkspace()
     expect(() => defineContent({ workspace, collections: { posts: documents({ path: "posts/*.md", fields: { author: reference("people") } }) }, logger: false }))
       .toThrow(expect.objectContaining({ code: "CONTENT_REFERENCE_COLLECTION_UNKNOWN", message: expect.stringContaining("Field \"author\" of Content collection \"posts\" references collection \"people\"") }))
     expect(() => reference("")).toThrow(expect.objectContaining({ code: "CONTENT_REFERENCE_FIELD_INVALID" }))

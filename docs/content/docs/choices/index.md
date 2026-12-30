@@ -13,6 +13,64 @@ icon: i-lucide-list-checks
   :landing-demo{name="choices"}
 ::
 
+## How it works
+
+::how-it-works
+### [List what people can pick](/docs/choices/get-started#declare-your-options)
+
+The model can pick only from your list. It cannot invent a supplier.
+
+```ts [server/utils/forecast-choices.ts] {4-7} fragment
+groups: {
+  supplier: {
+    label: 'Supplier',
+    options: toOptions(suppliers, {
+      value: supplier => supplier.id,
+      label: supplier => supplier.name,
+    }),
+  },
+},
+```
+
+| Value | Label |
+| --- | --- |
+| `nord` | Nord Parts |
+| `vak` | Vak Supply |
+
+### [Turn text into values](/docs/choices/server-api#resolve-text)
+
+The answer holds your values, not the words that the person typed.
+
+```ts [server/api/choices.post.ts] {1} fragment
+const [error, selection] = await forecast.resolve(text)
+if (error) throw new HTTPError({ status: 422, message: error.message })
+return selection
+```
+
+| Text | Answer |
+| --- | --- |
+| `nord parts except vak supply` | `{ "supplier": { "include": ["nord"], "exclude": ["vak"] } }` |
+| Empty | `422` `The text is empty. Nothing was asked.` |
+
+### [Set your own filters](/docs/choices/client#use-it)
+
+Choices never changes your state. You do it in `onSelect`.
+
+```ts [FilterBar.vue] {5} fragment
+const ai = useChoices<typeof forecast>({
+  resolve: (text, { signal }) =>
+    $fetch('/api/choices', { method: 'POST', body: { text }, signal }),
+  // Bridge out: the selection becomes your state
+  onSelect: selection => filters.setSuppliers(selection.supplier),
+})
+```
+
+| Filter | Suppliers |
+| --- | --- |
+| Shown | Nord Parts |
+| Hidden | Vak Supply |
+::
+
 ## Use it when
 
 | You need | Use |
@@ -29,14 +87,6 @@ icon: i-lucide-list-checks
 | Cloudflare | Tested in Nuxt dev and build |
 
 No Vite plugin required. See [Nuxt test coverage](/docs/hosts/support-matrix#nuxt).
-
-## What you get
-
-- [Closed option sets](/docs/choices/concepts#the-model-never-invents-a-value): returns `include`, `exclude`, or ranked picks only from your declared option values.
-- [Server routes you own](/docs/choices/server-api#resolve-text): call `resolve()` in your route so auth, rate limits, and keys stay server-side.
-- [Vue input binding](/docs/choices/client): `useChoices()` tracks typing, cancels stale requests, and writes selections to your state.
-- [Keyless dev mode](/docs/choices/server-api#run-with-no-api-key): `wordGateway()` and dev fallback match option words locally without an API key.
-- [Pre-flight inspection](/docs/choices/server-api#inspect): `inspect()` checks option limits and previews questions without calling the gateway.
 
 ## Limits
 

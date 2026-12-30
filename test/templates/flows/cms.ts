@@ -13,21 +13,21 @@ export const cms: Record<string, Flow> = {
   },
 
   async content(app) {
-    const post = await app.fetch("/posts/crossing")
-    expect(post.status).toBe(200)
-    expect(await post.text()).toContain("The wind had fallen overnight.")
-    expect(await (await app.fetch("/rss.xml")).text()).toContain("The crossing")
-    expect(await (await app.fetch("/sitemap.xml")).text()).toContain("/pages/about")
+    const page = await app.fetch("/pricing")
+    expect(page.status).toBe(200)
+    expect(await page.text()).toContain("Paid plans bill monthly.")
+    expect(await (await app.fetch("/")).text()).toContain("Know when your site goes down")
+    expect(await (await app.fetch("/sitemap.xml")).text()).toContain("/changelog")
   },
 
   async comments(app) {
-    const page = "/posts/crossing"
+    const page = "/pricing"
     const comment = (body: string, field: string) => app.fetch("/_vitehub/comments/threads", {
       method: "POST",
       headers: { "content-type": "application/json", origin: app.origin },
       body: JSON.stringify({ page, body, anchor: { kind: "element", selector: "h1", field, x: 100, y: 200 } }),
     })
-    const title = "posts:crossing#title"
+    const title = "pages:pricing#title"
     if (selectedMode !== "dev") {
       expect((await comment("Title: Untrusted", title)).status).toBe(403)
       return
@@ -35,31 +35,31 @@ export const cms: Record<string, Flow> = {
     expect(await (await app.fetch(`${page}?vitehub`)).text()).toContain("/_vitehub/page/assets/loader.js")
     const note = await comment("I like this title", title)
     expect(await note.json()).toMatchObject({ data: { messages: [{ body: "I like this title" }] } })
-    const mismatch = await comment("Title: Wrong post", "posts:keeper#title")
-    expect(await mismatch.json()).toMatchObject({ data: { messages: [{ body: "Title: Wrong post" }] } })
-    const edited = await comment("Title: Against the tide", title)
+    const mismatch = await comment("Title: Wrong page", "pages:changelog#title")
+    expect(await mismatch.json()).toMatchObject({ data: { messages: [{ body: "Title: Wrong page" }] } })
+    const edited = await comment("Title: Pricing for small teams", title)
     expect(await edited.json()).toMatchObject({ data: { messages: [
-      { body: "Title: Against the tide" },
+      { body: "Title: Pricing for small teams" },
       { author: { id: "headline" }, body: expect.stringContaining("Draft saved") },
     ] } })
-    const published = await app.fetch("/api/content/get/posts/crossing")
-    expect(await published.json()).toMatchObject({ data: { title: "The crossing" } })
+    const published = await app.fetch("/api/content/get/pages/pricing")
+    expect(await published.json()).toMatchObject({ data: { title: "Plans and pricing" } })
   },
 
   async database(app) {
-    const journal = await app.fetch("/api/journal")
-    expect(journal.status).toBe(200)
-    expect(await journal.json()).toMatchObject({
-      home: { data: { title: "Notes from the coast" } },
-      posts: [{ id: "crossing" }, { id: "islands" }, { id: "keeper" }],
+    const home = await app.fetch("/api/article?path=/")
+    expect(home.status).toBe(200)
+    expect(await home.json()).toMatchObject({ collection: "home", data: { title: "Know when your site goes down" } })
+    expect(await (await app.fetch("/api/site")).json()).toMatchObject({
+      pages: [{ url: "/changelog" }, { url: "/pricing" }],
     })
   },
 
   async workspace(app) {
-    const article = await app.fetch("/api/content/get/posts/crossing")
+    const article = await app.fetch("/api/content/get/pages/pricing")
     expect(article.status).toBe(200)
-    expect(await article.json()).toMatchObject({ data: { title: "The crossing", cover: "/images/cms/sail.webp" } })
-    expect(await (await app.fetch("/api/content/get/settings")).json()).toMatchObject({ data: { title: "Field Notes" } })
+    expect(await article.json()).toMatchObject({ data: { title: "Plans and pricing", cover: "/images/cms/sail.webp" } })
+    expect(await (await app.fetch("/api/content/get/settings")).json()).toMatchObject({ data: { title: "Northping" } })
   },
 
   async blob(app) {
@@ -67,6 +67,6 @@ export const cms: Record<string, Flow> = {
     expect(cover.status).toBe(200)
     expect(cover.headers.get("content-type")).toMatch(/^image\/webp\b/)
     expect((await cover.arrayBuffer()).byteLength).toBeGreaterThan(0)
-    expect((await app.fetch("/api/covers/crossing")).status).toBe(404)
+    expect((await app.fetch("/api/covers/pricing")).status).toBe(404)
   },
 }

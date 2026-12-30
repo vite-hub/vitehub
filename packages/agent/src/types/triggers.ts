@@ -198,7 +198,7 @@ export interface AgentChannelDispatchOptions {
    * Admit each item to the webhook queue instead of running it now, as if it arrived as its own webhook delivery.
    * The trigger must answer with `webhook.deliveryId` and a concurrency limit (or `serialize`). Items are admitted in
    * order, and the first item that cannot be admitted throws. Available while the Channel's webhook route runs the
-   * calling trigger with a queue-capable State, such as SQLite or libSQL.
+   * calling trigger with a State that has a webhook queue: SQLite, libSQL, or Postgres.
    */
   queue?: boolean
   /** Trigger of the same Channel that receives each item. */

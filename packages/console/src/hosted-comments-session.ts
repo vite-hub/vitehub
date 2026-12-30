@@ -30,6 +30,8 @@ export const consoleCommentSessions = sqliteTable("console_comment_sessions", {
   uniqueIndex("console_comment_sessions_code_hash_uidx").on(table.codeHash),
   uniqueIndex("console_comment_sessions_token_hash_uidx").on(table.tokenHash),
   index("console_comment_sessions_project_idx").on(table.projectId, table.expiresAt),
+  index("console_comment_sessions_grant_idx").on(table.grantId),
+  index("console_comment_sessions_user_idx").on(table.userId),
 ])
 
 /** The sessions of the hosted Comments embed, for `defineDatabase({ schema })` next to `consoleSchema`. */

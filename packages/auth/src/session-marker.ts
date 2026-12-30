@@ -2,6 +2,7 @@ import { isRequest } from "@vite-hub/runtime/internal/response"
 import { viteHubPageToolsCookie, viteHubPageToolsResetCookie, viteHubSessionMarkerCookie } from "@vite-hub/internal/runtime/page-tools-shared"
 import { resolveBaseURL } from "better-auth"
 import { getCookies } from "better-auth/cookies"
+import { wrapAuthApi } from "./client-address.ts"
 import { readSetCookies } from "./set-cookie.ts"
 
 import type { Auth } from "better-auth"
@@ -94,17 +95,15 @@ export function withSessionMarker(auth: Auth): Auth {
 
   const originalApi: Auth["api"] | undefined = Object.getOwnPropertyDescriptor(auth, "api")?.value
   if (originalApi) {
-    const api = Object.fromEntries(Object.entries(originalApi).map(([name, endpoint]) => [name, Object.assign(async (input?: ApiInput) => {
-      const result: unknown = await Reflect.apply(endpoint, originalApi, [input])
+    auth.api = wrapAuthApi(originalApi, (endpoint, api) => async (input?: ApiInput) => {
+      const result: unknown = await Reflect.apply(endpoint, api, [input])
       if (result instanceof Response) return markResponse(result, input)
       if (input?.returnHeaders && result && typeof result === "object" && "headers" in result && result.headers instanceof Headers) {
         const headers = await markHeaders(result.headers, input)
         return headers ? { ...result, headers } : result
       }
       return result
-    }, endpoint)]))
-    // SAFETY: every endpoint retains its arguments, result shape and metadata; only returned cookies change.
-    auth.api = api as Auth["api"]
+    })
   }
   return Object.assign(auth, { handler: markedHandler, fetch: markedHandler })
 }

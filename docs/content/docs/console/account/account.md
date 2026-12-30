@@ -11,12 +11,4 @@ The Console, the ViteHub MCP, and the `vitehub` CLI run the same operations for 
 | `whoami` | `vitehub whoami` | read | Shows the person, the team, and the roles that the tools act as. |
 | `update_account` | `vitehub account update <name>` | write | Changes your display name. Whitespace is trimmed, and the name can have up to 100 characters. |
 
-`update_account` needs your session, the MCP signed in as you, or an account-wide key from `vitehub login`. A key made in the Console is refused.
-
-## What stays in the Console
-
-| Action | Why |
-| --- | --- |
-| Add a passkey | It needs a WebAuthn ceremony in a browser. |
-| Remove a passkey | It needs the signed-in browser session, so a key cannot remove your last way to sign in. |
-| Link GitHub | It needs the GitHub OAuth redirect in a browser. |
+`update_account` needs your session, the MCP signed in as you, or an account-wide key from `vitehub login`. A key made in the Console is refused. Adding or removing passkeys and linking GitHub stay in the browser Console; see [Console actions without a tool or command](/docs/console/mcp#console-actions-and-operations-without-a-tool-or-command).

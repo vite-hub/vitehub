@@ -6,6 +6,7 @@ import { afterEach, expect, it, vi } from "vitest"
 import { favoriteAccountProjects, startConsoleProjects } from "../src/console/runtime/client/project-session"
 import { memoryProjectStorage } from "../src/console/runtime/client/projects"
 import Switcher from "../src/console/runtime/components/console-project-switcher.vue"
+import { stubOperationFetch } from "./support/operation-rpc.ts"
 
 async function open() {
   await openDevice()
@@ -14,7 +15,7 @@ async function open() {
   const state = startConsoleProjects({ base: "", home: "/", mode: "account", navigate, pageOrigin: "https://console.example.com", storage: memoryProjectStorage() })
   const teams = ["Personal", "Shop", "Studio"].map(name => ({ name, id: name, slug: name.toLowerCase() }))
   state.account.value = { user: { id: "ada", name: "Ada", email: "ada@example.com" }, hasEmail: true, teams, teamId: "Personal", roles: ["owner"], projects: [] }
-  const wrapper = mount(Switcher, { global: { stubs: {
+  const wrapper = mount(Switcher, { attachTo: document.body, global: { stubs: {
     ConsoleTooltip: { inheritAttrs: false, template: "<slot />" }, Icon: true, ConsoleAccountLink: true,
     Dialog: { props: ["open"], template: "<div v-if='open'><slot /></div>" },
     DialogContent: { template: "<section><slot /></section>" }, DialogTitle: true, DialogDescription: true, DialogBackdrop: true, DialogClose: true,
@@ -41,6 +42,34 @@ afterEach(async () => {
   localStorage.clear()
 })
 
+it("moves to the nearest row without measuring distant apps and keeps the selected status fresh", async () => {
+  const { wrapper, state } = await open()
+  state.projects.value = Array.from({ length: 20 }, (_, index) => ({ id: String(index), label: `App ${String(index).padStart(2, "0")}`, url: `https://app${index}.example.com` }))
+  await flushPromises()
+  const input = wrapper.get("input")
+  const options = wrapper.findAll("[role=option]")
+  const measure = vi.fn((index: number) => new DOMRect(index % 3 * 200, Math.floor(index / 3) * 50, 196, 46))
+  for (const [index, option] of options.entries()) option.element.getBoundingClientRect = () => measure(index)
+  await options[1]!.trigger("pointermove")
+  await input.trigger("keydown", { key: "ArrowDown" })
+  expect(input.attributes("aria-activedescendant")).toBe(options[4]!.attributes("id"))
+  expect(measure).not.toHaveBeenCalledWith(19)
+  state.statuses.value = { 4: "unreachable" }
+  await flushPromises()
+  expect(wrapper.get('[aria-selected="true"]').attributes("aria-label")).toContain("Unreachable")
+  await input.trigger("keydown", { key: "ArrowUp" })
+  expect(wrapper.findAll('[aria-selected="true"]').map(option => option.attributes("id"))).toEqual([options[1]!.attributes("id")])
+  await input.trigger("keydown", { key: "ArrowUp" })
+  expect(input.attributes("aria-activedescendant")).toBeUndefined()
+  options[1]!.element.getBoundingClientRect = () => new DOMRect(200, 0, 196, 45.5)
+  await options[3]!.trigger("pointermove")
+  await input.trigger("keydown", { key: "ArrowUp" })
+  expect(input.attributes("aria-activedescendant")).toBe(options[0]!.attributes("id"))
+  await input.setValue("App 19")
+  expect(wrapper.get('[aria-selected="true"]').text()).toContain("App 19")
+  wrapper.unmount()
+})
+
 it("browses teams in one dialog and refreshes the selected team's apps without changing the session", async () => {
   const { wrapper, team, navigate, state } = await open()
   const slow = deferredResponse()
@@ -51,7 +80,7 @@ it("browses teams in one dialog and refreshes the selected team's apps without c
     if (JSON.parse(String(init.body)).team === "Personal") return answer("Personal", "New app")
     return list()
   })
-  vi.stubGlobal("fetch", fetch)
+  stubOperationFetch(fetch)
   const panel = wrapper.get(".vitehub-switcher").element
   await team("Shop").trigger("pointerenter")
   await team("Shop").trigger("click")
@@ -89,7 +118,7 @@ it("uses the completed prefetch and discards a stored result when the team refus
   const { wrapper, team } = await open()
   const list = vi.fn().mockResolvedValueOnce(answer("Shop", null)).mockResolvedValueOnce(answer("Studio", "News")).mockResolvedValueOnce(Response.json({}, { status: 403 }))
   const fetch = vi.fn((path: string) => path.endsWith("apps.check") ? Response.json({ ok: true, output: { linked: true, answer: { name: "Books" }, status: 200 } }) : list())
-  vi.stubGlobal("fetch", fetch)
+  stubOperationFetch(fetch)
   await team("Shop").trigger("focus")
   await flushPromises()
   expect(fetch).toHaveBeenCalledTimes(1)
@@ -112,9 +141,9 @@ it.each([
   { status: 502, code: "CONSOLE_FORWARD_UNREACHABLE", label: "Unreachable" },
 ])("shows $label for a browsed app reporting $code", async ({ status, code, label }) => {
   const { wrapper, team } = await open()
-  vi.stubGlobal("fetch", vi.fn((path: string) => path.endsWith("apps.check")
+  stubOperationFetch((path: string) => path.endsWith("apps.check")
     ? Response.json({ ok: true, output: { linked: false, status, answer: { code } } })
-    : answer("Shop", "Store")))
+    : answer("Shop", "Store"))
   await team("Shop").trigger("click")
   await vi.waitFor(() => expect(wrapper.get("[role=option] .vitehub-switcher__status").text()).toBe(label))
   wrapper.unmount()
@@ -130,7 +159,7 @@ it("activates a team only when Enter opens an app in it", async () => {
     if (String(url).endsWith("apps.check")) return Response.json({ ok: true, output: { linked: true, status: 200 } })
     return activation.promise
   })
-  vi.stubGlobal("fetch", fetch)
+  stubOperationFetch(fetch)
   await team("Shop").trigger("click")
   await wrapper.get("input").setValue("Store")
   rows.resolve(answer("Shop", "Store"))

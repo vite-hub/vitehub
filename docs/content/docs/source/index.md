@@ -12,6 +12,66 @@ icon: i-lucide-folder-input
   :landing-demo{name="source"}
 ::
 
+## How it works
+
+::how-it-works
+### [Choose the files](/docs/source/server-api#name-sources-with-files)
+
+The file name is the Source name. Keys start inside `cwd`.
+
+```ts [server/sources/docs.ts] {2-3} fragment
+export default glob({
+  cwd: 'docs',
+  include: '**/*.md',
+})
+```
+
+| File | Key |
+| --- | --- |
+| `docs/intro.md` | `intro.md` |
+| `docs/logo.png` | Not in the Source |
+
+### [Read by key](/docs/source/server-api#source-reader-api)
+
+Only the files that `glob()` found have a key.
+
+```ts [server/api/intro.get.ts] {1} fragment
+const [error, intro] = await useSource('docs').read('intro.md')
+if (error) throw error
+return intro
+```
+
+| Key | Result |
+| --- | --- |
+| `intro.md` | `# Hello from Source` |
+| `../.env` | `SOURCE_FAILED`: `glob could not find "../.env".` |
+
+### [Publish a Collection](/docs/source/server-api#collections-over-an-array)
+
+The export name becomes the route. This one answers `GET /api/articles?tag=guide`.
+
+```ts [server/collections/articles.ts] {7} fragment
+export const articles = defineCollection({
+  access: 'public',
+  source: array([
+    { slug: 'hello', title: 'Hello', tag: 'news' },
+    { slug: 'vite', title: 'Why Vite', tag: 'guide' },
+  ], {
+    filters: ['tag'],
+    search: ['title'],
+  }),
+})
+```
+
+```json
+{
+  "items": [{ "slug": "vite", "title": "Why Vite", "tag": "guide" }],
+  "nextCursor": null,
+  "total": 1
+}
+```
+::
+
 ## Use it when
 
 | You need | Use |
@@ -30,14 +90,6 @@ icon: i-lucide-folder-input
 | Collection routes | Source plugin, added by `vitehub()` or the Nuxt module |
 
 [Compare Source hosts](/docs/source/hosts).
-
-## What you get
-
-- [Loaders](/docs/source/configure#source-loader-options): use `glob()`, `github()` with `@vite-hub/forge` installed, or `defineSource()`.
-- [Readers](/docs/source/server-api#source-reader-api): `useSource()` gives you `keys()`, `read()`, and `list()`.
-- [Caching](/docs/source/server-api#cache-a-source-reader): wrap remote Sources with `cachedSource()` and scope the cache name by access.
-- [Paged Collections](/docs/source/server-api#expose-a-typed-collection): generate GET routes over `array()` or Drizzle `table()`.
-- [Route access](/docs/source/server-api#protect-a-collection): set `access: 'public'` or `authorize`. Public `table()` routes require `transform`.
 
 ## Limits
 

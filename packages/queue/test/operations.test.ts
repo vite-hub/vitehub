@@ -1,7 +1,3 @@
-import { mkdtemp, rm } from "node:fs/promises"
-import { tmpdir } from "node:os"
-import { join } from "node:path"
-
 import { ViteHubError } from "@vite-hub/runtime"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import * as v from "valibot"
@@ -11,6 +7,7 @@ import { queueOperations } from "../src/operations.ts"
 import { closeLocalQueues, createLocalQueueRuntimeClient, startLocalQueue } from "../src/internal/runtime/local-client.ts"
 import { setQueueRuntimeConfig, setQueueRuntimeRegistry } from "../src/internal/runtime/state.ts"
 import { createVercelQueueClient } from "../src/drivers/vercel.ts"
+import { tempDir } from "./support/temp.ts"
 
 import { createOperationRegistry } from "@vite-hub/internal/operations"
 
@@ -160,18 +157,15 @@ describe("queue operations", () => {
 })
 
 describe("queue job operations", () => {
-  let base: string | undefined
   const deliveryWait = { timeout: 5_000 }
 
-  afterEach(async () => {
+  afterEach(() => {
     closeLocalQueues()
     vi.restoreAllMocks()
-    if (base) await rm(base, { force: true, recursive: true })
-    base = undefined
   })
 
   async function installDev(handler: (job: { attempts: number, payload: unknown }) => unknown, { development = true, retryLimit = 3 } = {}) {
-    base = await mkdtemp(join(tmpdir(), "vitehub-queue-jobs-"))
+    const base = await tempDir("vitehub-queue-jobs-")
     vi.spyOn(console, "error").mockImplementation(() => {})
     vi.spyOn(console, "warn").mockImplementation(() => {})
     const config = { base, ...(development ? { development } : {}), driver: "local", rules: "cloudflare" } as const

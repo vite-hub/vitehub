@@ -15,9 +15,18 @@ export function createFakeCloudflareStateNamespace(): ViteHubAgentStateDurableOb
       locks.set(threadId, lock)
       return lock
     },
-    acquireLockWith(threadId, ttlMs, mutations, keys) {
+    acquireLockWith(threadId, ttlMs, mutations, keys, onContentionMutations) {
       const lock = stub.acquireLock(threadId, ttlMs) as Lock | null
-      if (!lock) return { lock, values: [] }
+      if (!lock) {
+        if (onContentionMutations?.length) {
+          for (const mutation of onContentionMutations) {
+            if (mutation.type === "delete") values.delete(mutation.key)
+            else values.set(mutation.key, JSON.stringify(mutation.value))
+          }
+          return { contentionApplied: true, lock, values: [] }
+        }
+        return { lock, values: [] }
+      }
       stub.cacheMutateWithLock(threadId, lock.token, mutations)
       return { lock, values: keys.map(key => values.get(key) || null) }
     },
@@ -41,6 +50,9 @@ export function createFakeCloudflareStateNamespace(): ViteHubAgentStateDurableOb
     },
     cacheGet(key) {
       return values.get(key) || null
+    },
+    cacheGetMany(keys) {
+      return keys.map(key => values.get(key) || null)
     },
     cacheSet(key, value) {
       values.set(key, value)
@@ -81,6 +93,9 @@ export function createFakeCloudflareStateNamespace(): ViteHubAgentStateDurableOb
     },
     listGet(key) {
       return lists.get(key) || []
+    },
+    listGetMany(keys) {
+      return keys.map(key => [...(lists.get(key) || [])])
     },
     queueDepth(threadId) {
       return queues.get(threadId)?.length || 0

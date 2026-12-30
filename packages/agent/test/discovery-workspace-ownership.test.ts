@@ -1,10 +1,9 @@
-import { cp, mkdir, mkdtemp, readdir, rename, rm, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { cp, mkdir, readdir, rename, writeFile } from "node:fs/promises"
 import { SourceMap } from "node:module"
 import type { SourceMapPayload } from "node:module"
 import { join } from "node:path"
 
-import { afterEach, describe, expect, it } from "vitest"
+import { describe, expect, it } from "vitest"
 import { parseAst } from "vite"
 
 import { blob, db, transcribe, usage } from "../src/capabilities/index.ts"
@@ -14,17 +13,12 @@ import { discoverAgentDefinitions, discoverAgentOptionsStarts } from "../src/dis
 import { defineAgent } from "../src/index.ts"
 import { withDeclaredAgentWorkspace } from "../src/server/internal.ts"
 import { hubAgent } from "../src/vite.ts"
+import { tempDir } from "./support/temp.ts"
 
 const fixtures = join(import.meta.dirname, "fixtures", "agent-workspace-ownership")
-const roots: string[] = []
-
-afterEach(async () => {
-  await Promise.all(roots.splice(0).map(root => rm(root, { force: true, recursive: true })))
-})
 
 async function createRoot(): Promise<string> {
-  const root = await mkdtemp(join(tmpdir(), "vitehub-agent-workspace-ownership-"))
-  roots.push(root)
+  const root = await tempDir("vitehub-agent-workspace-ownership-")
   return root
 }
 

@@ -30,7 +30,7 @@ pnpm vitehub --version
 
 ## Start from a template
 
-`vitehub init journal --template cms --yes` creates a Nuxt publication. Run `cd journal` and `pnpm dev`, then open `/admin` on the dev server to edit a post in Console. See [Project commands](https://vitehub.dev/docs/cli/project) for other templates and the `--from` option for a downloaded project.
+`vitehub init site --template cms --yes` creates a Nuxt website. Run `cd site` and `pnpm dev`, then open `/admin` on the dev server to edit a page in Console. See [Project commands](https://vitehub.dev/docs/cli/project) for other templates and the `--from` option for a downloaded project.
 
 ## Open project help
 
@@ -51,7 +51,7 @@ The CLI owns the `inspect` namespace. Plugin command contributions with that nam
 Usage: vitehub <namespace> <feature> [args...]
 
 Available namespaces:
-  inspect      Inspect the final ViteHub options, discovered Definitions, host resources, server routes, and generated Provider Output.
+  inspect      Inspect what ViteHub resolves for this app.
   provision    Idempotently create missing provider resources.
 ```
 

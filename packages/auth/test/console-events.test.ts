@@ -1,24 +1,17 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
-import type { Result } from "@vite-hub/runtime";
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { createAuthConsole } from "../src/console-runtime.ts";
 import { authConsoleEventGroups } from "../src/console-types.ts";
 import { consoleEventsFixture } from "./fixtures/console-events.ts";
 import { fixture } from "./fixtures/console.ts";
+import { unwrap as data } from "./support/http.ts";
 import type { AuthEvent, AuthEventStore } from "../src/events.ts";
 
-const databases: Array<{ close(): void }> = [];
 afterEach(() => {
-  databases.splice(0).forEach((db) => db.close());
   vi.restoreAllMocks();
 });
-async function data<T>(operation: Promise<Result<T>>) {
-  const [error, value] = await operation;
-  if (error) throw error;
-  return value;
-}
 async function setup() {
   const app = await consoleEventsFixture();
-  databases.push(app.database.sqlite);
+  onTestFinished(() => app.database.sqlite.close());
   return app;
 }
 

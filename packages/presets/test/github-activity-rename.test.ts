@@ -1,8 +1,9 @@
 import { afterEach, test, vi } from 'vitest'
 import assert from 'node:assert/strict'
-import { createHash, generateKeyPairSync } from 'node:crypto'
+import { createHash } from 'node:crypto'
 import { publishAgentActivity } from '@vite-hub/agent'
 import { createGitHubAppCredentials, createGitHubHost } from '../src/github/host.ts'
+import { testPrivateKey } from './support/git.ts'
 
 vi.mock('#vitehub/agent/registry', () => ({ default: {} }))
 afterEach(() => vi.restoreAllMocks())
@@ -15,8 +16,17 @@ const marker = '<!-- vitehub-agent-activity:eyJoaXN0b3J5IjpbXSwicHJldmlvdXNSdW5J
 const comment = (id: number, login = newLogin, sourceApp = appId, body = `${marker}\n\nNew pull request evidence is queued.`) =>
   ({ id, body, user: { login, type: 'Bot' }, performed_via_github_app: { id: sourceApp }, updated_at: id === 10 ? '2026-10-28T13:00:00Z' : '2026-10-28T18:00:00Z' })
 
+async function publishActivity(runId: string, status: 'waiting' | 'completed', summary: string, updatedAt: string) {
+  const host = createGitHubHost({ credentials: () => ({ token: 'fixture', rateLimitKey: 'fixture' }), identity: { login: oldLogin, appId } })
+  vi.spyOn(host, 'access').mockImplementation(async () => ({ token: 'fixture', env: {} }))
+  await publishAgentActivity({ name: 'babysitter-worker', channels: { github: host.channel({ activity: true }) } }, {
+    channelId: 'github', target: { repository, issue: 64 },
+    activity: { runId, status, links: [], tasks: [], summary, updatedAt },
+  })
+}
+
 test('App credentials preserve the immutable ID used by the host and activity channel', async () => {
-  const { privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048, privateKeyEncoding: { type: 'pkcs8', format: 'pem' }, publicKeyEncoding: { type: 'spki', format: 'pem' } })
+  const privateKey = testPrivateKey()
   vi.spyOn(globalThis, 'fetch').mockImplementation(async (input: string | URL | Request) => {
     const url = new URL(input instanceof Request ? input.url : input)
     if (url.pathname === '/app') return Response.json({ id: appId, slug: 'vitehub-bot' })
@@ -54,16 +64,8 @@ test('host activity reuses the original App comment across a rename and restart'
     comments.push(created)
     return Response.json(created)
   })
-  const publish = async (runId: string) => {
-    const host = createGitHubHost({ credentials: () => ({ token: 'fixture', rateLimitKey: 'fixture' }), identity: { login: oldLogin, appId } })
-    vi.spyOn(host, 'access').mockImplementation(async () => ({ token: 'fixture', env: {} }))
-    await publishAgentActivity({ name: 'babysitter-worker', channels: { github: host.channel({ activity: true }) } }, {
-      channelId: 'github', target: { repository, issue: 64 },
-      activity: { runId, status: 'waiting', links: [], tasks: [], summary: 'Waiting for parent.', updatedAt: '2026-10-28T18:00:00Z' },
-    })
-  }
-  await publish('first')
-  await publish('after-restart')
+  await publishActivity('first', 'waiting', 'Waiting for parent.', '2026-10-28T18:00:00Z')
+  await publishActivity('after-restart', 'waiting', 'Waiting for parent.', '2026-10-28T18:00:00Z')
   assert.equal(comments.length, 3, 'a renamed App must edit its existing comment, never create another')
   assert.equal(writes.filter(item => item.method === 'POST').length, 0)
   assert.match(comments[0]!.body, /Waiting for parent/)
@@ -99,14 +101,7 @@ for (const scenario of ['equal timestamps', 'late duplicate', 'late duplicate wi
     existing.updated_at = '2026-10-28T21:00:00Z'
     return Response.json(existing)
   })
-  const publish = async (run: string, status: 'waiting' | 'completed') => {
-    const host = createGitHubHost({ credentials: () => ({ token: 'fixture', rateLimitKey: 'fixture' }), identity: { login: oldLogin, appId } })
-    vi.spyOn(host, 'access').mockImplementation(async () => ({ token: 'fixture', env: {} }))
-    await publishAgentActivity({ name: 'babysitter-worker', channels: { github: host.channel({ activity: true }) } }, {
-      channelId: 'github', target: { repository, issue: 64 },
-      activity: { runId: run, status, links: [], tasks: [], summary: `${run} ${status}`, updatedAt: '2026-10-28T20:00:00Z' },
-    })
-  }
+  const publish = (run: string, status: 'waiting' | 'completed') => publishActivity(run, status, `${run} ${status}`, '2026-10-28T20:00:00Z')
   if (tied) {
     await publish('newer', 'waiting')
     assert.match(comments[0]!.body, /newer waiting/)

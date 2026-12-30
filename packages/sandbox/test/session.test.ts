@@ -1,12 +1,13 @@
-import { mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { realpath, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { runInNewContext } from "node:vm";
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, onTestFinished } from "vitest";
 
+import { openTrustedHost } from "./support/sandbox.ts";
+import { tempRoot } from "./support/temp-root.ts";
 import { resolveSandbox } from "../src/internal/resolve.ts";
-import { failureMessage } from "../src/internal/session.ts";
+import { createSandboxSession, failureMessage, type RuntimeSession } from "../src/internal/session.ts";
 import { createTrustedHostRuntime } from "../src/internal/trusted-host.ts";
 
 describe("failureMessage", () => {
@@ -40,86 +41,67 @@ describe("SandboxSession", () => {
   })
 
   it("provides one binary-safe file contract", async () => {
-    const sandbox = await resolveSandbox({ runtime: createTrustedHostRuntime() }, {});
-    const session = await sandbox.open();
+    const session = await openTrustedHost();
+    await session.fs.mkdir("workspace/nested", { recursive: true });
+    await session.fs.writeFile("workspace/nested/data.bin", new Uint8Array([0, 1, 127, 255]));
 
-    try {
-      await session.fs.mkdir("workspace/nested", { recursive: true });
-      await session.fs.writeFile("workspace/nested/data.bin", new Uint8Array([0, 1, 127, 255]));
+    await expect(session.fs.exists("workspace/nested/data.bin")).resolves.toBe(true);
+    await expect(session.fs.readFile("workspace/nested/data.bin")).resolves.toEqual(
+      new Uint8Array([0, 1, 127, 255]),
+    );
+    await expect(session.fs.list("workspace", { recursive: true })).resolves.toEqual([
+      { path: "workspace/nested", size: undefined, type: "directory" },
+      { path: "workspace/nested/data.bin", size: 4, type: "file" },
+    ]);
+    await expect(
+      session.fs.list("workspace", { exclude: ["/"], recursive: true }),
+    ).resolves.toEqual([]);
 
-      await expect(session.fs.exists("workspace/nested/data.bin")).resolves.toBe(true);
-      await expect(session.fs.readFile("workspace/nested/data.bin")).resolves.toEqual(
-        new Uint8Array([0, 1, 127, 255]),
-      );
-      await expect(session.fs.list("workspace", { recursive: true })).resolves.toEqual([
-        { path: "workspace/nested", size: undefined, type: "directory" },
-        { path: "workspace/nested/data.bin", size: 4, type: "file" },
-      ]);
-      await expect(
-        session.fs.list("workspace", { exclude: ["/"], recursive: true }),
-      ).resolves.toEqual([]);
-
-      await session.fs.rename?.("workspace/nested/data.bin", "workspace/data.bin");
-      await session.fs.rm("workspace/nested");
-      await expect(session.fs.exists("workspace/data.bin")).resolves.toBe(true);
-      await session.fs.rm("workspace", { recursive: true });
-      await expect(session.fs.exists("workspace")).resolves.toBe(false);
-    } finally {
-      await session.close();
-    }
+    await session.fs.rename?.("workspace/nested/data.bin", "workspace/data.bin");
+    await session.fs.rm("workspace/nested");
+    await expect(session.fs.exists("workspace/data.bin")).resolves.toBe(true);
+    await session.fs.rm("workspace", { recursive: true });
+    await expect(session.fs.exists("workspace")).resolves.toBe(false);
   });
 
   it("executes with explicit cwd, environment, timeout, and cancellation", async () => {
-    const sandbox = await resolveSandbox({ runtime: createTrustedHostRuntime() }, {});
-    const session = await sandbox.open();
+    const session = await openTrustedHost();
+    await expect(
+      session.exec(
+        process.execPath,
+        ["-e", "process.stdout.write(`${process.cwd()}|${process.env.SANDBOX_VALUE}`)"],
+        { cwd: session.cwd, env: { SANDBOX_VALUE: "ready" } },
+      ),
+    ).resolves.toMatchObject({
+      code: 0,
+      ok: true,
+      stdout: `${session.cwd}|ready`,
+    });
 
-    try {
-      await expect(
-        session.exec(
-          process.execPath,
-          ["-e", "process.stdout.write(`${process.cwd()}|${process.env.SANDBOX_VALUE}`)"],
-          { cwd: session.cwd, env: { SANDBOX_VALUE: "ready" } },
-        ),
-      ).resolves.toMatchObject({
-        code: 0,
-        ok: true,
-        stdout: `${session.cwd}|ready`,
-      });
+    await expect(
+      session.exec(process.execPath, ["-e", "setTimeout(() => {}, 10_000)"], { timeout: 20 }),
+    ).rejects.toThrow();
 
-      await expect(
-        session.exec(process.execPath, ["-e", "setTimeout(() => {}, 10_000)"], { timeout: 20 }),
-      ).rejects.toThrow();
+    await expect(
+      session.exec("sh", ["-c", `trap '' TERM; sleep 600`], { timeout: 20 }),
+    ).rejects.toThrow();
 
-      await expect(
-        session.exec("sh", ["-c", `trap '' TERM; sleep 600`], { timeout: 20 }),
-      ).rejects.toThrow();
-
-      const controller = new AbortController();
-      controller.abort(new Error("cancelled"));
-      await expect(session.exec("true", [], { signal: controller.signal })).rejects.toThrow(
-        "cancelled",
-      );
-    } finally {
-      await session.close();
-    }
+    const controller = new AbortController();
+    controller.abort(new Error("cancelled"));
+    await expect(session.exec("true", [], { signal: controller.signal })).rejects.toThrow(
+      "cancelled",
+    );
   });
 
   it("uses an authoritative workspace as the public and default cwd", async () => {
-    const workspace = await mkdtemp(join(tmpdir(), "vitehub-sandbox-workspace-"));
+    const workspace = await tempRoot("vitehub-sandbox-workspace-");
     await writeFile(join(workspace, "package.json"), "{}");
-    const sandbox = await resolveSandbox({ cwd: workspace, runtime: createTrustedHostRuntime() }, {});
-    const session = await sandbox.open();
-
-    try {
-      expect(await realpath(session.cwd)).toBe(await realpath(workspace));
-      await expect(session.exec("test", ["-f", "package.json"])).resolves.toMatchObject({
-        code: 0,
-        ok: true,
-      });
-    } finally {
-      await session.close();
-      await rm(workspace, { force: true, recursive: true });
-    }
+    const session = await openTrustedHost({ cwd: workspace });
+    expect(await realpath(session.cwd)).toBe(await realpath(workspace));
+    await expect(session.exec("test", ["-f", "package.json"])).resolves.toMatchObject({
+      code: 0,
+      ok: true,
+    });
   });
 
   it("advertises optional process and port capabilities and closes idempotently", async () => {
@@ -148,32 +130,32 @@ describe("SandboxSession", () => {
     await expect(session.spawn!("true")).rejects.toThrow("Sandbox session is closed");
   });
 
+  it("copies Workspace files eight at a time by default", async () => {
+    const session = await openTrustedHost();
+    expect(session.materializationConcurrency).toBe(8);
+    await session.close();
+  });
+
   it("streams stdin to spawned processes", async () => {
-    const sandbox = await resolveSandbox({ runtime: createTrustedHostRuntime() }, {});
-    const session = await sandbox.open();
+    const session = await openTrustedHost();
+    const child = await session.spawn!(process.execPath, [
+      "-e",
+      "let text = ''; process.stdin.on('data', chunk => text += chunk); process.stdin.on('end', () => process.stdout.write(text.toUpperCase()))",
+    ]);
+    const stdin = child.stdin;
+    expect(stdin).toBeDefined();
+    const writer = stdin!.getWriter();
+    await writer.write(new TextEncoder().encode("first\n"));
+    await writer.write(new TextEncoder().encode("second\n"));
+    await writer.close();
 
-    try {
-      const child = await session.spawn!(process.execPath, [
-        "-e",
-        "let text = ''; process.stdin.on('data', chunk => text += chunk); process.stdin.on('end', () => process.stdout.write(text.toUpperCase()))",
-      ]);
-      const stdin = child.stdin;
-      expect(stdin).toBeDefined();
-      const writer = stdin!.getWriter();
-      await writer.write(new TextEncoder().encode("first\n"));
-      await writer.write(new TextEncoder().encode("second\n"));
-      await writer.close();
-
-      await expect(new Response(child.stdout).text()).resolves.toBe("FIRST\nSECOND\n");
-      await expect(child.wait()).resolves.toEqual({ code: 0 });
-    } finally {
-      await session.close();
-    }
+    await expect(new Response(child.stdout).text()).resolves.toBe("FIRST\nSECOND\n");
+    await expect(child.wait()).resolves.toEqual({ code: 0 });
   });
 
   it("rolls back newly initialized state when initialization fails", async () => {
     let seeds = 0;
-    const stateRoot = await mkdtemp(join(tmpdir(), "vitehub-sandbox-state-"));
+    const stateRoot = await tempRoot("vitehub-sandbox-state-");
     const sandbox = await resolveSandbox(
       {
         home: {
@@ -198,12 +180,106 @@ describe("SandboxSession", () => {
     ).rejects.toThrow("initialization failed");
 
     const session = await sandbox.open();
-    try {
-      const result = await session.exec('cat "$HOME/.acme/value.txt"');
-      expect(result.stdout).toBe("2");
-    } finally {
-      await session.close();
-      await rm(stateRoot, { force: true, recursive: true });
+    onTestFinished(() => session.close());
+    const result = await session.exec('cat "$HOME/.acme/value.txt"');
+    expect(result.stdout).toBe("2");
+  });
+
+  it("delegates recursive excluded listings in one call when the runtime supports exclude", async () => {
+    const calls: Array<{ exclude?: readonly string[]; path: string; recursive?: boolean }> = [];
+    const runtime: RuntimeSession = {
+      defaultWorkingDirectory: "/workspace",
+      id: "native-exclude",
+      supportsListExclude: true,
+      async existsFile() { return true; },
+      async listFiles(options) {
+        calls.push({ exclude: options.exclude, path: options.path, recursive: options.recursive });
+        return [
+          { path: "/workspace/keep.txt", size: 4, type: "file" },
+          { path: "/workspace/excluded/ignored.txt", size: 4, type: "file" },
+        ];
+      },
+      async makeDirectory() {},
+      async readBinaryFile() { return null; },
+      async removeFile() {},
+      async run() { return { exitCode: 0, stderr: "", stdout: "" }; },
+      async stop() {},
+      async writeBinaryFile() {},
+    };
+    const session = createSandboxSession(runtime, {
+      executionAuthority: { filesystem: { mode: "isolated" }, network: "none", runtime: "container" },
+    } as never);
+
+    const listed = await session.fs.list("/workspace", {
+      exclude: ["/workspace/excluded/", "/workspace/excluded"],
+      recursive: true,
+    });
+    expect(calls).toEqual([{
+      exclude: ["/workspace/excluded"],
+      path: "/workspace",
+      recursive: true,
+    }]);
+    expect(listed).toEqual([{ path: "/workspace/keep.txt", size: 4, type: "file" }]);
+  });
+
+  it("walks fallback recursive excluded listings with bounded concurrency and propagates errors", async () => {
+    let inFlight = 0;
+    let maxInFlight = 0;
+    const listedPaths: string[] = [];
+    const tree = new Map<string, Array<{ path: string; size?: number; type: "directory" | "file" }>>();
+    const rootChildren: Array<{ path: string; size?: number; type: "directory" | "file" }> = [
+      { path: "/workspace/.git", type: "directory" },
+    ];
+    for (let index = 0; index < 12; index++) {
+      const dir = `/workspace/dir-${String(index).padStart(2, "0")}`;
+      rootChildren.push({ path: dir, type: "directory" });
+      tree.set(dir, [{ path: `${dir}/file.txt`, size: 3, type: "file" }]);
     }
+    tree.set("/workspace", rootChildren);
+
+    let failDirectory: string | undefined;
+    const failure = new Error("directory read failed");
+    const runtime: RuntimeSession = {
+      defaultWorkingDirectory: "/workspace",
+      id: "fallback-bfs",
+      inspectionConcurrency: 4,
+      async existsFile() { return true; },
+      async listFiles({ path }) {
+        listedPaths.push(path);
+        inFlight++;
+        if (inFlight > maxInFlight) maxInFlight = inFlight;
+        await new Promise(resolve => setTimeout(resolve, 5));
+        inFlight--;
+        if (path === failDirectory) throw failure;
+        return tree.get(path) ?? [];
+      },
+      async makeDirectory() {},
+      async readBinaryFile() { return null; },
+      async removeFile() {},
+      async run() { return { exitCode: 0, stderr: "", stdout: "" }; },
+      async stop() {},
+      async writeBinaryFile() {},
+    };
+    const session = createSandboxSession(runtime, {
+      executionAuthority: { filesystem: { mode: "isolated" }, network: "none", runtime: "custom" },
+    } as never);
+
+    const listed = await session.fs.list("/workspace", {
+      exclude: ["/workspace/.git/"],
+      recursive: true,
+    });
+    expect(maxInFlight).toBeGreaterThan(1);
+    expect(maxInFlight).toBeLessThanOrEqual(4);
+    expect(listedPaths).not.toContain("/workspace/.git");
+    expect(listed).toHaveLength(24);
+    expect(listed.map(entry => entry.path)).toEqual(listed.map(entry => entry.path).toSorted((a, b) => a.localeCompare(b)));
+
+    listedPaths.length = 0;
+    failDirectory = "/workspace/dir-02";
+    await expect(session.fs.list("/workspace", {
+      exclude: ["/workspace/.git"],
+      recursive: true,
+    })).rejects.toBe(failure);
+    expect(listedPaths.length).toBeLessThan(13);
   });
 });

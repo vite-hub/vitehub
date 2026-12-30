@@ -3,7 +3,6 @@ import type { CodeResultSpec } from "../types";
 const spec: CodeResultSpec = {
   "key": "sandbox",
   "type": "code-result",
-  "label": "Vercel · Vercel Sandbox",
   "summary": "The pixels task runs in its own isolated machine and returns 2073600 for a 1920 × 1080 image. A run that passes the 30 s timeout answers 504.",
   "files": [
     {
@@ -94,27 +93,6 @@ const spec: CodeResultSpec = {
       "hot": "slow"
     }
   ],
-  "hosts": [
-    [
-      "Cloudflare",
-      "Cloudflare Sandbox"
-    ],
-    [
-      "Vercel",
-      "Vercel Sandbox"
-    ],
-    [
-      "Node",
-      "Docker"
-    ],
-    [
-      "Netlify",
-      "Vercel Sandbox"
-    ]
-  ],
-  "off": [
-    "Deno"
-  ]
 };
 
 export default spec;

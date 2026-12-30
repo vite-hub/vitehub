@@ -35,4 +35,24 @@ describe("Console command search", () => {
     expect(filterConsoleCommandGroups(many, "cache")[0]!.items).toHaveLength(consoleCommandResultLimit)
     expect(filterConsoleCommandGroups(many, "")[0]!.items).toHaveLength(consoleCommandResultLimit)
   })
+
+  it("fast-paths empty and whitespace-only queries without mutating input or keeping empty groups", () => {
+    const withEmpty = [
+      { id: "empty", items: [] },
+      ...groups,
+    ]
+    const shown = filterConsoleCommandGroups(withEmpty, "   \t\n ")
+    expect(shown.map(group => group.id)).toEqual(["actions", "go-to", "documents"])
+    expect(shown[0]!.items).not.toBe(groups[0]!.items)
+  })
+
+  it("isolates cached Fuse indexes by option combination and handles regex metacharacters and oversized queries", () => {
+    const shared = groups.map(group => ({ ...group, items: [...group.items] }))
+    expect(filterConsoleCommandGroups(shared, "images").map(group => group.id)).toEqual(["documents"])
+    expect(filterConsoleCommandGroups(shared, "images", { keywords: true })[0]!.items.map(item => item.label)).toEqual(["Media"])
+    expect(filterConsoleCommandGroups(shared, "go to theme", { tokens: false }).map(group => group.id)).toEqual(["documents"])
+    expect(filterConsoleCommandGroups(shared, "go to theme", { tokens: true }).flatMap(group => group.items.map(item => item.label))).toContain("Toggle theme")
+    expect(filterConsoleCommandGroups(shared, "[(*+?\\^$", { keywords: true, tokens: true }).map(group => group.id)).toEqual(["documents"])
+    expect(filterConsoleCommandGroups(shared, "z".repeat(500), { keywords: true, tokens: true }).map(group => group.id)).toEqual(["documents"])
+  })
 })

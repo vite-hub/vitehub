@@ -1,0 +1,5 @@
+title: Search
+icon: i-vitehub-search
+order: 350
+category: Data
+related: [database, auth, content]

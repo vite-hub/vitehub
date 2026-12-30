@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
+import { mkdtemp, rm } from "node:fs/promises"
 import { join } from "node:path"
 
 import { createClient } from "@libsql/client"
@@ -9,7 +9,7 @@ import { hubAuth } from "@vite-hub/auth/vite"
 import { writeSignUpMode } from "../../auth/src/sign-up-mode.ts"
 import { defineRelations } from "drizzle-orm"
 import { drizzle } from "drizzle-orm/libsql"
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest"
+import { afterAll, beforeAll, describe, expect, it, onTestFinished, vi } from "vitest"
 
 import type { AnyRelations, Table } from "drizzle-orm"
 
@@ -18,6 +18,7 @@ import { authDatabase } from "../src/auth/database.ts"
 import { authSqliteSchema, createAuthSqliteSchema } from "../src/auth/schema.ts"
 import { createAuthForRequest } from "../src/_internal/auth/internal/server.ts"
 import { mcpOAuth } from "../src/auth/mcp.ts"
+import { tempDir } from "./support/temp-dir.ts"
 
 const app = "https://app.example.com"
 const resource = `${app}/mcp`
@@ -38,23 +39,33 @@ beforeAll(async () => {
 afterAll(async () => {
   client?.close()
   await rm(directory, { force: true, recursive: true })
-  await Promise.all(roots.map(root => rm(root, { force: true, recursive: true })))
 })
 
 const projects = join(import.meta.dirname, "..", ".vitest-tmp")
-const roots: string[] = []
+
+async function openAuthDatabase(name: string, schema: Record<string, Table>, relations?: AnyRelations) {
+  const dbClient = createClient({ url: `file:${join(directory, `${name}.db`)}` })
+  onTestFinished(() => {
+    delete state.databases[name]
+    dbClient.close()
+  })
+  for (const statement of await generateMigration(await generateDrizzleJson({}), await generateDrizzleJson({ ...schema }))) await dbClient.execute(statement)
+  const db = relations
+    ? drizzle({ client: dbClient, relations })
+    : drizzle({ client: dbClient, relations: defineRelations(schema, (): Record<string, never> => ({})) })
+  state.databases[name] = { db, ...(relations ? { relations } : {}), schema: { ...schema } }
+  return { client: dbClient, db }
+}
 
 async function generatedAuthTables(options: string): Promise<{ schema: Record<string, Table>, relations: AnyRelations }> {
-  await mkdir(projects, { recursive: true })
-  const root = await mkdtemp(join(projects, "auth-"))
-  roots.push(root)
-  await mkdir(join(root, "server"))
-  await writeFile(join(root, "server", "auth.ts"), [
-    "import { admin } from 'better-auth/plugins'",
-    "import { defineAuth } from 'vite-hub/auth'",
-    "import { authDatabase } from 'vite-hub/auth/database'",
-    `export default defineAuth({ database: authDatabase(), ${options} })`,
-  ].join("\n"))
+  const root = await tempDir("auth-", {
+    "server/auth.ts": [
+      "import { admin } from 'better-auth/plugins'",
+      "import { defineAuth } from 'vite-hub/auth'",
+      "import { authDatabase } from 'vite-hub/auth/database'",
+      `export default defineAuth({ database: authDatabase(), ${options} })`,
+    ].join("\n"),
+  }, { parent: projects })
   const { collectDatabaseContributions } = await import("@vite-hub/database/vite")
   const { tables: [contribution] } = await collectDatabaseContributions([hubAuth(undefined, { importBase: "vite-hub/auth" })], { projectRoot: root, root, rootDir: root })
   const module: Record<string, unknown> = await import(contribution!.definition.module)
@@ -92,75 +103,59 @@ describe("authDatabase()", () => {
 
   it("stores additional user fields and twoFactor() in the tables that the Definition adds", async () => {
     const schema = createAuthSqliteSchema({ plugins: ["twoFactor"], additionalFields: { user: { login: { type: "string" } } } })
-    const extended = createClient({ url: `file:${join(directory, "extended.db")}` })
-    try {
-      for (const statement of await generateMigration(await generateDrizzleJson({}), await generateDrizzleJson({ ...schema }))) await extended.execute(statement)
-      state.databases.extended = { db: drizzle({ client: extended, relations: defineRelations(schema, (): Record<string, never> => ({})) }), schema: { ...schema } }
-      const definition = defineAuth({
-        database: authDatabase("extended"),
-        emailAndPassword: { enabled: true },
-        plugins: [twoFactor()],
-        user: { additionalFields: { login: { type: "string", required: false } } },
-      })
-      const auth = createAuthForRequest(definition, new Request(app))
-      const post = (path: string, body: unknown, cookie = "") => auth.handler(new Request(`${app}/api/auth${path}`, {
-        body: JSON.stringify(body),
-        headers: { "content-type": "application/json", cookie, origin: app },
-        method: "POST",
-      }))
-      const signUp = await post("/sign-up/email", { email: "grace@example.com", login: "grace", name: "Grace", password: "correct-horse-battery" })
-      expect(signUp.status, await signUp.clone().text()).toBe(200)
-      const cookie = signUp.headers.getSetCookie().map(value => value.split(";")[0]).join("; ")
-      const enable = await post("/two-factor/enable", { password: "correct-horse-battery" }, cookie)
-      expect(enable.status, await enable.clone().text()).toBe(200)
-      expect((await extended.execute("select login, two_factor_enabled from user")).rows).toEqual([expect.objectContaining({ login: "grace", two_factor_enabled: 0 })])
-      expect((await extended.execute("select count(*) as count from two_factor")).rows[0]?.count).toBe(1)
-    }
-    finally {
-      delete state.databases.extended
-      extended.close()
-    }
+    const { client: extended } = await openAuthDatabase("extended", schema)
+    const definition = defineAuth({
+      database: authDatabase("extended"),
+      emailAndPassword: { enabled: true },
+      plugins: [twoFactor()],
+      user: { additionalFields: { login: { type: "string", required: false } } },
+    })
+    const auth = createAuthForRequest(definition, new Request(app))
+    const post = (path: string, body: unknown, cookie = "") => auth.handler(new Request(`${app}/api/auth${path}`, {
+      body: JSON.stringify(body),
+      headers: { "content-type": "application/json", cookie, origin: app },
+      method: "POST",
+    }))
+    const signUp = await post("/sign-up/email", { email: "grace@example.com", login: "grace", name: "Grace", password: "correct-horse-battery" })
+    expect(signUp.status, await signUp.clone().text()).toBe(200)
+    const cookie = signUp.headers.getSetCookie().map(value => value.split(";")[0]).join("; ")
+    const enable = await post("/two-factor/enable", { password: "correct-horse-battery" }, cookie)
+    expect(enable.status, await enable.clone().text()).toBe(200)
+    expect((await extended.execute("select login, two_factor_enabled from user")).rows).toEqual([expect.objectContaining({ login: "grace", two_factor_enabled: 0 })])
+    expect((await extended.execute("select count(*) as count from two_factor")).rows[0]?.count).toBe(1)
   })
 
   it("runs Better Auth, admin(), and MCP OAuth on the contributed tables", async () => {
     const schema = createAuthSqliteSchema({ plugins: ["admin"] })
-    const adminClient = createClient({ url: `file:${join(directory, "admin.db")}` })
-    try {
-      for (const statement of await generateMigration(await generateDrizzleJson({}), await generateDrizzleJson({ ...schema }))) await adminClient.execute(statement)
-      state.databases.admin = { db: drizzle({ client: adminClient, relations: defineRelations(schema, (): Record<string, never> => ({})) }), schema: { ...schema } }
-      const definition = defineAuth({
-        database: authDatabase("admin"),
-        emailAndPassword: { enabled: true },
-        plugins: [admin(), ...mcpOAuth({ resource, loginPage: "/oauth", provider: { resourceSeedScope: "adapter" } })],
-      })
-      const auth = createAuthForRequest(definition, new Request(app))
-      const post = (path: string, body: unknown) => auth.handler(new Request(`${app}/api/auth${path}`, {
-        body: JSON.stringify(body),
-        headers: { "content-type": "application/json", origin: app },
-        method: "POST",
-      }))
+    const { client: adminClient } = await openAuthDatabase("admin", schema)
+    const definition = defineAuth({
+      database: authDatabase("admin"),
+      emailAndPassword: { enabled: true },
+      plugins: [admin(), ...mcpOAuth({ resource, loginPage: "/oauth", provider: { resourceSeedScope: "adapter" } })],
+    })
+    const auth = createAuthForRequest(definition, new Request(app))
+    const post = (path: string, body: unknown) => auth.handler(new Request(`${app}/api/auth${path}`, {
+      body: JSON.stringify(body),
+      headers: { "content-type": "application/json", origin: app },
+      method: "POST",
+    }))
 
-      const signUp = await post("/sign-up/email", { email: "ada@example.com", name: "Ada", password: "correct-horse-battery" })
-      expect(signUp.status, await signUp.clone().text()).toBe(200)
-      const users = await adminClient.execute("select email, role, email_verified from user")
-      expect(users.rows).toEqual([expect.objectContaining({ email: "ada@example.com", role: "user", email_verified: 0 })])
+    const signUp = await post("/sign-up/email", { email: "ada@example.com", name: "Ada", password: "correct-horse-battery" })
+    expect(signUp.status, await signUp.clone().text()).toBe(200)
+    const users = await adminClient.execute("select email, role, email_verified from user")
+    expect(users.rows).toEqual([expect.objectContaining({ email: "ada@example.com", role: "user", email_verified: 0 })])
 
-      const registration = await post("/oauth2/register", { client_name: "Claude Code", redirect_uris: ["http://localhost:53682/callback"], token_endpoint_auth_method: "none" })
-      expect(registration.status, await registration.clone().text()).toBe(201)
-      expect((await adminClient.execute("select name from oauth_client")).rows).toEqual([expect.objectContaining({ name: "Claude Code" })])
-      const { client_id: clientId } = await registration.json() as { client_id: string }
-      const stored = await auth.handler(new Request(`${app}/api/auth/oauth2/public-client?client_id=${clientId}`, { headers: { cookie: signUp.headers.getSetCookie().map(value => value.split(";")[0]).join("; ") } }))
-      expect(stored.status, await stored.clone().text()).toBe(200)
-      expect(await stored.json()).toMatchObject({ client_id: clientId, client_name: "Claude Code" })
+    const registration = await post("/oauth2/register", { client_name: "Claude Code", redirect_uris: ["http://localhost:53682/callback"], token_endpoint_auth_method: "none" })
+    expect(registration.status, await registration.clone().text()).toBe(201)
+    expect((await adminClient.execute("select name from oauth_client")).rows).toEqual([expect.objectContaining({ name: "Claude Code" })])
+    const { client_id: clientId } = await registration.json() as { client_id: string }
+    const stored = await auth.handler(new Request(`${app}/api/auth/oauth2/public-client?client_id=${clientId}`, { headers: { cookie: signUp.headers.getSetCookie().map(value => value.split(";")[0]).join("; ") } }))
+    expect(stored.status, await stored.clone().text()).toBe(200)
+    expect(await stored.json()).toMatchObject({ client_id: clientId, client_name: "Claude Code" })
 
-      const keys = await auth.handler(new Request(`${app}/api/auth/jwks`))
-      expect(keys.status).toBe(200)
-      expect((await adminClient.execute("select count(*) as count from jwks")).rows[0]?.count).toBe(1)
-    }
-    finally {
-      delete state.databases.admin
-      adminClient.close()
-    }
+    const keys = await auth.handler(new Request(`${app}/api/auth/jwks`))
+    expect(keys.status).toBe(200)
+    expect((await adminClient.execute("select count(*) as count from jwks")).rows[0]?.count).toBe(1)
   })
 
   it("adds no user.role and no admin() column for an Auth Definition without admin()", async () => {
@@ -174,233 +169,205 @@ describe("authDatabase()", () => {
     vi.stubGlobal("__VITEHUB_AUTH_DEV__", false)
     vi.stubEnv("NODE_ENV", "")
     vi.stubEnv("VITEHUB_SECRET", "s".repeat(32))
-    try {
-      const definition = defineAuth({ database: authDatabase(), emailAndPassword: { enabled: true } })
-      const signIn = async (address: string) => {
-        const request = new Request(`${app}/api/auth/sign-in/email`, {
-          body: JSON.stringify({ email: "nobody@example.com", password: "wrong-password" }),
-          headers: { "cf-connecting-ip": address, "content-type": "application/json", "origin": app, "x-forwarded-for": "203.0.113.1" },
-          method: "POST",
-        })
-        Object.defineProperty(request, "ip", { value: address })
-        return (await createAuthForRequest(definition, request).handler(request)).status
-      }
-
-      const first = [await signIn("198.51.100.7"), await signIn("198.51.100.7"), await signIn("198.51.100.7"), await signIn("198.51.100.7")]
-      expect(first).toEqual([401, 401, 401, 429])
-      expect(await signIn("198.51.100.8")).toBe(401)
-      const rows = await client.execute("select key, count from rate_limit order by key")
-      expect(rows.rows).toEqual([
-        expect.objectContaining({ count: 3, key: "198.51.100.7|/sign-in/email" }),
-        expect.objectContaining({ count: 1, key: "198.51.100.8|/sign-in/email" }),
-      ])
-    }
-    finally {
+    onTestFinished(() => {
       vi.unstubAllGlobals()
       vi.unstubAllEnvs()
+    })
+    const definition = defineAuth({ database: authDatabase(), emailAndPassword: { enabled: true } })
+    const signIn = async (address: string) => {
+      const request = new Request(`${app}/api/auth/sign-in/email`, {
+        body: JSON.stringify({ email: "nobody@example.com", password: "wrong-password" }),
+        headers: { "cf-connecting-ip": address, "content-type": "application/json", "origin": app, "x-forwarded-for": "203.0.113.1" },
+        method: "POST",
+      })
+      Object.defineProperty(request, "ip", { value: address })
+      return (await createAuthForRequest(definition, request).handler(request)).status
     }
+
+    const first = [await signIn("198.51.100.7"), await signIn("198.51.100.7"), await signIn("198.51.100.7"), await signIn("198.51.100.7")]
+    expect(first).toEqual([401, 401, 401, 429])
+    expect(await signIn("198.51.100.8")).toBe(401)
+    const rows = await client.execute("select key, count from rate_limit order by key")
+    expect(rows.rows).toEqual([
+      expect.objectContaining({ count: 3, key: "198.51.100.7|/sign-in/email" }),
+      expect.objectContaining({ count: 1, key: "198.51.100.8|/sign-in/email" }),
+    ])
   })
 
   it("runs Better Auth joins with Drizzle v1 relations", async () => {
     const { schema, relations } = await generatedAuthTables("plugins: [admin()], verification: { additionalFields: { reviewerId: { type: 'string', required: false, references: { model: 'user', field: 'id' } } } }")
-    const joinsClient = createClient({ url: `file:${join(directory, "joins.db")}` })
-    try {
-      for (const statement of await generateMigration(await generateDrizzleJson({}), await generateDrizzleJson({ ...schema }))) await joinsClient.execute(statement)
-      const db = drizzle({ client: joinsClient, relations })
-      state.databases.joins = { db, relations, schema: { ...schema } }
-      const definition = defineAuth({
-        advanced: { database: { joins: true } },
-        database: authDatabase("joins"),
-        emailAndPassword: { enabled: true },
-        plugins: [admin()],
-        session: { cookieCache: { enabled: false } },
-        verification: { additionalFields: { reviewerId: { type: "string", required: false, references: { model: "user", field: "id" } } } },
-      })
-      const auth = createAuthForRequest(definition, new Request(app))
-      const signUp = await auth.handler(new Request(`${app}/api/auth/sign-up/email`, {
-        body: JSON.stringify({ email: "joins@example.com", name: "Joins", password: "correct-horse-battery" }),
-        headers: { "content-type": "application/json", origin: app },
-        method: "POST",
-      }))
-      expect(signUp.status, await signUp.clone().text()).toBe(200)
-      const cookie = signUp.headers.getSetCookie().map(value => value.split(";")[0]).join("; ")
-      const findFirstSpy = vi.spyOn(db.query.session, "findFirst")
-      const sessionResponse = await auth.handler(new Request(`${app}/api/auth/get-session`, {
-        headers: { cookie, origin: app },
-      }))
-      expect(sessionResponse.status, await sessionResponse.clone().text()).toBe(200)
-      expect(findFirstSpy).toHaveBeenCalledTimes(1)
-      expect(await sessionResponse.json()).toMatchObject({
-        user: { email: "joins@example.com" },
-      })
-      expect(await (await auth.$context).adapter.findMany({ model: "session", join: { user: true } })).toMatchObject([
-        { user: { email: "joins@example.com" } },
-      ])
-    }
-    finally {
-      delete state.databases.joins
-      joinsClient.close()
-    }
+    const { db } = await openAuthDatabase("joins", schema, relations)
+    const definition = defineAuth({
+      advanced: { database: { joins: true } },
+      database: authDatabase("joins"),
+      emailAndPassword: { enabled: true },
+      plugins: [admin()],
+      session: { cookieCache: { enabled: false } },
+      verification: { additionalFields: { reviewerId: { type: "string", required: false, references: { model: "user", field: "id" } } } },
+    })
+    const auth = createAuthForRequest(definition, new Request(app))
+    const signUp = await auth.handler(new Request(`${app}/api/auth/sign-up/email`, {
+      body: JSON.stringify({ email: "joins@example.com", name: "Joins", password: "correct-horse-battery" }),
+      headers: { "content-type": "application/json", origin: app },
+      method: "POST",
+    }))
+    expect(signUp.status, await signUp.clone().text()).toBe(200)
+    const cookie = signUp.headers.getSetCookie().map(value => value.split(";")[0]).join("; ")
+    const findFirstSpy = vi.spyOn(db.query.session, "findFirst")
+    const sessionResponse = await auth.handler(new Request(`${app}/api/auth/get-session`, {
+      headers: { cookie, origin: app },
+    }))
+    expect(sessionResponse.status, await sessionResponse.clone().text()).toBe(200)
+    expect(findFirstSpy).toHaveBeenCalledTimes(1)
+    expect(await sessionResponse.json()).toMatchObject({
+      user: { email: "joins@example.com" },
+    })
+    expect(await (await auth.$context).adapter.findMany({ model: "session", join: { user: true } })).toMatchObject([
+      { user: { email: "joins@example.com" } },
+    ])
   })
 
   it("preserves legacy SQLite MCP OAuth clients and structured additional fields after upgrading to relations-v2", async () => {
     const { schema, relations } = await generatedAuthTables("user: { additionalFields: { tags: { type: 'string[]', required: false }, scores: { type: 'number[]', required: false }, profile: { type: 'json', required: false } } }")
-    const upgradeClient = createClient({ url: `file:${join(directory, "upgrade.db")}` })
-    try {
-      for (const statement of await generateMigration(await generateDrizzleJson({}), await generateDrizzleJson({ ...schema }))) await upgradeClient.execute(statement)
-      const db = drizzle({ client: upgradeClient, relations })
-      state.databases.upgrade = { db, relations, schema: { ...schema } }
+    const { client: upgradeClient, db } = await openAuthDatabase("upgrade", schema, relations)
 
-      const sharedOptions = () => ({
-        emailAndPassword: { enabled: true },
-        plugins: [...mcpOAuth({ resource, loginPage: "/oauth", provider: { resourceSeedScope: "adapter" } })],
-        session: { cookieCache: { enabled: false } },
-        user: {
-          additionalFields: {
-            tags: { type: "string[]" as const, required: false },
-            scores: { type: "number[]" as const, required: false },
-            profile: { type: "json" as const, required: false },
-          },
+    const sharedOptions = () => ({
+      emailAndPassword: { enabled: true },
+      plugins: [...mcpOAuth({ resource, loginPage: "/oauth", provider: { resourceSeedScope: "adapter" } })],
+      session: { cookieCache: { enabled: false } },
+      user: {
+        additionalFields: {
+          tags: { type: "string[]" as const, required: false },
+          scores: { type: "number[]" as const, required: false },
+          profile: { type: "json" as const, required: false },
         },
-      })
+      },
+    })
 
-      const legacyAuth = createAuthForRequest(defineAuth(() => ({
-        ...sharedOptions(),
-        database: legacyDrizzleAdapter(db, { provider: "sqlite", schema }),
-      })), new Request(app))
+    const legacyAuth = createAuthForRequest(defineAuth(() => ({
+      ...sharedOptions(),
+      database: legacyDrizzleAdapter(db, { provider: "sqlite", schema }),
+    })), new Request(app))
 
-      const legacySignUp = await legacyAuth.handler(new Request(`${app}/api/auth/sign-up/email`, {
-        body: JSON.stringify({
-          email: "legacy@example.com",
-          name: "Legacy",
-          password: "correct-horse-battery",
-          tags: ["alpha", "beta"],
-          scores: [1, 2],
-          profile: { tier: "pro", active: true },
-        }),
-        headers: { "content-type": "application/json", origin: app },
-        method: "POST",
+    const legacySignUp = await legacyAuth.handler(new Request(`${app}/api/auth/sign-up/email`, {
+      body: JSON.stringify({
+        email: "legacy@example.com",
+        name: "Legacy",
+        password: "correct-horse-battery",
+        tags: ["alpha", "beta"],
+        scores: [1, 2],
+        profile: { tier: "pro", active: true },
+      }),
+      headers: { "content-type": "application/json", origin: app },
+      method: "POST",
+    }))
+    expect(legacySignUp.status, await legacySignUp.clone().text()).toBe(200)
+    const legacyCookie = legacySignUp.headers.getSetCookie().map(value => value.split(";")[0]).join("; ")
+
+    const redirectUri = "http://localhost:53682/callback"
+    const registration = await legacyAuth.handler(new Request(`${app}/api/auth/oauth2/register`, {
+      body: JSON.stringify({ client_name: "Legacy MCP", redirect_uris: [redirectUri], token_endpoint_auth_method: "none" }),
+      headers: { "content-type": "application/json", origin: app },
+      method: "POST",
+    }))
+    expect(registration.status, await registration.clone().text()).toBe(201)
+    const { client_id: clientId } = await registration.json() as { client_id: string }
+
+    const storedRedirectUris = (await upgradeClient.execute({ sql: "select redirect_uris from oauth_client where client_id = ?", args: [clientId] })).rows[0]?.redirect_uris
+    expect(storedRedirectUris).toBe(JSON.stringify(JSON.stringify([redirectUri])))
+
+    const upgradedAuth = createAuthForRequest(defineAuth({
+      ...sharedOptions(),
+      database: authDatabase("upgrade"),
+    }), new Request(app))
+    const authorizeParams = new URLSearchParams({
+      client_id: clientId,
+      redirect_uri: redirectUri,
+      response_type: "code",
+      code_challenge: "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM",
+      code_challenge_method: "S256",
+      scope: "openid",
+    })
+    const authorize = await upgradedAuth.handler(new Request(`${app}/api/auth/oauth2/authorize?${authorizeParams}`))
+    expect(authorize.status, await authorize.clone().text()).toBe(302)
+    expect(authorize.headers.get("location")).toContain("/oauth")
+
+    const legacySession = await upgradedAuth.handler(new Request(`${app}/api/auth/get-session`, {
+      headers: { cookie: legacyCookie, origin: app },
+    }))
+    expect(legacySession.status, await legacySession.clone().text()).toBe(200)
+    expect(await legacySession.json()).toMatchObject({
+      user: {
+        email: "legacy@example.com",
+        tags: ["alpha", "beta"],
+        scores: [1, 2],
+        profile: { tier: "pro", active: true },
+      },
+    })
+
+    await writeSignUpMode(await upgradedAuth.$context, "open")
+    const freshSignUp = await upgradedAuth.handler(new Request(`${app}/api/auth/sign-up/email`, {
+      body: JSON.stringify({
+        email: "fresh@example.com",
+        name: "Fresh",
+        password: "correct-horse-battery",
+        tags: ["gamma"],
+        scores: [3],
+        profile: "true",
+      }),
+      headers: { "content-type": "application/json", origin: app },
+      method: "POST",
+    }))
+    expect(freshSignUp.status, await freshSignUp.clone().text()).toBe(200)
+    const freshCookie = freshSignUp.headers.getSetCookie().map(value => value.split(";")[0]).join("; ")
+
+    const upgradedJoinsAuth = createAuthForRequest(defineAuth({
+      ...sharedOptions(),
+      advanced: { database: { joins: true } },
+      database: authDatabase("upgrade"),
+    }), new Request(app))
+    for (const [cookie, expected] of [
+      [legacyCookie, { email: "legacy@example.com", tags: ["alpha", "beta"], scores: [1, 2], profile: { tier: "pro", active: true } }],
+      [freshCookie, { email: "fresh@example.com", tags: ["gamma"], scores: [3], profile: "true" }],
+    ] as const) {
+      const res = await upgradedJoinsAuth.handler(new Request(`${app}/api/auth/get-session`, {
+        headers: { cookie, origin: app },
       }))
-      expect(legacySignUp.status, await legacySignUp.clone().text()).toBe(200)
-      const legacyCookie = legacySignUp.headers.getSetCookie().map(value => value.split(";")[0]).join("; ")
-
-      const redirectUri = "http://localhost:53682/callback"
-      const registration = await legacyAuth.handler(new Request(`${app}/api/auth/oauth2/register`, {
-        body: JSON.stringify({ client_name: "Legacy MCP", redirect_uris: [redirectUri], token_endpoint_auth_method: "none" }),
-        headers: { "content-type": "application/json", origin: app },
-        method: "POST",
-      }))
-      expect(registration.status, await registration.clone().text()).toBe(201)
-      const { client_id: clientId } = await registration.json() as { client_id: string }
-
-      const storedRedirectUris = (await upgradeClient.execute({ sql: "select redirect_uris from oauth_client where client_id = ?", args: [clientId] })).rows[0]?.redirect_uris
-      expect(storedRedirectUris).toBe(JSON.stringify(JSON.stringify([redirectUri])))
-
-      const upgradedAuth = createAuthForRequest(defineAuth({
-        ...sharedOptions(),
-        database: authDatabase("upgrade"),
-      }), new Request(app))
-      const authorizeParams = new URLSearchParams({
-        client_id: clientId,
-        redirect_uri: redirectUri,
-        response_type: "code",
-        code_challenge: "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM",
-        code_challenge_method: "S256",
-        scope: "openid",
-      })
-      const authorize = await upgradedAuth.handler(new Request(`${app}/api/auth/oauth2/authorize?${authorizeParams}`))
-      expect(authorize.status, await authorize.clone().text()).toBe(302)
-      expect(authorize.headers.get("location")).toContain("/oauth")
-
-      const legacySession = await upgradedAuth.handler(new Request(`${app}/api/auth/get-session`, {
-        headers: { cookie: legacyCookie, origin: app },
-      }))
-      expect(legacySession.status, await legacySession.clone().text()).toBe(200)
-      expect(await legacySession.json()).toMatchObject({
-        user: {
-          email: "legacy@example.com",
-          tags: ["alpha", "beta"],
-          scores: [1, 2],
-          profile: { tier: "pro", active: true },
-        },
-      })
-
-      await writeSignUpMode(await upgradedAuth.$context, "open")
-      const freshSignUp = await upgradedAuth.handler(new Request(`${app}/api/auth/sign-up/email`, {
-        body: JSON.stringify({
-          email: "fresh@example.com",
-          name: "Fresh",
-          password: "correct-horse-battery",
-          tags: ["gamma"],
-          scores: [3],
-          profile: "true",
-        }),
-        headers: { "content-type": "application/json", origin: app },
-        method: "POST",
-      }))
-      expect(freshSignUp.status, await freshSignUp.clone().text()).toBe(200)
-      const freshCookie = freshSignUp.headers.getSetCookie().map(value => value.split(";")[0]).join("; ")
-
-      const upgradedJoinsAuth = createAuthForRequest(defineAuth({
-        ...sharedOptions(),
-        advanced: { database: { joins: true } },
-        database: authDatabase("upgrade"),
-      }), new Request(app))
-      for (const [cookie, expected] of [
-        [legacyCookie, { email: "legacy@example.com", tags: ["alpha", "beta"], scores: [1, 2], profile: { tier: "pro", active: true } }],
-        [freshCookie, { email: "fresh@example.com", tags: ["gamma"], scores: [3], profile: "true" }],
-      ] as const) {
-        const res = await upgradedJoinsAuth.handler(new Request(`${app}/api/auth/get-session`, {
-          headers: { cookie, origin: app },
-        }))
-        expect(res.status, await res.clone().text()).toBe(200)
-        expect(await res.json()).toMatchObject({ user: expected })
-      }
-    }
-    finally {
-      delete state.databases.upgrade
-      upgradeClient.close()
+      expect(res.status, await res.clone().text()).toBe(200)
+      expect(await res.json()).toMatchObject({ user: expected })
     }
   })
 
   it("handles user.additionalFields.accounts collision cleanly during email sign-in", async () => {
     const { schema, relations } = await generatedAuthTables("user: { additionalFields: { accounts: { type: 'string', required: false } } }")
-    const collidingClient = createClient({ url: `file:${join(directory, "colliding.db")}` })
-    try {
-      for (const statement of await generateMigration(await generateDrizzleJson({}), await generateDrizzleJson({ ...schema }))) await collidingClient.execute(statement)
-      state.databases.colliding = { db: drizzle({ client: collidingClient, relations }), relations, schema: { ...schema } }
+    await openAuthDatabase("colliding", schema, relations)
 
-      const auth = createAuthForRequest(defineAuth({
-        database: authDatabase("colliding"),
-        emailAndPassword: { enabled: true },
-        user: { additionalFields: { accounts: { type: "string", required: false } } },
-      }), new Request(app))
-      const signUp = await auth.handler(new Request(`${app}/api/auth/sign-up/email`, {
-        body: JSON.stringify({ email: "collide@example.com", name: "Collide", password: "correct-horse-battery", accounts: "enterprise" }),
-        headers: { "content-type": "application/json", origin: app },
-        method: "POST",
-      }))
-      expect(signUp.status, await signUp.clone().text()).toBe(200)
-      const signIn = await auth.handler(new Request(`${app}/api/auth/sign-in/email`, {
-        body: JSON.stringify({ email: "collide@example.com", password: "correct-horse-battery" }),
-        headers: { "content-type": "application/json", origin: app },
-        method: "POST",
-      }))
-      expect(signIn.status, await signIn.clone().text()).toBe(200)
-      expect(await signIn.json()).toMatchObject({ user: { email: "collide@example.com", accounts: "enterprise" } })
+    const auth = createAuthForRequest(defineAuth({
+      database: authDatabase("colliding"),
+      emailAndPassword: { enabled: true },
+      user: { additionalFields: { accounts: { type: "string", required: false } } },
+    }), new Request(app))
+    const signUp = await auth.handler(new Request(`${app}/api/auth/sign-up/email`, {
+      body: JSON.stringify({ email: "collide@example.com", name: "Collide", password: "correct-horse-battery", accounts: "enterprise" }),
+      headers: { "content-type": "application/json", origin: app },
+      method: "POST",
+    }))
+    expect(signUp.status, await signUp.clone().text()).toBe(200)
+    const signIn = await auth.handler(new Request(`${app}/api/auth/sign-in/email`, {
+      body: JSON.stringify({ email: "collide@example.com", password: "correct-horse-battery" }),
+      headers: { "content-type": "application/json", origin: app },
+      method: "POST",
+    }))
+    expect(signIn.status, await signIn.clone().text()).toBe(200)
+    expect(await signIn.json()).toMatchObject({ user: { email: "collide@example.com", accounts: "enterprise" } })
 
-      const joinsAuth = createAuthForRequest(defineAuth({
-        advanced: { database: { joins: true } },
-        database: authDatabase("colliding"),
-        emailAndPassword: { enabled: true },
-        user: { additionalFields: { accounts: { type: "string", required: false } } },
-      }), new Request(app))
-      await expect(joinsAuth.$context).rejects.toThrow(/the `user` table of the "colliding" Database has a column named `accounts`, so it cannot have the `accounts` relation/)
-    }
-    finally {
-      delete state.databases.colliding
-      collidingClient.close()
-    }
+    const joinsAuth = createAuthForRequest(defineAuth({
+      advanced: { database: { joins: true } },
+      database: authDatabase("colliding"),
+      emailAndPassword: { enabled: true },
+      user: { additionalFields: { accounts: { type: "string", required: false } } },
+    }), new Request(app))
+    await expect(joinsAuth.$context).rejects.toThrow(/the `user` table of the "colliding" Database has a column named `accounts`, so it cannot have the `accounts` relation/)
   })
 
   it("names the missing tables instead of keeping users in memory", () => {

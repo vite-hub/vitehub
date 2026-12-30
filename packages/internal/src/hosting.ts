@@ -27,7 +27,7 @@ export function resolveHostPreset(input: HostInput = {}): string | undefined {
   return undefined
 }
 
-/** Returns the host that this build targets: `cloudflare`, `deno`, `netlify`, `node`, or `vercel`. */
+/** Returns the host that this build targets: `aws-lambda`, `cloudflare`, `deno`, `netlify`, `node`, or `vercel`. */
 export function resolveHost(input: HostInput = {}): ViteHubHost | undefined {
   return hostFromNitroPreset(resolveHostPreset(input))
 }

@@ -228,6 +228,27 @@ it("replays the final generated step after the AI SDK retried the provider", asy
   expect(retry.prompts).toHaveLength(0)
 })
 
+it("replays plain tool results without a reviver and restores escaped date tags", async () => {
+  const retry = createAgentStepLog("turn", vi.fn(), async () => false)
+  const output = [{ id: 1, items: [true, null, "text"] }]
+  const plain = JSON.stringify({ output })
+  const timestamp = "2026-01-01T00:00:00.000Z"
+  expect(retry.resume([
+    { key: "begin", value: "1" },
+    { key: "tool-end:-1:list", value: plain },
+    { key: "tool-end:-1:date", value: `{"output":[{"\\u0024vitehub.date":"${timestamp}"}]}` },
+  ])).toBe(true)
+  await retry.begin("model")
+  const parse = vi.spyOn(JSON, "parse")
+  try {
+    expect(retry.toolCall("list", true)?.replay?.()).toEqual(output)
+    expect(parse).toHaveBeenCalledWith(plain)
+  } finally {
+    parse.mockRestore()
+  }
+  expect(retry.toolCall("date", true)?.replay?.()).toEqual([new Date(timestamp)])
+})
+
 it("replays a binary view and a tool result exactly at the UTF-8 byte limit", async () => {
   const steps: { key: string, value: string }[] = []
   const log = createAgentStepLog("turn", vi.fn(), async (key, value) => {
@@ -235,7 +256,7 @@ it("replays a binary view and a tool result exactly at the UTF-8 byte limit", as
     return true
   })
   await log.begin("model")
-  const bytes = new Uint8Array(33_000).fill(255).subarray(1, 32_999)
+  const bytes = Uint8Array.from({ length: 33_000 }, (_, i) => i % 256).subarray(1, 32_999)
   const text = "界".repeat((1_048_576 - JSON.stringify({ output: "" }).length) / 3)
   await log.toolCall("image", true)!.finish(bytes)
   await log.toolCall("text", true)!.finish(text)
@@ -245,6 +266,16 @@ it("replays a binary view and a tool result exactly at the UTF-8 byte limit", as
   await retry.begin("model")
   expect(retry.toolCall("image", true)?.replay?.()).toEqual(bytes)
   expect(retry.toolCall("text", true)?.replay?.()).toBe(text)
+})
+
+it("rejects malformed binary data in a completed tool call without rerunning it", async () => {
+  const retry = createAgentStepLog("turn", vi.fn(), async () => false)
+  expect(retry.resume([
+    { key: "begin", value: "1" },
+    { key: "tool-end:-1:image", value: JSON.stringify({ output: { "$vitehub.bytes": "%%%" } }) },
+  ])).toBe(true)
+  await retry.begin("model")
+  expect(retry.toolCall("image", true)?.replay).toThrow(expect.objectContaining({ name: "InvalidCharacterError" }))
 })
 
 it("refuses a tool result one UTF-8 byte over the limit", async () => {

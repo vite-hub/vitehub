@@ -1,7 +1,4 @@
 import { throws } from "node:assert/strict"
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
-import { join } from "node:path"
 
 import { isRuntimeDiagnostic } from "@vite-hub/runtime"
 import { createSSRApp, defineComponent, h, ref, watch } from "vue"
@@ -9,6 +6,7 @@ import { renderToString } from "vue/server-renderer"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import hubAuthNuxt from "../src/nuxt.ts"
+import { tempDir, writeFiles } from "./support/temp-dir.ts"
 
 import type { AuthPageMeta } from "../src/nuxt-types.ts"
 
@@ -111,7 +109,6 @@ let createAuthClient: typeof import("../src/vue.ts").createAuthClient
 let setSignOutHandler: typeof import("../src/vue.ts").setSignOutHandler
 let useAbility: typeof import("../src/vue.ts").useAbility
 let useUserSession: typeof import("../src/vue.ts").useUserSession
-const roots: string[] = []
 const session = { session: { id: "s", token: "secret", expiresAt: "2027-01-01T00:00:00.000Z" }, user: { id: "u" } }
 const answer = (body: unknown) => async () => Response.json(body)
 const sentPaths = () => mocks.requestFetch.mock.calls.map(([request]) => new URL(request.url).pathname)
@@ -142,18 +139,17 @@ beforeEach(async () => {
   mocks.params.clear()
 })
 
-afterEach(async () => {
+afterEach(() => {
   setSignOutHandler(undefined)
   vi.useRealTimers()
   vi.unstubAllGlobals()
-  await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true })))
 })
 
 async function configure(basePath?: string, appBaseURL = "/", access?: Record<string, unknown>) {
-  const rootDir = await mkdtemp(join(tmpdir(), "vitehub-auth-session-"))
-  roots.push(rootDir)
-  await mkdir(join(rootDir, "server"))
-  await writeFile(join(rootDir, "server/auth.ts"), `import { defineAuth } from "@vite-hub/auth"\nexport default defineAuth(${JSON.stringify({ appName: "Test", basePath, access })})\n`)
+  const rootDir = await tempDir("vitehub-auth-session-")
+  await writeFiles(rootDir, {
+    "server/auth.ts": `import { defineAuth } from "@vite-hub/auth"\nexport default defineAuth(${JSON.stringify({ appName: "Test", basePath, access })})\n`,
+  })
   const nuxt = { options: { rootDir, app: { baseURL: appBaseURL }, runtimeConfig: {} as { public?: PublicConfig } } }
   hubAuthNuxt({ env: false }, nuxt)
   mocks.config = nuxt.options.runtimeConfig

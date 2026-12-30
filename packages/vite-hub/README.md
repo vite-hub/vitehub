@@ -35,6 +35,7 @@ For features outside the CLI catalog, such as Presets, install the packages by h
 | Feature | Add these packages |
 | --- | --- |
 | `agent` | `@vite-hub/agent` |
+| `analytics` | `@vite-hub/analytics` |
 | `auth` | `@vite-hub/auth better-auth @better-auth/drizzle-adapter drizzle-orm@1.0.0-rc.6` |
 | `blob` | `@vite-hub/blob` |
 | `browser` | `@vite-hub/browser` |
@@ -51,18 +52,23 @@ For features outside the CLI catalog, such as Presets, install the packages by h
 | `vite-hub/device` | `@vite-hub/device` |
 | `email` | `@vite-hub/email` |
 | `vite-hub/forge` | `@vite-hub/forge` |
+| `server/flags.ts` | `@vite-hub/flags @vite-hub/database drizzle-orm@1.0.0-rc.6` |
 | Forms | `@vite-hub/forms @vite-hub/database drizzle-orm@1.0.0-rc.6 valibot` |
+| `server/quotas.ts` | `@vite-hub/quotas @vite-hub/database drizzle-orm@1.0.0-rc.6` |
 | `vite-hub/gateways` | `@vite-hub/gateways` |
 | `i18n` | `@vite-hub/i18n` |
 | `kv`, and `cache: { driver: "kv" }` | `@vite-hub/kv` |
 | `.template.md` imports | `@vite-hub/markdown-template` |
 | `mcp` | `@vite-hub/mcp`, and with `auth` also `@better-auth/oauth-provider` |
+| `server/payments.ts` | `@vite-hub/payments @vite-hub/database drizzle-orm@1.0.0-rc.6` |
 | `vite-hub/presets/*` | `@vite-hub/presets @vite-hub/agent` |
+| `webPush` | `@vite-hub/web-push` |
 | `queue` | `@vite-hub/queue` |
 | `rateLimit` | `@vite-hub/rate-limit` |
 | `realtime` | `@vite-hub/realtime` |
 | `sandbox` | `@vite-hub/sandbox` |
 | `schedule` | `@vite-hub/schedule` |
+| `server/search/` | `@vite-hub/search @vite-hub/database drizzle-orm@1.0.0-rc.6` |
 | Sync | `@vite-hub/sync @vite-hub/database drizzle-orm@1.0.0-rc.6` |
 | `vite-hub/ui` | `@vite-hub/ui` |
 | `vite-hub/web-container` | `@vite-hub/web-container` |
@@ -97,7 +103,7 @@ For Nuxt, use the `vite-hub/nuxt` module shown in [Installation](https://vitehub
 - [Installation](https://vitehub.dev/docs/getting-started/installation) and [Feature packages](https://vitehub.dev/docs/reference/packages)
 - [Vite setup and TypeScript (`vite-hub/tsconfig`)](https://vitehub.dev/docs/frameworks/vite#types) and [Nuxt server auto-imports](https://vitehub.dev/docs/frameworks/nuxt-server-auto-imports)
 - [Configuration options](https://vitehub.dev/docs/reference/config-options), [Config file (`vitehub.config.ts`)](https://vitehub.dev/docs/reference/config-file), and [Doctor rules](https://vitehub.dev/docs/reference/doctor-rules)
-- [Hosts and detection (`detectHost()`)](https://vitehub.dev/docs/hosts#choose-a-host), [Runtime and host support](https://vitehub.dev/docs/hosts/support-matrix), [Cloudflare](https://vitehub.dev/docs/hosts/cloudflare), [Deno](https://vitehub.dev/docs/hosts/deno), and [Node and self-hosted](https://vitehub.dev/docs/hosts/node-self-hosted)
+- [Hosts and detection (`detectHost()`)](https://vitehub.dev/docs/hosts#choose-a-host), [Runtime and host support](https://vitehub.dev/docs/hosts/support-matrix), [Cloudflare](https://vitehub.dev/docs/hosts/cloudflare), [Deno](https://vitehub.dev/docs/hosts/deno), [AWS Lambda](https://vitehub.dev/docs/hosts#aws-lambda), and [Node and self-hosted](https://vitehub.dev/docs/hosts/node-self-hosted)
 - [Persistent Node storage (`dataDir`)](https://vitehub.dev/docs/development/integrations-and-output#persistent-node-storage) and [Public URL (`publicUrl`, `resolvePublicUrl()`)](https://vitehub.dev/docs/development/integrations-and-output#public-url)
 - [Production headers, body limits, and reload handling](https://vitehub.dev/docs/hosts/production), [Redirects](https://vitehub.dev/docs/hosts/redirects), [Sitemap and robots.txt](https://vitehub.dev/docs/hosts/sitemap), [Health route](https://vitehub.dev/docs/hosts/node-self-hosted#check-health), [Reverse proxy and same-origin writes](https://vitehub.dev/docs/hosts/node-self-hosted#run-behind-a-reverse-proxy), and [Deploy checks and IndexNow](https://vitehub.dev/docs/cli/project#check-the-deployed-app)
 - [Public import paths (`vite-hub/*`, `vite-hub/server`)](https://vitehub.dev/docs/reference/import-paths), [Runtime Context (`getRuntimeContext()`)](https://vitehub.dev/docs/reference/context), and [Generated files](https://vitehub.dev/docs/development/generated-files)
@@ -116,7 +122,7 @@ For Nuxt, use the `vite-hub/nuxt` module shown in [Installation](https://vitehub
 - **Host capability and peer checks:** When a host cannot provide an imported capability, the build fails with `INTERNAL_R0002`. The fix names the hosts that provide it and the option to turn off or the import to remove, plus a driver option when one exists, such as `blob: { driver: "s3", bucket: "my-bucket" }` on Deno. Incompatible ViteHub packages fail the build; most other out-of-range peers only warn.
 - **Database plugin conflict:** Adding `hubDatabase()` manually to `plugins` fails with `VITE_HUB_DATABASE_PLUGIN_CONFLICT`.
 - **Deno staging and `createRequire`:** The Deno host emits `.output/deno.json`, stages external packages and Linux glibc runtime binaries (such as libSQL's native module) under `.output/node_modules`, and writes `.output/deploy.mjs` (invoked by `node ./deploy.mjs` in `.output/nitro.json`; uses `DENO_DEPLOY_ORG`, the deployment identity, and optional `DENO_DEPLOY_APP`). Literal package calls through `createRequire` are staged when they survive tree shaking and their resolution base is an absolute path, a file URL, `import.meta.url`, or a static `new URL(..., import.meta.url)`. For a runtime-computed base, import the package or mark it external. Docker is not a host.
-- **Unhandled error logging:** Nitro output includes `.vitehub/nitro/error-log.mjs`, which logs each unhandled request error as `[vitehub] Unhandled error in <method> <path>` with message, stack, status, and cause chain while keeping the response sanitized (without it, Cloudflare Workers log only `{"status":500,"unhandled":true,"message":"HTTPError"}`). `vitehub({ observability })` replaces it with evlog.
+- **Unhandled error logging:** Nitro output includes `.vitehub/nitro/error-log.mjs`, which logs each unhandled request error as `[vitehub] Unhandled error in <method> <path>` as text: the code, why, fix, and docs of the thrown error, its status, stack frames, and cause chain, while keeping the response sanitized (without it, Cloudflare Workers log only `{"status":500,"unhandled":true,"message":"HTTPError"}`). `vitehub({ observability })` replaces it with evlog.
 - **Agent invocation journal invariants:** `console.databaseUrl`, `console.retention`, `console.observations`, and `VITEHUB_CONSOLE_DATABASE_URL` are removed and fail with a message naming the new option; ViteHub does not move records from `.vitehub/data/console.sqlite`. With `getAgentInvocationsDatabase()`, D1 inserts require non-null `search` and `summary`, libSQL reads allow null while legacy rows await backfill, and D1 `db.transaction()` rejects before the callback runs. D1 over HTTP is rejected by a read-only probe before schema creation or writes because its raw query results do not contain column names.
 - **Console lazy loading and base paths:** At startup, the app registers a loader for Agent operations without loading the Console runtime; the runtime loads on the first Console request or when another feature first needs it. Console operations ignore unknown caller fields so a newer Console can still call an older app. `console.url` must be an `https://` origin without a path, or `http://localhost`. All Console paths use the explicit ViteHub application base (from Nuxt `app.baseURL`), otherwise a root-relative Vite `base`; absolute and protocol-relative Vite bases (`https://cdn.example/portal/`, `//cdn.example/portal/`) and relative bases (`""`, `"./"`) stay at the root without an explicit application base, and when Nitro `baseURL` matches it, Nitro adds it once.
 - **Console RPC and `hostedConsoleUrl()`:** Each Console operation is one stateless `POST /_vitehub/rpc/<operation>` request with JSON input and one whocalls Result (`{ "ok": true, "output": … }` or `{ "ok": false, "failure": { "code", "why", "fix" } }`), so hosts such as Cloudflare Workers can route consecutive calls to different instances. `hostedConsoleUrl(projectUrl, path)` builds a link such as `https://console.vitehub.dev/open?project=<app URL>&path=/kv`, opening the active team if it has access, switching to the single matching team otherwise, or opening Home when zero or multiple teams match.
