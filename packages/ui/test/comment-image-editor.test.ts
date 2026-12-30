@@ -152,6 +152,18 @@ describe("CommentImageEditor", () => {
     expect(wrapper.emitted("close")).toBeUndefined();
   });
 
+  it("keeps the original when the comment box doesn't take the type of the drawing", async () => {
+    const original = new File(["g"], "move.gif", { type: "image/gif" });
+    const wrapper = composer({ accept: "image/gif", files: [original] });
+    await wrapper.get("[data-slot=comment-image-stack-card] > button").trigger("click");
+    await draw(wrapper.element);
+    await wrapper.get("[data-slot=comment-image-editor-done]").trigger("click");
+    await vi.waitFor(() => expect(wrapper.get("[role=alert]").text()).toContain("doesn't take the picture"));
+    await wrapper.get("[data-slot=comment-image-editor-cancel]").trigger("click");
+    expect(wrapper.find("[data-slot=comment-image-editor]").exists()).toBe(false);
+    expect(wrapper.emitted("update:files")).toBeUndefined();
+  });
+
   it("cancels, removes and undoes", async () => {
     const wrapper = editor();
     await wrapper.get("[data-slot=comment-image-editor-cancel]").trigger("click");

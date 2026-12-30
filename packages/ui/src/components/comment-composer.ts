@@ -369,6 +369,7 @@ export const CommentComposer = defineComponent({
           ]),
           editorOn.value
             ? h(CommentImageEditor, {
+                accept: props.accept,
                 busy: props.busy,
                 canSend: (props.allowEmpty ?? props.variant === "reply") || props.modelValue.trim().length > 0,
                 image: edited.value ? { file: edited.value.file, url: composer.partOf(edited.value.file).url } : undefined,

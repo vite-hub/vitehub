@@ -12,6 +12,7 @@ import { useViteHubUIIcons } from "./config-base.ts";
 import { ViteHubButton, ViteHubIcon, ViteHubModal } from "../ui-sdk/components.ts";
 import { type CommentImageInkHandle, CommentImageInk, inkDots, inkSizes, inkTips } from "./comment-image-ink.ts";
 import { commentThreadPortals } from "./comment-outside.ts";
+import { matchesAccept } from "./prompt-files.ts";
 
 const pillIcons: Record<MarkerTip | "undo", string[]> = {
   marker: ["M164 44l48 48-96 96-56 8 8-56z", "M140 68l48 48", "M40 220h88"],
@@ -45,6 +46,8 @@ export const CommentImageEditor = defineComponent({
     modelValue: { default: "", type: String },
     placeholder: { type: String },
     maxlength: { type: Number },
+    /** The file types the comment box takes. A drawing can change the type, such as from GIF to PNG. */
+    accept: { type: String },
     /** The comment can go: it has text, or it may go without. */
     canSend: { default: true, type: Boolean },
     busy: { default: false, type: Boolean },
@@ -80,6 +83,10 @@ export const CommentImageEditor = defineComponent({
         const original = props.image.file;
         const blob = await stage.value?.bake(savedTypes.includes(original.type) ? original.type : "image/png");
         const file = blob ? savedFile(blob, original) : undefined;
+        if (file && !matchesAccept(file, props.accept)) {
+          note.value = "This comment box doesn't take the picture with a drawing on it. Cancel to keep the original.";
+          return;
+        }
         if (kind === "close") emit("close", file);
         else emit("send", file);
       } catch (error) {
