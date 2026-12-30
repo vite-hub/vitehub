@@ -3,10 +3,10 @@ import * as v from "valibot"
 
 import type { StandardJSONSchemaV1, StandardSchemaV1 } from "@standard-schema/spec"
 import type { FormSource, FormSubmitError } from "@vite-hub/forms"
-import type { McpContentBlock, McpIcon, McpMeta, McpPromptMessage, McpPromptResult, McpResourceContents, McpToolAnnotations, McpToolResult } from "@vite-hub/internal/runtime/mcp-server"
+import type { McpContentBlock, McpIcon, McpMeta, McpPromptMessage, McpPromptResult, McpResourceContents, McpSkills, McpToolAnnotations, McpToolResult } from "@vite-hub/internal/runtime/mcp-server"
 import type { H3Event } from "h3"
 
-export type { McpContentBlock, McpIcon, McpMeta, McpPromptMessage, McpPromptResult, McpResourceContents, McpToolAnnotations, McpToolResult } from "@vite-hub/internal/runtime/mcp-server"
+export type { McpContentBlock, McpIcon, McpMeta, McpPromptMessage, McpPromptResult, McpResourceContents, McpSkills, McpToolAnnotations, McpToolResult } from "@vite-hub/internal/runtime/mcp-server"
 
 declare global {
   namespace ViteHub {
@@ -219,7 +219,7 @@ function createFeedbackInput(): McpFeedbackInput {
   }
 }
 
-const feedbackInput = /*#__PURE__*/ createFeedbackInput()
+let feedbackInput: McpFeedbackInput | undefined
 
 /** Define a feedback tool in server/mcp/tools/report_limitation.ts. The app chooses where to send reports. */
 export function defineMcpFeedbackTool({ handler, description, annotations, ...options }: McpFeedbackToolOptions): McpToolDefinition<McpFeedbackInput, undefined> {
@@ -227,7 +227,7 @@ export function defineMcpFeedbackTool({ handler, description, annotations, ...op
     ...options,
     description: description ?? `Send feedback to the developers. Use missing_capability for a missing tool, filter, or data. Use issue for a slow or failing tool or a misleading result. Describe what you needed and what happened. ${feedbackGuidance}`,
     annotations: { readOnlyHint: false, destructiveHint: false, ...annotations },
-    input: feedbackInput,
+    input: feedbackInput ??= createFeedbackInput(),
     async handler(report, context) {
       return await handler(report, context) ?? "Feedback received."
     },
@@ -337,6 +337,13 @@ export interface McpHooks<TCaller = McpToolCaller | undefined> {
    * a copy. Use `onRequest` to count requests and `onToolCall` for the typed view of one validated tool call.
    */
   onRequest?(request: McpRequest<TCaller>): void | Promise<void>
+  /**
+   * The Agent Skills of the server, as `skillsMcp(skills)` of `vite-hub/skills` gives them. The server then answers
+   * `skills/list` and `skills/get` of the MCP Skills extension, lists each skill file in `resources/list`, reads it with
+   * `resources/read`, and announces `io.modelcontextprotocol/skills` in its capabilities. Every route serves them, also
+   * to a request without a token on `auth: "optional"`.
+   */
+  skills?: McpSkills
 }
 
 /**
@@ -497,4 +504,17 @@ export interface McpOptions {
   instructions?: string
   /** The name, title, version, description, website, and icons that MCP clients show. */
   serverInfo?: McpServerInfoOptions
+  /**
+   * Other origins that may call the server from a browser, such as `["https://app.example.com"]`. The server always
+   * answers its own origin. A request whose `Origin` header names any other origin gets HTTP 403. Requests without
+   * `Origin`, as most MCP clients send them, are not checked.
+   */
+  allowedOrigins?: string[]
+  /**
+   * Let MCP `2026-07-28` clients keep `server/discover`, the lists, and `resources/read` for `ttlMs` milliseconds. A route
+   * that needs no sign-in (`auth: false`, or `publicRoute`) marks them public, so shared caches may keep them. A route
+   * that checks tokens or has a `resolveCaller` or `resolveTools` hook marks them private. Set it only when the lists
+   * and resources are the same for each request. Defaults to no caching.
+   */
+  cache?: { ttlMs: number }
 }

@@ -24,7 +24,7 @@ export function withFormInputs<Root extends Component, State>(
       return () =>
         h(root, attrs, {
           ...slots,
-          default: (scope: { state: State }) => [own.default?.(scope), ...inputs(scope.state)],
+          default: (scope: { state: State }) => [own.default?.(scope), ...(attrs.name === undefined ? [] : inputs(scope.state))],
         });
     },
   }) as unknown as Root;

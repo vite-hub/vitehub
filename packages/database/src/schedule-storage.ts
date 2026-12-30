@@ -34,6 +34,7 @@ export function useScheduleStorage(options: UseScheduleStorageOptions = {}): Sch
   return {
     delete: key => storage().delete(key),
     get: key => storage().get(key),
+    getMany: keys => storage().getMany(keys),
     has: key => storage().has(key),
     keys: base => storage().keys(base),
     set: (key, value, setOptions) => storage().set(key, value, setOptions),

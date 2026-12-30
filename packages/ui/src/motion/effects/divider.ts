@@ -26,6 +26,8 @@ interface Bend {
   spring: Spring;
   lane?: { svg: SVGSVGElement; path: SVGPathElement };
   opacity?: { value: string; priority: string };
+  released: boolean;
+  geometry?: { u: number; from: number; to: number; at: number };
 }
 
 const bends = new WeakMap<HTMLElement, Bend>();
@@ -84,16 +86,26 @@ function draw(bend: Bend, amount: number): void {
     }
   }
   const { svg, path } = bend.lane;
-  if (!svg.isConnected) handle.after(svg);
-  const zoom = handle.offsetHeight ? handle.getBoundingClientRect().height / handle.offsetHeight || 1 : 1;
-  const scaled = (box: DOMRect) => ({ left: box.left / zoom, top: box.top / zoom, width: box.width / zoom, height: box.height / zoom });
-  const origin = scaled(svg.getBoundingClientRect());
-  const rect = scaled(handle.getBoundingClientRect());
-  const u = (axis === "x" ? rect.left + rect.width / 2 - origin.left : rect.top + rect.height / 2 - origin.top);
-  const from = axis === "x" ? rect.top - origin.top : rect.left - origin.left;
-  const to = from + (axis === "x" ? rect.height : rect.width);
-  const middle = (from + to) / 2;
-  const at = to - from > 2 * inset ? Math.max(from + inset, Math.min(to - inset, bend.at / zoom - (axis === "x" ? origin.top : origin.left))) : middle;
+  if (!svg.isConnected) {
+    handle.after(svg);
+    bend.geometry = undefined;
+  }
+  let geometry = bend.released ? bend.geometry : undefined;
+  if (!geometry) {
+    const rawHandle = handle.getBoundingClientRect();
+    const zoom = handle.offsetHeight ? rawHandle.height / handle.offsetHeight || 1 : 1;
+    const scaled = (box: DOMRect) => ({ left: box.left / zoom, top: box.top / zoom, width: box.width / zoom, height: box.height / zoom });
+    const origin = scaled(svg.getBoundingClientRect());
+    const rect = scaled(rawHandle);
+    const u = (axis === "x" ? rect.left + rect.width / 2 - origin.left : rect.top + rect.height / 2 - origin.top);
+    const from = axis === "x" ? rect.top - origin.top : rect.left - origin.left;
+    const to = from + (axis === "x" ? rect.height : rect.width);
+    const middle = (from + to) / 2;
+    const at = to - from > 2 * inset ? Math.max(from + inset, Math.min(to - inset, bend.at / zoom - (axis === "x" ? origin.top : origin.left))) : middle;
+    geometry = { u, from, to, at };
+    if (bend.released) bend.geometry = geometry;
+  }
+  const { u, from, to, at } = geometry;
   const point = (along: number, across: number) => axis === "x" ? `${across.toFixed(2)},${along.toFixed(2)}` : `${along.toFixed(2)},${across.toFixed(2)}`;
   const tip = u + amount;
   path.setAttribute("d", `M${point(from, u)} C${point(at - 70, u)} ${point(at - 40, tip)} ${point(at, tip)} C${point(at + 40, tip)} ${point(at + 70, u)} ${point(to, u)}`);
@@ -123,11 +135,13 @@ export const divider: MotionEffect = {
     const grab = along(event) - center(rect);
     let bend = bends.get(handle);
     if (!bend) {
-      const current: Bend = { handle, axis, line: lineOf(handle, axis), at: across(event), spring: createSpring(0, value => draw(current, value), springBack) };
+      const current: Bend = { handle, axis, line: lineOf(handle, axis), at: across(event), released: false, spring: createSpring(0, value => draw(current, value), springBack) };
       bend = current;
       bends.set(handle, bend);
     }
     const active = bend;
+    active.released = false;
+    active.geometry = undefined;
     active.at = across(event);
     let pointer = event;
     let frame = 0;
@@ -146,6 +160,8 @@ export const divider: MotionEffect = {
       },
       release() {
         cancelAnimationFrame(frame);
+        active.released = true;
+        active.geometry = undefined;
         active.spring.to(0, { preset: springBack });
       },
     };

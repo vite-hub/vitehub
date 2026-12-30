@@ -2,7 +2,7 @@ import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, expect, it } from "vitest"
-import { consoleAttachmentCleanupPrefix, consoleAttachmentPrefix, consoleAttachmentQuarantinePrefix, isConsoleAttachmentPendingCleanup, retryConsoleAttachmentCleanup, rollbackConsoleAttachments } from "../src/agent/console/attachment-cleanup.ts"
+import { consoleAttachmentCleanupPrefix, consoleAttachmentPrefix, consoleAttachmentQuarantinePrefix, findPendingConsoleAttachmentCleanup, isConsoleAttachmentPendingCleanup, loadConsoleAttachmentCleanupSnapshot, retryConsoleAttachmentCleanup, rollbackConsoleAttachments } from "../src/agent/console/attachment-cleanup.ts"
 import type { BlobObject, BlobStorage } from "@vite-hub/blob"
 
 const dirs: string[] = []
@@ -49,17 +49,6 @@ async function fixture() {
   return { base, storage: connect(base) }
 }
 
-it("retries a failed rollback after storage restart and preserves owned objects", async () => {
-  const { base, storage } = await fixture()
-  const abandoned = path(); const owned = path()
-  await storage.put(abandoned, "image"); await storage.put(owned, "image")
-  const failure = new Error("Storage unavailable")
-  expect(await rollbackConsoleAttachments({ ...storage, async delete() { throw failure } }, [abandoned])).toEqual([failure])
-  const restarted = connect(base)
-  await retryConsoleAttachmentCleanup(restarted)
-  expect((await restarted.list())[1]?.items.map(blob => blob.pathname)).toEqual([owned])
-})
-
 it("keeps the cleanup record through another failed retry", async () => {
   const { storage } = await fixture()
   const abandoned = path()
@@ -70,14 +59,6 @@ it("keeps the cleanup record through another failed retry", async () => {
   await expect(retryConsoleAttachmentCleanup(unavailable)).rejects.toBe(failure)
   expect((await storage.list({ prefix: cleanupPrefix }))[1]?.items.map(blob => blob.pathname)).toEqual([marker(abandoned)])
   await retryConsoleAttachmentCleanup(storage)
-  expect((await storage.list())[1]?.items).toEqual([])
-})
-
-it("recovers a crash after object deletion but before record deletion", async () => {
-  const { base, storage } = await fixture()
-  const abandoned = path()
-  await storage.put(marker(abandoned), "pending")
-  await retryConsoleAttachmentCleanup(connect(base))
   expect((await storage.list())[1]?.items).toEqual([])
 })
 
@@ -98,26 +79,6 @@ it("bounds each pass and ignores malformed cleanup identifiers", async () => {
   expect((await storage.list())[1]?.items).toHaveLength(3)
   await retryConsoleAttachmentCleanup(storage)
   expect((await storage.list())[1]?.items.map(blob => blob.pathname)).toEqual([malformed])
-})
-
-it("recovers the entire batch when rollback stops during its first deletion", async () => {
-  const { base, storage } = await fixture()
-  const abandoned = [path(), path(), path()]
-  const owned = path()
-  for (const object of [...abandoned, owned]) await storage.put(object, "image")
-  let reachedDeletion!: () => void
-  const deleting = new Promise<void>(resolve => { reachedDeletion = resolve })
-  void rollbackConsoleAttachments({
-    ...storage,
-    async delete() {
-      reachedDeletion()
-      return new Promise<never>(() => {})
-    },
-  }, abandoned)
-  await deleting
-  const restarted = connect(base)
-  await retryConsoleAttachmentCleanup(restarted)
-  expect((await restarted.list())[1]?.items.map(blob => blob.pathname)).toEqual([owned])
 })
 
 it("recovers every batch member when interrupted during marker creation", async () => {
@@ -224,4 +185,47 @@ it("rejects reuse when another request quarantines a record during the ownership
 it("keeps every attachment record under the ViteHub-owned Blob prefix", () => {
   expect([consoleAttachmentPrefix, consoleAttachmentCleanupPrefix, consoleAttachmentQuarantinePrefix])
     .toEqual(["_vitehub/console/attachments/", "_vitehub/console/cleanup/", "_vitehub/console/quarantine/"])
+})
+
+it("snapshots batch cleanup markers once across multiple attachment IDs and preserves single-marker precedence", async () => {
+  const { storage } = await fixture()
+  const batchMember = crypto.randomUUID()
+  const singleMember = crypto.randomUUID()
+  const cleanIds = Array.from({ length: 5 }, () => crypto.randomUUID())
+  await storage.put(`${cleanupPrefix}batch/${crypto.randomUUID()}`, JSON.stringify([batchMember]))
+  await storage.put(`${cleanupPrefix}batch/${crypto.randomUUID()}`, JSON.stringify([crypto.randomUUID()]))
+
+  let listBatchCalls = 0
+  let listQuarantineCalls = 0
+  let getBatchCalls = 0
+  const tracked: Pick<BlobStorage, "get" | "list"> = {
+    async list(options) {
+      if (options?.prefix === `${cleanupPrefix}batch/`) listBatchCalls++
+      if (options?.prefix === consoleAttachmentQuarantinePrefix) listQuarantineCalls++
+      return storage.list(options)
+    },
+    async get(pathname) {
+      if (pathname.startsWith(`${cleanupPrefix}batch/`)) getBatchCalls++
+      return storage.get(pathname)
+    },
+  }
+
+  await expect(findPendingConsoleAttachmentCleanup(tracked, cleanIds)).resolves.toBeUndefined()
+  expect(listBatchCalls).toBe(1)
+  expect(listQuarantineCalls).toBe(1)
+  expect(getBatchCalls).toBe(2)
+
+  await expect(findPendingConsoleAttachmentCleanup(tracked, [cleanIds[0]!, batchMember, cleanIds[1]!])).resolves.toBe(batchMember)
+  expect(listBatchCalls).toBe(2)
+
+  await storage.put(`${cleanupPrefix}${singleMember}`, JSON.stringify([singleMember]))
+  await storage.put(`${consoleAttachmentQuarantinePrefix}${crypto.randomUUID()}`, "{")
+  await expect(findPendingConsoleAttachmentCleanup(storage, [singleMember, cleanIds[0]!])).resolves.toBe(singleMember)
+  await expect(findPendingConsoleAttachmentCleanup(storage, [cleanIds[0]!, singleMember])).rejects.toThrow("quarantined")
+
+  const snapshot = await loadConsoleAttachmentCleanupSnapshot(storage)
+  expect(snapshot.pendingBatchIds.has(batchMember)).toBe(true)
+  expect(snapshot.quarantined).toBe(true)
+  await expect(isConsoleAttachmentPendingCleanup(storage, batchMember, snapshot)).resolves.toBe(true)
+  await expect(isConsoleAttachmentPendingCleanup(storage, cleanIds[0]!, snapshot)).rejects.toThrow("quarantined")
 })

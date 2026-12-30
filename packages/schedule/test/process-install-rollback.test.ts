@@ -1,7 +1,8 @@
 import { createMemoryLeaseStore } from "@vite-hub/runtime"
-import { expect, it, vi } from "vitest"
+import { expect, it, onTestFinished, vi } from "vitest"
 
 import { defineSchedule } from "../src/definition.ts"
+import { deferred } from "./support/setup.ts"
 
 it("keeps a newer install's registry when an older overlapping install fails", async () => {
   vi.resetModules()
@@ -15,17 +16,17 @@ it("keeps a newer install's registry when an older overlapping install fails", a
     scheduleRunStore: createMemoryScheduleRunStore(),
   })
 
-  let failA!: () => void
-  const registryA = { a: () => new Promise<never>((_, reject) => { failA = () => reject(new Error("a failed")) }) }
+  const first = deferred<never>()
+  const registryA = { a: () => first.promise }
   const registryB = { b: async () => defineSchedule({ cron: "0 0 1 1 *", run() {} }) }
 
   const installA = install(registryA)
   await vi.waitFor(() => expect(state.getScheduleRuntimeRegistry()).toBe(registryA))
   const controllerB = await install(registryB)
-  failA()
+  onTestFinished(() => controllerB.close())
+  first.reject(new Error("a failed"))
   await expect(installA).rejects.toThrow("a failed")
 
   expect(state.getScheduleRuntimeRegistry()).toBe(registryB)
   expect(await state.loadScheduleDefinition("b")).toBeDefined()
-  await controllerB.close()
 })

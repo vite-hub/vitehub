@@ -1,5 +1,6 @@
 import { resolveViteHubProjectRoot } from "@vite-hub/internal/build/vite"
 import { isViteHubDevServerUrl, requireViteHubDevServerUrl } from "@vite-hub/internal/cli"
+import { isLoopbackHostname } from "@vite-hub/internal/loopback"
 import { callOperation, operationCredentialHint } from "@vite-hub/internal/operations"
 import { formatRuntimeDiagnosticError, isRuntimeDiagnostic } from "@vite-hub/runtime"
 
@@ -120,10 +121,6 @@ export function parseChannelReplayArgs(args: string[]): ParsedChannelReplayArgs 
   return parsed
 }
 
-function isLoopback(url: URL): boolean {
-  return url.hostname === "localhost" || url.hostname === "127.0.0.1" || url.hostname === "[::1]"
-}
-
 function baseUrl(value: string, label: string): URL {
   let url: URL
   try {
@@ -132,7 +129,7 @@ function baseUrl(value: string, label: string): URL {
   catch {
     throw cliError(`${label} must be a URL.`)
   }
-  if (url.protocol !== "https:" && !(isLoopback(url) && url.protocol === "http:")) throw cliError(`${label} must use HTTPS, except for localhost.`)
+  if (url.protocol !== "https:" && !(isLoopbackHostname(url.hostname) && url.protocol === "http:")) throw cliError(`${label} must use HTTPS, except for localhost.`)
   if (url.username || url.password || url.search || url.hash) throw cliError(`${label} must not contain credentials, a query, or a fragment.`)
   return url
 }

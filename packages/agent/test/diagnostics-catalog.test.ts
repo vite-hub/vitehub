@@ -21,7 +21,7 @@ const tables: Record<string, Record<string, unknown[]>> = {
   AGENT_R0726: { message: ["requires a newer version of Codex", "configured model", "spend cap", "rate limit", "unauthorized", "other"] },
   AGENT_CHANNELS_REFUSE_ALL_AUTHORS: { admissionChannel: [undefined, "slack"] },
   AGENT_MODELS_EMULATE_PROVIDER_TOOL_DROPPED: { source: ["gateway", "switch"] },
-  AGENT_STATE_URL_NOT_VISIBLE_AT_BUILD: { host: ["vercel", "netlify"] },
+  AGENT_STATE_URL_NOT_VISIBLE_AT_BUILD: { host: ["aws-lambda", "vercel", "netlify"] },
 }
 
 

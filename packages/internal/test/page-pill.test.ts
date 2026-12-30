@@ -1,7 +1,8 @@
 // @vitest-environment happy-dom
-import { afterEach, describe, expect, it, vi } from "vitest"
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest"
 
 import { closeViteHubPagePill, mountViteHubPagePill, noteViteHubPagePill, readViteHubPageDock, storedViteHubPageDock, viteHubPageSvgIcon, viteHubPageWindowRoom } from "../src/runtime/page-pill.ts"
+import { dragPointer, openModalDialog, stubElementSize, stubViewportSize } from "./support/dom.ts"
 
 import type { ViteHubPagePillOptions, ViteHubPagePillPlace } from "../src/runtime/page-pill.ts"
 
@@ -21,7 +22,8 @@ function mount(options: Partial<ViteHubPagePillOptions> = {}) {
     ...options,
   })
   const mark = element.shadowRoot!.querySelector<HTMLButtonElement>("button.mark")!
-  return { element, mark, places, controller }
+  const toolbar = element.shadowRoot!.querySelector<HTMLElement>("[role=toolbar]")!
+  return { element, mark, toolbar, places, controller }
 }
 
 afterEach(() => {
@@ -33,17 +35,13 @@ afterEach(() => {
 
 it("marks the pill as folding until the shape rests, so the hexagon's ring shows only on the closed shape", async () => {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "requestAnimationFrame", "cancelAnimationFrame"] })
-  try {
-    const { element, mark } = mount()
-    mark.click()
-    expect(element.hasAttribute("collapsed")).toBe(true)
-    expect(element.hasAttribute("folding")).toBe(true)
-    await vi.runAllTimersAsync()
-    expect(element.hasAttribute("folding")).toBe(false)
-  }
-  finally {
-    vi.useRealTimers()
-  }
+  onTestFinished(() => vi.useRealTimers())
+  const { element, mark } = mount()
+  mark.click()
+  expect(element.hasAttribute("collapsed")).toBe(true)
+  expect(element.hasAttribute("folding")).toBe(true)
+  await vi.runAllTimersAsync()
+  expect(element.hasAttribute("folding")).toBe(false)
 })
 
 describe("mountViteHubPagePill", () => {
@@ -153,16 +151,21 @@ describe("mountViteHubPagePill", () => {
 describe("pill while the page asks for the mark", () => {
   const markOnly = { active: () => true, watch: () => {} }
   const shown = (element: HTMLElement) => [element.getAttribute("edge"), element.style.getPropertyValue("--at"), element.hasAttribute("collapsed")]
+  const sizeForEdge = (element: HTMLElement, toolbar: HTMLElement, bottom: [number, number], side: [number, number]) => {
+    stubElementSize(
+      toolbar,
+      () => element.getAttribute("edge") === "bottom" ? bottom[0] : side[0],
+      () => element.getAttribute("edge") === "bottom" ? bottom[1] : side[1],
+    )
+  }
 
   it.each([
     [{ edge: "bottom", at: 50 }, "right", "100"],
     [{ edge: "bottom", at: 30 }, "left", "0"],
   ] as const)("opens up the side edge at the corner of its folded mark, clear of a bar centered on the bottom (dock %j)", async (dock, side, corner) => {
-    const { element, mark, places } = mount({ initial: { dock }, markOnly })
+    const { element, mark, toolbar, places } = mount({ initial: { dock }, markOnly })
     expect(shown(element)).toEqual(["bottom", corner, true])
-    const toolbar = element.shadowRoot!.querySelector<HTMLElement>("[role=toolbar]")!
-    vi.spyOn(toolbar, "offsetHeight", "get").mockImplementation(() => element.getAttribute("edge") === "bottom" ? 40 : 113)
-    vi.spyOn(toolbar, "offsetWidth", "get").mockImplementation(() => element.getAttribute("edge") === "bottom" ? 294 : 90)
+    sizeForEdge(element, toolbar, [294, 40], [90, 113])
     const windowDock = { edge: "bottom", at: Number(corner), collapsed: false, thickness: 40 }
 
     mark.click()
@@ -183,10 +186,8 @@ describe("pill while the page asks for the mark", () => {
     let open = false
     let change = () => {}
     const windows = { shown: () => open, hide: vi.fn(() => { open = false; change() }), watch: (next: () => void) => { change = next } }
-    const { element, mark, places } = mount({ initial: { dock: { edge: "bottom", at: 50 } }, markOnly, windows })
-    const toolbar = element.shadowRoot!.querySelector<HTMLElement>("[role=toolbar]")!
-    vi.spyOn(toolbar, "offsetHeight", "get").mockImplementation(() => element.getAttribute("edge") === "bottom" ? 54 : 244)
-    vi.spyOn(toolbar, "offsetWidth", "get").mockImplementation(() => element.getAttribute("edge") === "bottom" ? 300 : 183)
+    const { element, mark, toolbar, places } = mount({ initial: { dock: { edge: "bottom", at: 50 } }, markOnly, windows })
+    sizeForEdge(element, toolbar, [300, 54], [183, 244])
     const folded = { edge: "bottom", at: 100, collapsed: false, thickness: 54 }
     mark.click()
     expect(shown(element)).toEqual(["right", "100", false])
@@ -216,10 +217,8 @@ describe("pill while the page asks for the mark", () => {
     vi.stubGlobal("innerHeight", 570)
     let change = () => {}
     const windows = { shown: () => true, hide: vi.fn(), watch: (next: () => void) => { change = next } }
-    const { element, mark } = mount({ initial: { dock: { edge: "bottom", at: 50 } }, markOnly, windows })
-    const toolbar = element.shadowRoot!.querySelector<HTMLElement>("[role=toolbar]")!
-    vi.spyOn(toolbar, "offsetHeight", "get").mockImplementation(() => element.getAttribute("edge") === "bottom" ? 54 : 244)
-    vi.spyOn(toolbar, "offsetWidth", "get").mockImplementation(() => element.getAttribute("edge") === "bottom" ? 300 : 183)
+    const { element, mark, toolbar } = mount({ initial: { dock: { edge: "bottom", at: 50 } }, markOnly, windows })
+    sizeForEdge(element, toolbar, [300, 54], [183, 244])
     const button = Object.assign(document.createElement("button"), { slot: "review", textContent: "Comments" })
     const inWindow = document.body.appendChild(document.createElement("button"))
     element.append(button)
@@ -246,10 +245,8 @@ describe("pill while the page asks for the mark", () => {
     vi.stubGlobal("innerWidth", 530)
     vi.stubGlobal("innerHeight", 680)
     const windows = { shown: () => true, hide: vi.fn(), watch: () => {} }
-    const { element, mark, places } = mount({ initial: { dock: { edge: "bottom", at: 50 } }, markOnly, windows })
-    const toolbar = element.shadowRoot!.querySelector<HTMLElement>("[role=toolbar]")!
-    vi.spyOn(toolbar, "offsetHeight", "get").mockReturnValue(244)
-    vi.spyOn(toolbar, "offsetWidth", "get").mockReturnValue(183)
+    const { element, mark, toolbar, places } = mount({ initial: { dock: { edge: "bottom", at: 50 } }, markOnly, windows })
+    stubElementSize(toolbar, 183, 244)
     mark.click()
     expect(places.at(-1)).toEqual({ edge: "bottom", at: 100, collapsed: false, beside: 191 })
     element.style.setProperty("--safe-left", "44px")
@@ -262,10 +259,8 @@ describe("pill while the page asks for the mark", () => {
     vi.stubGlobal("innerWidth", 390)
     vi.stubGlobal("innerHeight", 844)
     const windows = { shown: () => true, hide: vi.fn(), watch: () => {} }
-    const { element, mark, places } = mount({ initial: { dock: { edge: "bottom", at: 50 } }, markOnly, windows })
-    const toolbar = element.shadowRoot!.querySelector<HTMLElement>("[role=toolbar]")!
-    vi.spyOn(toolbar, "offsetHeight", "get").mockReturnValue(244)
-    vi.spyOn(toolbar, "offsetWidth", "get").mockReturnValue(183)
+    const { element, mark, toolbar, places } = mount({ initial: { dock: { edge: "bottom", at: 50 } }, markOnly, windows })
+    stubElementSize(toolbar, 183, 244)
     mark.click()
     dispatchEvent(new Event("resize"))
     expect(shown(element)).toEqual(["right", "100", false])
@@ -286,10 +281,8 @@ describe("pill while the page asks for the mark", () => {
     }
     vi.stubGlobal("ResizeObserver", FakeResizeObserver)
     const windows = { shown: () => true, hide: vi.fn(), watch: () => {} }
-    const { element, mark } = mount({ initial: { dock: { edge: "bottom", at: 50 } }, markOnly, windows })
-    const toolbar = element.shadowRoot!.querySelector<HTMLElement>("[role=toolbar]")!
-    vi.spyOn(toolbar, "offsetHeight", "get").mockImplementation(() => element.getAttribute("edge") === "bottom" ? 38 : 164)
-    vi.spyOn(toolbar, "offsetWidth", "get").mockImplementation(() => element.getAttribute("edge") === "bottom" ? 300 : 111)
+    const { element, mark, toolbar } = mount({ initial: { dock: { edge: "bottom", at: 50 } }, markOnly, windows })
+    sizeForEdge(element, toolbar, [300, 38], [111, 164])
     const layout = () => {
       for (const observer of observers) {
         const entries = [...observer.targets].filter(target => target !== toolbar).map(target => ({ target }) as ResizeObserverEntry)
@@ -310,20 +303,14 @@ describe("pill while the page asks for the mark", () => {
   })
 
   it("measures the bottom layout on the first drag move from a temporary side dock", () => {
-    vi.spyOn(document.documentElement, "clientWidth", "get").mockReturnValue(1200)
-    vi.spyOn(document.documentElement, "clientHeight", "get").mockReturnValue(676)
-    const { element, mark, controller } = mount({ markOnly })
+    stubViewportSize(1200, 676)
+    const { element, mark, toolbar, controller } = mount({ markOnly })
     mark.click()
-    const toolbar = element.shadowRoot!.querySelector<HTMLElement>("[role=toolbar]")!
-    const bottom = () => element.getAttribute("edge") === "bottom"
-    vi.spyOn(toolbar, "offsetWidth", "get").mockImplementation(() => bottom() ? 518 : 40)
+    vi.spyOn(toolbar, "offsetWidth", "get").mockImplementation(() => element.getAttribute("edge") === "bottom" ? 518 : 40)
     vi.spyOn(mark, "offsetLeft", "get").mockReturnValue(0)
     vi.spyOn(mark, "offsetWidth", "get").mockReturnValue(40)
     vi.spyOn(mark, "getBoundingClientRect").mockReturnValue(new DOMRect(1144, 120, 40, 40))
-    vi.spyOn(mark, "setPointerCapture").mockImplementation(() => {})
-    mark.dispatchEvent(new PointerEvent("pointerdown", { pointerId: 1, clientX: 1164, clientY: 140 }))
-    mark.dispatchEvent(new PointerEvent("pointermove", { pointerId: 1, clientX: 505, clientY: 650 }))
-    mark.dispatchEvent(new PointerEvent("lostpointercapture", { pointerId: 1 }))
+    dragPointer(mark, [1164, 140], [[505, 650]])
     controller.abort()
     expect(storedViteHubPageDock(storage.dock)).toEqual({ edge: "bottom", at: 72.2 })
     expect(shown(element)).toEqual(["bottom", "72.2", false])
@@ -524,19 +511,11 @@ describe("readViteHubPageDock", () => {
 })
 
 describe("pill above a modal dialog", () => {
-  function openDialog() {
-    const dialog = document.createElement("dialog")
-    document.body.append(dialog)
-    const matches = dialog.matches.bind(dialog)
-    dialog.matches = selector => selector === ":modal" ? dialog.open : matches(selector)
-    dialog.showModal()
-    return dialog
-  }
   const settle = () => new Promise(resolve => setTimeout(resolve, 0))
 
   it("moves into an open modal dialog and back when it closes", async () => {
     const { element, controller } = mount()
-    const dialog = openDialog()
+    const dialog = openModalDialog()
     await settle()
     expect(element.parentElement).toBe(dialog)
     dialog.close()
@@ -547,7 +526,7 @@ describe("pill above a modal dialog", () => {
   })
 
   it("moves into a dialog that was open before it mounted", async () => {
-    const dialog = openDialog()
+    const dialog = openModalDialog()
     const { element, controller } = mount()
     expect(element.parentElement).toBe(dialog)
     controller.abort()
@@ -556,7 +535,7 @@ describe("pill above a modal dialog", () => {
 
   it("comes back when the page removes the open dialog", async () => {
     const { element, controller } = mount()
-    const dialog = openDialog()
+    const dialog = openModalDialog()
     await settle()
     dialog.remove()
     await settle()

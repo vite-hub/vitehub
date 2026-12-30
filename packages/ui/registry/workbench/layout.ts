@@ -5,7 +5,13 @@ export interface WorkbenchWindow {
   height: number;
 }
 
+export interface WorkbenchColumn {
+  tabs: string[];
+  active: string | null;
+}
+
 export interface StoredWorkbenchLayout {
+  columns?: WorkbenchColumn[];
   windows?: Record<string, WorkbenchWindow>;
   panelOpen?: boolean;
   width?: number;
@@ -23,20 +29,36 @@ function isWindows(value: unknown): value is Record<string, WorkbenchWindow> {
     && ["x", "y", "width", "height"].every(key => typeof Reflect.get(rect, key) === "number"));
 }
 
+const isIds = (value: unknown) => Array.isArray(value) && value.every(id => typeof id === "string");
+
+function isColumns(value: unknown): value is WorkbenchColumn[] {
+  return Array.isArray(value) && value.every((column: unknown) =>
+    !!column && typeof column === "object" && isIds(Reflect.get(column, "tabs"))
+    && (Reflect.get(column, "active") === null || typeof Reflect.get(column, "active") === "string"));
+}
+
 function isWorkbenchLayout(value: unknown): value is StoredWorkbenchLayout {
   if (!value || typeof value !== "object" || Array.isArray(value)) return false;
   return (!("panelOpen" in value) || typeof value.panelOpen === "boolean")
     && (!("width" in value) || typeof value.width === "number")
-    && (!("tabs" in value) || (Array.isArray(value.tabs) && value.tabs.every(id => typeof id === "string")))
+    && (!("tabs" in value) || isIds(value.tabs))
+    && (!("columns" in value) || isColumns(value.columns))
     && (!("active" in value) || value.active === null || typeof value.active === "string")
     && (!("windows" in value) || isWindows(value.windows));
 }
 
+const layoutCache = new Map<string, { raw: string | null; layout: StoredWorkbenchLayout }>();
+
 export function readWorkbenchLayout(key: string | undefined): StoredWorkbenchLayout {
   if (!key || typeof localStorage === "undefined") return {};
   try {
-    const value: unknown = JSON.parse(localStorage.getItem(key) ?? "{}");
-    return isWorkbenchLayout(value) ? value : {};
+    const raw = localStorage.getItem(key);
+    const cached = layoutCache.get(key);
+    if (cached && cached.raw === raw) return cached.layout;
+    const value: unknown = JSON.parse(raw ?? "{}");
+    const layout = isWorkbenchLayout(value) ? value : {};
+    layoutCache.set(key, { raw, layout });
+    return layout;
   }
   catch {
     return {};
@@ -46,7 +68,13 @@ export function readWorkbenchLayout(key: string | undefined): StoredWorkbenchLay
 export function writeWorkbenchLayout(key: string | undefined, layout: StoredWorkbenchLayout): void {
   if (!key || typeof localStorage === "undefined") return;
   try {
-    localStorage.setItem(key, JSON.stringify({ ...readWorkbenchLayout(key), ...layout }));
+    const base = readWorkbenchLayout(key);
+    const cached = layoutCache.get(key);
+    const merged = { ...base, ...layout };
+    const raw = JSON.stringify(merged);
+    if (cached && cached.raw === raw) return;
+    localStorage.setItem(key, raw);
+    layoutCache.set(key, { raw, layout: merged });
   }
   catch {
     // Storage may be disabled or full; keep the layout for this session.

@@ -1,21 +1,9 @@
-import { mkdtemp, rm } from "node:fs/promises"
-import { tmpdir } from "node:os"
-import { join } from "node:path"
-import { afterEach, describe, expect, it } from "vitest"
+import { describe, expect, it } from "vitest"
 
 import { findViteHubDevServerUrl, readViteHubDevServerFile, removeViteHubDevServerFile, writeViteHubDevServerFile } from "../src/cli.ts"
+import { tempDir } from "./support/temp.ts"
 
-const cleanup: string[] = []
-
-afterEach(async () => {
-  for (const dir of cleanup.splice(0)) await rm(dir, { force: true, recursive: true })
-})
-
-async function project() {
-  const root = await mkdtemp(join(tmpdir(), "vitehub-dev-server-"))
-  cleanup.push(root)
-  return root
-}
+const project = () => tempDir("vitehub-dev-server-")
 
 describe("dev server file", () => {
   it("is written on listen and removed on close", async () => {

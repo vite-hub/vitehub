@@ -58,7 +58,7 @@ describe("generated Content readers", { timeout: 30_000 }, () => {
       expect.soft(response.headers.get("cache-control"), name).toBe("private, no-store")
       expect.soft(await response.text(), name).not.toContain(secret)
     }
-    expect(policy).toHaveBeenCalledWith({ user: null, action: "read" })
+    expect(policy).toHaveBeenCalledWith({ user: null, action: "read", tenant: null })
     expect(policy.mock.calls.every(([context]) => context.action === "read")).toBe(true)
   })
 

@@ -3,8 +3,9 @@ import { randomId } from "@vite-hub/internal/runtime/random"
 import { isRecordOrFunction as isRecord } from "@vite-hub/internal/object"
 import { errorCode, logFailure } from "@vite-hub/internal/runtime/request-log"
 
-import { isScheduleDue } from "./due.ts"
+import { scheduleOccurrencesBetween } from "./due.ts"
 import { executeSchedule } from "./execute.ts"
+import { unwrapDefinitionExport } from "./unwrap.ts"
 import { setStartedScheduleRuntime } from "./state.ts"
 import { scheduleTimerWorkflowName } from "./started-name.ts"
 import { checkSchedulePayload } from "../payload.ts"
@@ -128,13 +129,9 @@ export function scheduleTimerOccurrences(timer: ScheduleTimer): string[] {
   const firstMinute = Math.floor(Date.parse(timer.createdAt) / minuteMs) * minuteMs + minuteMs
   const start = Math.max(timer.window * scheduleTimerWindowMs, firstMinute)
   const end = (timer.window + 1) * scheduleTimerWindowMs
-  const due: string[] = []
+  if (start >= end) return []
   const record = { cron: timer.cron, id: timer.id, timeZone: timer.timeZone }
-  for (let minute = start; minute < end; minute += minuteMs) {
-    const scheduledAt = new Date(minute)
-    if (isScheduleDue(record, scheduledAt)) due.push(scheduledAt.toISOString())
-  }
-  return due
+  return scheduleOccurrencesBetween(record, start, end).map(date => date.toISOString())
 }
 
 /** The payload of the instance that runs the next window, or `undefined` for a one-time Schedule. */
@@ -152,17 +149,11 @@ export async function startScheduleTimer(next: { id: string, timer: ScheduleTime
   return run.id
 }
 
-function unwrapStartableDefinition(loaded: unknown): ScheduleDefinition | undefined {
-  const candidate = isRecord(loaded) && Object.hasOwn(loaded, "default") ? loaded.default : loaded
-  return isRecord(candidate) && typeof candidate.run === "function" && !Object.hasOwn(candidate, "cron")
-    // SAFETY: The checks above prove the fields that a started run reads.
-    ? candidate as unknown as ScheduleDefinition
-    : undefined
-}
-
 export async function loadStartableDefinition(runtime: StartedScheduleRuntime, name: string): Promise<ScheduleDefinition | undefined> {
   const load = Object.hasOwn(runtime.registry, name) ? runtime.registry[name] : undefined
-  return unwrapStartableDefinition(await load?.())
+  const candidate = unwrapDefinitionExport(await load?.())
+  // SAFETY: The checks in unwrapDefinitionExport plus absence of `cron` prove the startable ScheduleDefinition shape.
+  return candidate && !Object.hasOwn(candidate, "cron") ? candidate as unknown as ScheduleDefinition : undefined
 }
 
 const failingLoads = new Map<string, string>()

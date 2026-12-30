@@ -2,7 +2,7 @@
 import "../core/vitehub.css";
 import "./trace-run.css";
 import { Circle, CircleCheck, CircleDashed, CircleMinus, CircleX } from "@lucide/vue";
-import type { Component, PropType } from "vue";
+import { reactive, type Component, type PropType } from "vue";
 import { CodeBlock, CodeBlockContent } from "../code-block/index.ts";
 import {
   Trace,
@@ -27,6 +27,11 @@ defineSlots<TraceRunSlots<Run>>();
 
 const icons: Record<string, Component> = { cancelled: CircleMinus, completed: CircleCheck, failed: CircleX, running: CircleDashed };
 const iconOf = (status: string) => (Object.hasOwn(icons, status) ? icons[status] : Circle);
+const openedSteps = reactive(new Set<string>());
+const stepEntries = () => run.steps.map((step) => ({ step, attributes: attributesOf(step) }));
+function markStepOpen(id: string, open: boolean) {
+  if (open) openedSteps.add(id);
+}
 </script>
 
 <template>
@@ -42,9 +47,9 @@ const iconOf = (status: string) => (Object.hasOwn(icons, status) ? icons[status]
       <TraceCollapsibleContent>
         <TraceLine v-if="run.steps.length === 0" status="pending"><TraceTitle>No steps recorded.</TraceTitle></TraceLine>
         <Trace v-else>
-          <template v-for="step in run.steps" :key="step.id">
+          <template v-for="{ step, attributes } in stepEntries()" :key="step.id">
             <div v-if="$slots.step" :aria-label="step.name" :data-trace-step="step.status" role="group"><slot name="step" :step="step" /></div>
-            <TraceCollapsible v-else-if="attributesOf(step)" :aria-label="step.name" :data-trace-step="step.status" role="group">
+            <TraceCollapsible v-else-if="attributes" :aria-label="step.name" :data-trace-step="step.status" role="group" @update:open="markStepOpen(step.id, $event)">
               <TraceCollapsibleTrigger>
                 <TraceLine :status="lineStatus(step.status)">
                   <TraceIcon><component :is="iconOf(step.status)" /></TraceIcon>
@@ -53,7 +58,7 @@ const iconOf = (status: string) => (Object.hasOwn(icons, status) ? icons[status]
                 </TraceLine>
               </TraceCollapsibleTrigger>
               <TraceCollapsibleContent>
-                <CodeBlock size="sm"><CodeBlockContent wrap>{{ payloadText(attributesOf(step)) }}</CodeBlockContent></CodeBlock>
+                <CodeBlock v-if="openedSteps.has(step.id)" size="sm"><CodeBlockContent wrap>{{ payloadText(attributes) }}</CodeBlockContent></CodeBlock>
               </TraceCollapsibleContent>
             </TraceCollapsible>
             <div v-else :aria-label="step.name" :data-trace-step="step.status" role="group">

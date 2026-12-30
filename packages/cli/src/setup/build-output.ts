@@ -13,16 +13,22 @@ import type { ViteHubCliContext } from "@vite-hub/internal/cli"
 import type { DeployHost } from "./deploy/host.ts"
 import type { SetupProject } from "./project.ts"
 
-/**
- * Runs the build script for `host`. VITEHUB_HOST_SOURCE=cli makes `host` win over a `host` literal in vitehub().
- * `migrate` sets VITEHUB_MIGRATE_ON_DEPLOY to `1` to apply Postgres migrations or `0` to skip them.
- */
-export async function build(project: SetupProject, host: DeployHost, context: ViteHubCliContext, { migrate }: { migrate?: boolean } = {}): Promise<void> {
+/** Fails when `package.json` has no `build` script. Deploy calls it before it creates anything on the host. */
+export async function requireBuildScript(project: SetupProject): Promise<string> {
   const command = `${project.packageManager} run build`
   const manifest: unknown = existsSync(join(project.root, "package.json")) ? JSON.parse(await readFile(join(project.root, "package.json"), "utf8")) : undefined
   if (!isRecord(manifest) || !isRecord(manifest.scripts) || typeof manifest.scripts.build !== "string") {
     throw setupFailure(cliErrorDiagnostics.SETUP_DEPLOY_BUILD_FAILED({ command, framework: project.framework }), setupExitCodes.error)
   }
+  return command
+}
+
+/**
+ * Runs the build script for `host`. VITEHUB_HOST_SOURCE=cli makes `host` win over a `host` literal in vitehub().
+ * `migrate` sets VITEHUB_MIGRATE_ON_DEPLOY to `1` to apply Postgres migrations or `0` to skip them.
+ */
+export async function build(project: SetupProject, host: DeployHost, context: ViteHubCliContext, { migrate }: { migrate?: boolean } = {}): Promise<void> {
+  const command = await requireBuildScript(project)
   const env = { ...context.env, VITEHUB_HOST: host, VITEHUB_HOST_SOURCE: "cli", VITEHUB_LINK_ROOT: project.root, ...migrate === undefined ? {} : { VITEHUB_MIGRATE_ON_DEPLOY: migrate ? "1" : "0" } }
   const result = await context.spawn(project.packageManager, ["run", "build"], { cwd: project.root, env, stdout: "stderr" })
   if (result.exitCode !== 0) throw setupFailure(cliErrorDiagnostics.SETUP_DEPLOY_BUILD_FAILED({ command, exitCode: result.exitCode ?? result.signal }), setupExitCodes.error)

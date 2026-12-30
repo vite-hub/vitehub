@@ -1,6 +1,5 @@
 import { fixtureSession, type OpenFixtureOptions } from "./fixtures/harness-session.ts"
-import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { chmod, mkdir, writeFile } from "node:fs/promises"
 import { delimiter, join } from "node:path"
 
 import { afterEach, describe, expect, it, vi } from "vitest"
@@ -19,12 +18,10 @@ import { createProviderAgentAdapter, inspectAgentProvider, localWorkspaceHost } 
 import { executeWorkspaceCommand } from "../src/capabilities/workspace-command.ts"
 import { provideBrowserRuntimeEnvironment } from "../src/internal/browser-runtime.ts"
 import { createAgentInvocationContextStore } from "../src/invocation-context.ts"
-
-const roots: string[] = []
+import { tempDir } from "./support/temp-dir-g.ts"
 
 afterEach(async () => {
   vi.clearAllMocks()
-  await Promise.all(roots.splice(0).map(root => rm(root, { force: true, recursive: true })))
 })
 
 function context() {
@@ -52,8 +49,7 @@ function context() {
 }
 
 async function toolchainBin() {
-  const root = await mkdtemp(join(tmpdir(), "vitehub-provider-toolchain-"))
-  roots.push(root)
+  const root = await tempDir("vitehub-provider-toolchain-")
   const bin = join(root, "bin")
   await mkdir(bin)
   await writeFile(join(bin, "node"), "#!/bin/sh\necho v22.1.0-toolchain\n")

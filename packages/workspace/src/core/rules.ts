@@ -194,7 +194,8 @@ async function runValidators(validators: WorkspaceWriteValidator[], input: Works
   return current
 }
 
-export function createWorkspaceWritePolicy(definition: WorkspaceDefinition): WorkspaceWritePolicy {
+export function createWorkspaceWritePolicy(definition: WorkspaceDefinition, partition?: string): WorkspaceWritePolicy {
+  const partitioned = <T extends WorkspaceWriteInput>(input: T): T => partition === undefined ? input : { ...input, partition }
   let cached = { version: workspacePluginsVersion(), policy: normalizePolicy(definition) }
   const currentPolicy = () => {
     const version = workspacePluginsVersion()
@@ -213,7 +214,7 @@ export function createWorkspaceWritePolicy(definition: WorkspaceDefinition): Wor
       const policy = currentPolicy()
       const matched = matchRule(policy, input.path)
       const rule = matched?.rule
-      let current: WorkspaceWriteInput = { ...input, rule }
+      let current: WorkspaceWriteInput = { ...partitioned(input), rule }
       await runHooks(policy.hooks, "write:before", current)
       current = { ...current, rule }
       assertRuleAllows(current, matched)
@@ -224,10 +225,10 @@ export function createWorkspaceWritePolicy(definition: WorkspaceDefinition): Wor
       return withCheckedMediaType(current, matched)
     },
     async after(input) {
-      await runHooks(currentPolicy().hooks, "write:after", input)
+      await runHooks(currentPolicy().hooks, "write:after", partitioned(input))
     },
     async error(input, error) {
-      for (const hook of toArray(currentPolicy().hooks["write:error"])) await hook({ ...input, error })
+      for (const hook of toArray(currentPolicy().hooks["write:error"])) await hook({ ...partitioned(input), error })
     },
   }
 }

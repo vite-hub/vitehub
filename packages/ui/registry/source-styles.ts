@@ -12,7 +12,7 @@ export function registrySourceStyles() {
     resolveId(source: string, importer?: string) {
       if (!importer?.startsWith(registryDir)) return;
       if (source.endsWith(".css")) return { id: stub, moduleSideEffects: false };
-      const entry = /^@vite-hub\/ui\/([\w-]+)$/.exec(source)?.[1];
+      const entry = /^@vite-hub\/ui\/([\w-]+(?:\/core)?)$/.exec(source)?.[1]?.replace("/", "-");
       if (entry && existsSync(`${sourceDir}${entry}.ts`)) return `${sourceDir}${entry}.ts`;
     },
     load(id: string) {

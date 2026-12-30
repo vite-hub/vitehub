@@ -92,6 +92,7 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.restoreAllMocks()
+  vi.useRealTimers()
 })
 
 describe("process Agent capacity", () => {
@@ -332,7 +333,13 @@ describe("process Agent capacity", () => {
       const value = String(path)
       if (value === "/proc/self/cgroup") return "0::/tenant.slice/foo:bar/service\n"
       if (value === "/proc/self/mountinfo") {
-        return "29 23 0:26 /tenant.slice/foo:bar/service /run/cgroup\\040view rw - cgroup2 cgroup rw\n"
+        return [
+          "26 23 0:20 / /tmp rw - tmpfs tmpfs rw",
+          "malformed cgroup2",
+          "27 23 0:21 / /cgroup2 rw - tmpfs tmpfs rw",
+          "28 23 0:26 /tenant.slice/foo:bar /run/parent rw - cgroup2 cgroup rw",
+          "29 23 0:26 /tenant.slice/foo:bar/service /run/cgroup\\040view rw -\tcgroup2 cgroup rw",
+        ].join("\n")
       }
       if (value.endsWith("/memory.current")) return String(resources.memoryCurrent)
       if (value.endsWith("/memory.high")) return String(resources.memoryHigh)
@@ -347,6 +354,8 @@ describe("process Agent capacity", () => {
     await sample({ active: 0, concurrency: 6, pending: 1, signal: new AbortController().signal })
 
     expect(vi.mocked(readFile)).toHaveBeenCalledWith("/run/cgroup view/memory.current", expect.any(Object))
+    expect(vi.mocked(readFile)).toHaveBeenCalledWith("/run/parent/memory.current", expect.any(Object))
+    expect(vi.mocked(readFile)).not.toHaveBeenCalledWith("/cgroup2/memory.current", expect.any(Object))
   })
 
   it.each(["not-a-number", "", "1.5", "1e3"])("falls back to Node memory when cgroup memory.current is malformed (%s)", async value => {
@@ -446,109 +455,89 @@ describe("process Agent capacity", () => {
 
   it("resumes on a shared host whose idle memory pressure stays above resumePressure", async () => {
     vi.useFakeTimers({ toFake: ["performance"] })
-    try {
-      const sample = createBuiltInSample()
-      const context = { active: 0, concurrency: 6, pending: 1, signal: new AbortController().signal }
+    const sample = createBuiltInSample()
+    const context = { active: 0, concurrency: 6, pending: 1, signal: new AbortController().signal }
 
-      resources.memoryPressure = 0.06
-      await expect(sample(context)).resolves.toMatchObject({ concurrency: 0 })
-      for (let minute = 1; minute < 10; minute++) {
-        vi.advanceTimersByTime(60_000)
-        resources.memoryPressure = minute % 2 ? 0.03 : 0.025
-        await expect(sample(context)).resolves.toMatchObject({ concurrency: 0 })
-      }
-
+    resources.memoryPressure = 0.06
+    await expect(sample(context)).resolves.toMatchObject({ concurrency: 0 })
+    for (let minute = 1; minute < 10; minute++) {
       vi.advanceTimersByTime(60_000)
-      resources.memoryPressure = 0.03
-      await expect(sample(context)).resolves.toMatchObject({ concurrency: 5 })
-
-      vi.advanceTimersByTime(60_000)
-      resources.memoryPressure = 0.051
-      await expect(sample(context)).resolves.toMatchObject({ concurrency: 0 })
-      vi.advanceTimersByTime(60_000)
-      resources.memoryPressure = 0.04
+      resources.memoryPressure = minute % 2 ? 0.03 : 0.025
       await expect(sample(context)).resolves.toMatchObject({ concurrency: 0 })
     }
-    finally {
-      vi.useRealTimers()
-    }
+
+    vi.advanceTimersByTime(60_000)
+    resources.memoryPressure = 0.03
+    await expect(sample(context)).resolves.toMatchObject({ concurrency: 5 })
+
+    vi.advanceTimersByTime(60_000)
+    resources.memoryPressure = 0.051
+    await expect(sample(context)).resolves.toMatchObject({ concurrency: 0 })
+    vi.advanceTimersByTime(60_000)
+    resources.memoryPressure = 0.04
+    await expect(sample(context)).resolves.toMatchObject({ concurrency: 0 })
   })
 
   it.each([10, 60])("restarts idle pressure warm-up after a %i-minute sampling gap", async (gapMinutes) => {
     vi.useFakeTimers({ toFake: ["performance"] })
-    try {
-      const sample = createBuiltInSample()
-      const context = { active: 0, concurrency: 6, pending: 1, signal: new AbortController().signal }
+    const sample = createBuiltInSample()
+    const context = { active: 0, concurrency: 6, pending: 1, signal: new AbortController().signal }
 
-      resources.memoryPressure = 0.045
-      await expect(sample(context)).resolves.toMatchObject({ concurrency: 5 })
-      vi.advanceTimersByTime(gapMinutes * 60_000)
-      resources.memoryPressure = 0.06
-      await expect(sample(context)).resolves.toMatchObject({ concurrency: 0 })
-      vi.advanceTimersByTime(5_000)
-      resources.memoryPressure = 0.049
-      await expect(sample(context)).resolves.toMatchObject({ concurrency: 0 })
+    resources.memoryPressure = 0.045
+    await expect(sample(context)).resolves.toMatchObject({ concurrency: 5 })
+    vi.advanceTimersByTime(gapMinutes * 60_000)
+    resources.memoryPressure = 0.06
+    await expect(sample(context)).resolves.toMatchObject({ concurrency: 0 })
+    vi.advanceTimersByTime(5_000)
+    resources.memoryPressure = 0.049
+    await expect(sample(context)).resolves.toMatchObject({ concurrency: 0 })
 
-      for (let minute = 1; minute < 10; minute++) {
-        vi.advanceTimersByTime(minute === 1 ? 55_000 : 60_000)
-        await expect(sample(context)).resolves.toMatchObject({ concurrency: 0 })
-      }
-      vi.advanceTimersByTime(60_000)
-      await expect(sample(context)).resolves.toMatchObject({ concurrency: 5 })
+    for (let minute = 1; minute < 10; minute++) {
+      vi.advanceTimersByTime(minute === 1 ? 55_000 : 60_000)
+      await expect(sample(context)).resolves.toMatchObject({ concurrency: 0 })
     }
-    finally {
-      vi.useRealTimers()
-    }
+    vi.advanceTimersByTime(60_000)
+    await expect(sample(context)).resolves.toMatchObject({ concurrency: 5 })
   })
 
   it("excludes pressure readings older than the idle window from the minimum", async () => {
     vi.useFakeTimers({ toFake: ["performance"] })
-    try {
-      const sample = createBuiltInSample()
-      const context = { active: 0, concurrency: 6, pending: 1, signal: new AbortController().signal }
+    const sample = createBuiltInSample()
+    const context = { active: 0, concurrency: 6, pending: 1, signal: new AbortController().signal }
 
-      resources.memoryPressure = 0.02
-      await expect(sample(context)).resolves.toMatchObject({ concurrency: 5 })
+    resources.memoryPressure = 0.02
+    await expect(sample(context)).resolves.toMatchObject({ concurrency: 5 })
+    vi.advanceTimersByTime(60_000)
+    resources.memoryPressure = 0.06
+    await expect(sample(context)).resolves.toMatchObject({ concurrency: 0 })
+    resources.memoryPressure = 0.04
+    for (let minute = 2; minute <= 10; minute++) {
       vi.advanceTimersByTime(60_000)
-      resources.memoryPressure = 0.06
       await expect(sample(context)).resolves.toMatchObject({ concurrency: 0 })
-      resources.memoryPressure = 0.04
-      for (let minute = 2; minute <= 10; minute++) {
-        vi.advanceTimersByTime(60_000)
-        await expect(sample(context)).resolves.toMatchObject({ concurrency: 0 })
-      }
-      vi.advanceTimersByTime(5_000)
-      await expect(sample(context)).resolves.toMatchObject({ concurrency: 5 })
     }
-    finally {
-      vi.useRealTimers()
-    }
+    vi.advanceTimersByTime(5_000)
+    await expect(sample(context)).resolves.toMatchObject({ concurrency: 5 })
   })
 
   it("resumes CPU admission relative to the idle CPU pressure and never above pausePressure", async () => {
     vi.useFakeTimers({ toFake: ["performance"] })
-    try {
-      const sample = createBuiltInSample()
-      const context = { active: 0, concurrency: 6, pending: 1, signal: new AbortController().signal }
+    const sample = createBuiltInSample()
+    const context = { active: 0, concurrency: 6, pending: 1, signal: new AbortController().signal }
 
-      resources.hostCpuPressure = 0.2
-      for (let minute = 0; minute < 10; minute++) {
-        await expect(sample(context)).resolves.toMatchObject({ concurrency: 5 })
-        vi.advanceTimersByTime(60_000)
-      }
-      resources.hostCpuPressure = 0.3
-      await expect(sample(context)).resolves.toMatchObject({ concurrency: 0 })
-
-      vi.advanceTimersByTime(60_000)
-      resources.hostCpuPressure = 0.26
-      await expect(sample(context)).resolves.toMatchObject({ concurrency: 0 })
-      vi.advanceTimersByTime(60_000)
-      resources.hostCpuPressure = 0.25
+    resources.hostCpuPressure = 0.2
+    for (let minute = 0; minute < 10; minute++) {
       await expect(sample(context)).resolves.toMatchObject({ concurrency: 5 })
+      vi.advanceTimersByTime(60_000)
     }
-    finally {
-      vi.useRealTimers()
-    }
+    resources.hostCpuPressure = 0.3
+    await expect(sample(context)).resolves.toMatchObject({ concurrency: 0 })
+
+    vi.advanceTimersByTime(60_000)
+    resources.hostCpuPressure = 0.26
+    await expect(sample(context)).resolves.toMatchObject({ concurrency: 0 })
+    vi.advanceTimersByTime(60_000)
+    resources.hostCpuPressure = 0.25
+    await expect(sample(context)).resolves.toMatchObject({ concurrency: 5 })
   })
 
   it("resumes at zero pressure when the resume thresholds are zero", async () => {

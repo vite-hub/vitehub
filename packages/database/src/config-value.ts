@@ -12,6 +12,10 @@ export function createRuntimeEnvConfigValue(names: string[], defaultValue?: stri
   }
 }
 
+export function supabaseDatabaseUrl() {
+  return createRuntimeEnvConfigValue(["SUPABASE_DB_URL"])
+}
+
 export function withConfigValueFallback(value: DatabaseConfigValue | undefined, fallback: string | undefined): DatabaseConfigValue | undefined {
   if (fallback === undefined) return value
   if (value === undefined) return fallback

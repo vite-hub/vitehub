@@ -3,13 +3,12 @@ import { resolve } from "node:path"
 
 import { describe, expect, it } from "vitest"
 
-import { resolveCompressPlan, type CompressHost } from "../src/plan.ts"
+import { compressHosts, resolveCompressPlan, type CompressHost } from "../src/plan.ts"
 
 import type { CompressMode, Encoding } from "../src/types.ts"
 
 const hostsDoc = readFileSync(resolve(import.meta.dirname, "../../../docs/content/docs/compress/hosts.md"), "utf8")
 
-const HOSTS: readonly CompressHost[] = ["node", "cloudflare", "vercel", "netlify", "deno"]
 const MODES: readonly CompressMode[] = ["auto", "always", "off"]
 const ENCODING_NAMES: Readonly<Record<string, Encoding>> = { brotli: "br", gzip: "gzip", zstd: "zstd" }
 
@@ -65,11 +64,15 @@ describe("hosts.md matches resolveCompressPlan", () => {
     { dev: true, heading: "Local and offline dev" },
   ])("$heading lists every host and mode", ({ dev, heading }) => {
     const table = parseTable(heading)
-    expect(Object.keys(table)).toEqual([...HOSTS])
-    for (const host of HOSTS) {
+    expect(Object.keys(table)).toEqual(compressHosts)
+    for (const host of compressHosts) {
       expect(Object.keys(table[host] ?? {}), `${host} columns in "${heading}"`).toEqual([...MODES])
       for (const mode of MODES) {
         const text = table[host]?.[mode] ?? ""
+        if (text === "Unsupported") {
+          expect(() => planCell(mode, host, dev)).toThrow()
+          continue
+        }
         expect(parseCell(text), `${host} ${mode} dev=${dev}: "${text}"`).toEqual(planCell(mode, host, dev))
       }
     }

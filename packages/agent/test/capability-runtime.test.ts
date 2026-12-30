@@ -111,7 +111,36 @@ function schema<T>(validate: (value: unknown) => T) {
   }
 }
 
+const staticSource = (keys: string[], content: string, mount?: string) => ({
+  ...(mount === undefined ? {} : { mount }),
+  async getKeys() {
+    return keys
+  },
+  async getItem(key: string) {
+    return { content, key }
+  },
+})
+
+const resolveReview = (
+  options: Parameters<typeof resolveAgentCapabilities>[0],
+  workspace: Parameters<typeof resolveAgentCapabilities>[3],
+  mode: Parameters<typeof resolveAgentCapabilities>[4],
+) => resolveAgentCapabilities(options, runtime(), {}, workspace, mode, {
+  workspaceDefinition: { name: "review", sources: {} },
+})
+
 describe("agent capability runtime", () => {
+  it("keeps only distinct provider workspace roots in length and name order", async () => {
+    const resolvePaths = async (paths: string[]) => {
+      const capability = defineCapability({ id: "assets", requires: [{ workspace: { paths } }] })
+      const resolved = await resolveAgentCapabilities({ capabilities: [capability] }, runtime(), {}, undefined, "read", { driverKind: "provider" })
+      await resolved.close()
+      return resolved.workspaceMaterializationPaths
+    }
+    expect(await resolvePaths(["docs/a/b", "docs2", "docs/a", "site", "docs", "docs", "doc"])).toEqual(["doc", "docs", "site", "docs2"])
+    expect(await resolvePaths(["docs/a", "", "assets"])).toEqual([""])
+  })
+
   it("mounts a pull request for .agents beside the built-in conflict-resolution Skill", async () => {
     const { github } = await import("./support/forge-channels.ts")
     const channel = github({
@@ -142,12 +171,11 @@ describe("agent capability runtime", () => {
     const result = await resolveAgentCapabilities({ capabilities: [...channel.capabilities || []] }, runtime(), delivery.input, workspace as never, "write", {
       driverKind: "provider", invocationKind: "run", workspaceDefinition: { ...definition, name },
     })
-    try {
-      expect(delivery.input.context?.pullRequest).toMatchObject({ pullRequest: { source: { mount: ".agents-checkout" } } })
-      expect(delivery.input.prompt).toContain("mounted at `.agents-checkout/`")
-      expect(result.workspaceDefinition?.sources?.vitehubGitHubPullRequest).toMatchObject({ mount: { path: ".agents-checkout" } })
-      await expect(result.workspace!.fs.readFile(".agents/skills/vitehub-resolving-merge-conflicts/SKILL.md")).resolves.toContain("resolve an in-progress git merge/rebase conflict")
-    } finally { await result.close() }
+    onTestFinished(() => result.close())
+    expect(delivery.input.context?.pullRequest).toMatchObject({ pullRequest: { source: { mount: ".agents-checkout" } } })
+    expect(delivery.input.prompt).toContain("mounted at `.agents-checkout/`")
+    expect(result.workspaceDefinition?.sources?.vitehubGitHubPullRequest).toMatchObject({ mount: { path: ".agents-checkout" } })
+    await expect(result.workspace!.fs.readFile(".agents/skills/vitehub-resolving-merge-conflicts/SKILL.md")).resolves.toContain("resolve an in-progress git merge/rebase conflict")
   })
 
   it("accepts workspace source names that shadow object prototype keys", async () => {
@@ -190,12 +218,11 @@ describe("agent capability runtime", () => {
     await expect(resolve("other-capability")).rejects.toThrow('conflicts with Workspace Source "portal"')
     await expect(resolve("github-pull-request-workspace")).rejects.toThrow('conflicts with Workspace Source "portal"')
     const result = await resolve("github-pull-request-workspace", true)
-    try {
-      expect(result.workspaceDefinition?.sources?.portal).toBeUndefined()
-      await expect(result.workspace!.fs.readFile("portal/version.txt")).resolves.toBe("pull request")
-      await expect(workspace.fs.readFile("portal/version.txt")).resolves.toBe("support")
-      expect(definition.sources?.portal).toBeDefined()
-    } finally { await result.close() }
+    onTestFinished(() => result.close())
+    expect(result.workspaceDefinition?.sources?.portal).toBeUndefined()
+    await expect(result.workspace!.fs.readFile("portal/version.txt")).resolves.toBe("pull request")
+    await expect(workspace.fs.readFile("portal/version.txt")).resolves.toBe("support")
+    expect(definition.sources?.portal).toBeDefined()
   })
 
   it("drops the Skill Sources of the GitHub source that a PR checkout replaces", async () => {
@@ -227,10 +254,9 @@ describe("agent capability runtime", () => {
     const result = await resolveAgentCapabilities({ capabilities: [capability] }, runtime(), {}, workspace as never, "write", {
       driverKind: "provider", invocationKind: "run", workspaceDefinition: { ...definition, name },
     })
-    try {
-      expect(Object.keys(result.workspaceDefinition?.sources ?? {})).toEqual(["vitehubGitHubPullRequest"])
-      await expect(result.workspace!.fs.readFile("portal/.agents/skills/deploy/SKILL.md")).resolves.toBe("pull request")
-    } finally { await result.close() }
+    onTestFinished(() => result.close())
+    expect(Object.keys(result.workspaceDefinition?.sources ?? {})).toEqual(["vitehubGitHubPullRequest"])
+    await expect(result.workspace!.fs.readFile("portal/.agents/skills/deploy/SKILL.md")).resolves.toBe("pull request")
   })
 
   async function scopedPortalCheckout(options: { root?: string, include?: string[], ignore?: string[] }) {
@@ -263,10 +289,9 @@ describe("agent capability runtime", () => {
 
   it("overlays a GitHub source that only narrows its files with include or ignore", async () => {
     const result = await scopedPortalCheckout({ include: ["src/**", "version.txt"], ignore: ["public/**"] })
-    try {
-      expect(result.workspaceDefinition?.sources?.portal).toBeUndefined()
-      await expect(result.workspace!.fs.readFile("portal/version.txt")).resolves.toBe("pull request")
-    } finally { await result.close() }
+    onTestFinished(() => result.close())
+    expect(result.workspaceDefinition?.sources?.portal).toBeUndefined()
+    await expect(result.workspace!.fs.readFile("portal/version.txt")).resolves.toBe("pull request")
   })
 
   it("overlays a resolved GitHub source fingerprint when its scope matches", async () => {
@@ -293,8 +318,8 @@ describe("agent capability runtime", () => {
     const result = await resolveAgentCapabilities({ capabilities: [capability] }, runtime(), {}, workspace as never, "write", {
       driverKind: "provider", invocationKind: "run", workspaceDefinition: { ...definition, name },
     })
-    try { expect(result.workspaceDefinition?.sources?.portal).toBeUndefined() }
-    finally { await result.close() }
+    onTestFinished(() => result.close())
+    expect(result.workspaceDefinition?.sources?.portal).toBeUndefined()
   })
 
   it("runs lifecycle phases in capability order and closes in reverse order", async () => {
@@ -939,7 +964,7 @@ describe("agent capability runtime", () => {
 
   it("applies capability workspace contributions before runtime surfaces resolve", async () => {
 
-    const resolved = await resolveAgentCapabilities({
+    const resolved = await resolveReview({
       capabilities: [
         defineCapability({
           id: "review",
@@ -970,12 +995,7 @@ describe("agent capability runtime", () => {
           }),
         }),
       ],
-    }, runtime(), {}, emptyWorkspace() as never, "read", {
-      workspaceDefinition: {
-        name: "review",
-        sources: {},
-      },
-    })
+    }, emptyWorkspace() as never, "read")
 
     await expect(resolved.workspace?.fs.readFile("pull-request/summary.md")).resolves.toBe("review context")
     expect(resolved.tools).toEqual({
@@ -1003,34 +1023,32 @@ describe("agent capability runtime", () => {
     registerWorkspace(workspaceName, defineWorkspace({ store: { driver: "memory" } }))
     const workspace = useWorkspaceFacade(workspaceName, { mode: "write" })
     const write = vi.spyOn(workspace.fs, "writeFile")
-    try {
-      await expect(resolveAgentCapabilities({ capabilities: [browser({ runtime: "managed" })] }, runtime(), {}, workspace as never, "write", {
-        driver: { kind: "provider", provider: "codex", launch },
-        driverKind: "provider",
-        invocationKind: "run",
-        workspaceDefinition: { name: workspaceName, sources: {} },
-      })).rejects.toThrow('browser({ runtime: "managed" }) cannot be used with driver.launch')
-      expect(prepare).not.toHaveBeenCalled()
-      expect(write).not.toHaveBeenCalled()
-      await expect(workspace.fs.exists(".agents/skills/agent-browser/SKILL.md")).resolves.toBe(false)
-      const driver = { kind: "provider", provider: "codex", launch }
-      for (const agentDriver of [driver, { driver }]) {
-        for (const capability of [browser(), browser({ runtime: "external" })]) {
-          const external = await resolveAgentCapabilities({ capabilities: [capability] }, runtime(), {}, workspace as never, "write", {
-            driver: agentDriver,
-            driverKind: "provider",
-            invocationKind: "run",
-            workspaceDefinition: { name: workspaceName, sources: {} },
-          })
-          expect(prepare).not.toHaveBeenCalled()
-          await expect(workspace.fs.exists(".agents/skills/agent-browser/SKILL.md")).resolves.toBe(true)
-          await external.close()
-        }
-      }
-    }
-    finally {
+    onTestFinished(() => {
       prepare.mockRestore()
       write.mockRestore()
+    })
+    await expect(resolveAgentCapabilities({ capabilities: [browser({ runtime: "managed" })] }, runtime(), {}, workspace as never, "write", {
+      driver: { kind: "provider", provider: "codex", launch },
+      driverKind: "provider",
+      invocationKind: "run",
+      workspaceDefinition: { name: workspaceName, sources: {} },
+    })).rejects.toThrow('browser({ runtime: "managed" }) cannot be used with driver.launch')
+    expect(prepare).not.toHaveBeenCalled()
+    expect(write).not.toHaveBeenCalled()
+    await expect(workspace.fs.exists(".agents/skills/agent-browser/SKILL.md")).resolves.toBe(false)
+    const driver = { kind: "provider", provider: "codex", launch }
+    for (const agentDriver of [driver, { driver }]) {
+      for (const capability of [browser(), browser({ runtime: "external" })]) {
+        const external = await resolveAgentCapabilities({ capabilities: [capability] }, runtime(), {}, workspace as never, "write", {
+          driver: agentDriver,
+          driverKind: "provider",
+          invocationKind: "run",
+          workspaceDefinition: { name: workspaceName, sources: {} },
+        })
+        expect(prepare).not.toHaveBeenCalled()
+        await expect(workspace.fs.exists(".agents/skills/agent-browser/SKILL.md")).resolves.toBe(true)
+        await external.close()
+      }
     }
   })
 
@@ -1056,21 +1074,19 @@ describe("agent capability runtime", () => {
       driverKind: "provider",
       workspaceDefinition: { ...definition, name: workspaceName },
     })
-    try {
-      await resolve()
-      for (const [key, content] of Object.entries(files)) {
-        await expect(workspace.fs.readFile(`${skillDirectory}/${key}`)).resolves.toBe(content)
-        expect((await workspace.fs.stat(`${skillDirectory}/${key}`)).digest).toEqual(expect.any(String))
-      }
-      await resolve()
-      await expect(workspace.fs.readFile(`${skillDirectory}/references/guide.md`)).resolves.toBe("Review guide")
-      await expect(workspace.fs.writeFile(`${skillDirectory}/references/guide.md`, "User guide")).rejects.toMatchObject({ code: "WORKSPACE_SOURCE_READ_ONLY", message: expect.stringContaining("Source paths are read-only") })
-      await expect(workspace.fs.readFile(`${skillDirectory}/references/guide.md`)).resolves.toBe("Review guide")
-    }
-    finally {
+    onTestFinished(async () => {
       await rm(root, { recursive: true, force: true })
       await rm(`${root}.meta.json`, { force: true })
+    })
+    await resolve()
+    for (const [key, content] of Object.entries(files)) {
+      await expect(workspace.fs.readFile(`${skillDirectory}/${key}`)).resolves.toBe(content)
+      expect((await workspace.fs.stat(`${skillDirectory}/${key}`)).digest).toEqual(expect.any(String))
     }
+    await resolve()
+    await expect(workspace.fs.readFile(`${skillDirectory}/references/guide.md`)).resolves.toBe("Review guide")
+    await expect(workspace.fs.writeFile(`${skillDirectory}/references/guide.md`, "User guide")).rejects.toMatchObject({ code: "WORKSPACE_SOURCE_READ_ONLY", message: expect.stringContaining("Source paths are read-only") })
+    await expect(workspace.fs.readFile(`${skillDirectory}/references/guide.md`)).resolves.toBe("Review guide")
   })
 
   it.each([
@@ -1203,21 +1219,19 @@ describe("agent capability runtime", () => {
       await write(path, "# Concurrent developer edit\n")
       return await write(path, content, options)
     })
-    try {
-      await expect(resolveAgentCapabilities({
-        capabilities: [browser({ runtime: "external", skillContent: "# Generated browser skill\n" })],
-      }, runtime(), {}, workspace as never, "write", {
-        driverKind: "provider",
-        invocationKind: "run",
-        workspaceDefinition: { name: workspaceName, sources: {} },
-      })).rejects.toThrow("changed before the conditional write")
-      await expect(workspace.fs.readFile(".agents/skills/agent-browser/SKILL.md")).resolves.toBe("# Concurrent developer edit\n")
-    }
-    finally {
+    onTestFinished(async () => {
       spy.mockRestore()
       await rm(workspaceRoot, { force: true, recursive: true })
       await rm(`${workspaceRoot}.meta.json`, { force: true })
-    }
+    })
+    await expect(resolveAgentCapabilities({
+      capabilities: [browser({ runtime: "external", skillContent: "# Generated browser skill\n" })],
+    }, runtime(), {}, workspace as never, "write", {
+      driverKind: "provider",
+      invocationKind: "run",
+      workspaceDefinition: { name: workspaceName, sources: {} },
+    })).rejects.toThrow("changed before the conditional write")
+    await expect(workspace.fs.readFile(".agents/skills/agent-browser/SKILL.md")).resolves.toBe("# Concurrent developer edit\n")
   })
 
   it.each([
@@ -1230,21 +1244,19 @@ describe("agent capability runtime", () => {
     registerWorkspace(workspaceName, defineWorkspace({ store: { driver: "memory" } }))
     const workspace = useWorkspaceFacade(workspaceName, { mode: "write" })
     const write = vi.spyOn(workspace.fs, "writeFile")
-    try {
-      const resolved = await resolveAgentCapabilities({ capabilities: [browser()] }, runtime(), {}, workspace as never, "write", {
-        ...inspectionOptions,
-        driverKind: "provider",
-        workspaceDefinition: { name: workspaceName, sources: {} },
-      })
-      expect(prepare).not.toHaveBeenCalled()
-      expect(write).not.toHaveBeenCalled()
-      await expect(workspace.fs.exists(".agents/skills/agent-browser/SKILL.md")).resolves.toBe(false)
-      await resolved.close()
-    }
-    finally {
+    onTestFinished(() => {
       prepare.mockRestore()
       write.mockRestore()
-    }
+    })
+    const resolved = await resolveAgentCapabilities({ capabilities: [browser()] }, runtime(), {}, workspace as never, "write", {
+      ...inspectionOptions,
+      driverKind: "provider",
+      workspaceDefinition: { name: workspaceName, sources: {} },
+    })
+    expect(prepare).not.toHaveBeenCalled()
+    expect(write).not.toHaveBeenCalled()
+    await expect(workspace.fs.exists(".agents/skills/agent-browser/SKILL.md")).resolves.toBe(false)
+    await resolved.close()
   })
 
   it.each([
@@ -1265,17 +1277,13 @@ describe("agent capability runtime", () => {
     const path = ".agents/skills/agent-browser/SKILL.md"
     const retained = await workspace.fs.readFile(path)
     const write = vi.spyOn(workspace.fs, "writeFile")
-    try {
-      const inspected = await resolveAgentCapabilities({
-        capabilities: [browser({ runtime: "external", skillContent: "# Updated guidance\n" })],
-      }, runtime(), {}, workspace as never, "write", { ...options, ...inspectionOptions })
-      await inspected.close()
-      expect(write).not.toHaveBeenCalled()
-      await expect(workspace.fs.readFile(path)).resolves.toBe(retained)
-    }
-    finally {
-      write.mockRestore()
-    }
+    onTestFinished(() => { write.mockRestore() })
+    const inspected = await resolveAgentCapabilities({
+      capabilities: [browser({ runtime: "external", skillContent: "# Updated guidance\n" })],
+    }, runtime(), {}, workspace as never, "write", { ...options, ...inspectionOptions })
+    await inspected.close()
+    expect(write).not.toHaveBeenCalled()
+    await expect(workspace.fs.readFile(path)).resolves.toBe(retained)
   })
 
   it("does not mention Blob tools in the default browser skill", async () => {
@@ -1337,23 +1345,19 @@ describe("agent capability runtime", () => {
       environment: {},
       skillContent: "---\nname: agent-browser\ndescription: Official guidance\n---\nRun agent-browser.",
     })
-    try {
-      const resolved = await resolveAgentCapabilities({
-        capabilities: [browser({ skillPath: ".codex/skills/custom-browser/SKILL.md", skillContent })],
-      }, runtime(), {}, emptyWorkspace() as never, "write", {
-        driverKind: "provider",
-        workspaceDefinition: { name: "review", sources: {} },
-      })
-      expect(prepare).toHaveBeenCalledOnce()
-      expect(resolved.workspaceDefinition?.sources?.["skill.browser"]).toMatchObject({
-        workspacePath: ".codex/skills/custom-browser/SKILL.md",
-        content: expect.stringContaining(skillContent ? "name: caller-browser" : 'name: "custom-browser"'),
-      })
-      await resolved.close()
-    }
-    finally {
-      prepare.mockRestore()
-    }
+    onTestFinished(() => { prepare.mockRestore() })
+    const resolved = await resolveAgentCapabilities({
+      capabilities: [browser({ skillPath: ".codex/skills/custom-browser/SKILL.md", skillContent })],
+    }, runtime(), {}, emptyWorkspace() as never, "write", {
+      driverKind: "provider",
+      workspaceDefinition: { name: "review", sources: {} },
+    })
+    expect(prepare).toHaveBeenCalledOnce()
+    expect(resolved.workspaceDefinition?.sources?.["skill.browser"]).toMatchObject({
+      workspacePath: ".codex/skills/custom-browser/SKILL.md",
+      content: expect.stringContaining(skillContent ? "name: caller-browser" : 'name: "custom-browser"'),
+    })
+    await resolved.close()
   })
 
   it.each([undefined, "custom-browser"])("activates retained custom browser guidance only with the capability: %s", async (command) => {
@@ -1489,15 +1493,7 @@ describe("agent capability runtime", () => {
           id: "review",
           workspace: {
             sources: {
-              pullRequest: {
-                mount: "pull-request",
-                async getKeys() {
-                  return ["summary.md"]
-                },
-                async getItem(key: string) {
-                  return { content: "review context", key }
-                },
-              },
+              pullRequest: staticSource(["summary.md"], "review context", "pull-request"),
             },
           },
         }),
@@ -1527,7 +1523,7 @@ describe("agent capability runtime", () => {
     }
     baseWorkspace.fs.search.mockRejectedValue(new Error("base search unavailable"))
 
-    const resolved = await resolveAgentCapabilities({
+    const resolved = await resolveReview({
       capabilities: [
         access({ workspace: { resolve: { role: "admin", scope: "all" }, scopes: { all: { all: true } } } }),
         defineCapability({
@@ -1548,9 +1544,7 @@ describe("agent capability runtime", () => {
           },
         }),
       ],
-    }, runtime(), {}, baseWorkspace as never, "read", {
-      workspaceDefinition: { name: "review", sources: {} },
-    })
+    }, baseWorkspace as never, "read")
 
     const expansivePattern = "{a,b}".repeat(11)
     await expect(resolved.workspace?.fs.glob(expansivePattern)).rejects.toThrow(
@@ -1575,7 +1569,7 @@ describe("agent capability runtime", () => {
 
   it("rejects authorized capability workspace sources that shadow base paths", async () => {
 
-    await expect(resolveAgentCapabilities({
+    await expect(resolveReview({
       capabilities: [
         access({
           workspace: {
@@ -1589,25 +1583,12 @@ describe("agent capability runtime", () => {
           id: "review",
           workspace: {
             sources: {
-              pullRequest: {
-                mount: "pull-request",
-                async getKeys() {
-                  return ["summary.md"]
-                },
-                async getItem(key: string) {
-                  return { content: "review context", key }
-                },
-              },
+              pullRequest: staticSource(["summary.md"], "review context", "pull-request"),
             },
           },
         }),
       ],
-    }, runtime(), {}, workspaceWithFiles({ "pull-request/summary.md": "existing summary" }) as never, "read", {
-      workspaceDefinition: {
-        name: "review",
-        sources: {},
-      },
-    })).rejects.toThrow('workspace contribution source "pullRequest" conflicts with an existing Workspace path at mount "pull-request"')
+    }, workspaceWithFiles({ "pull-request/summary.md": "existing summary" }) as never, "read")).rejects.toThrow('workspace contribution source "pullRequest" conflicts with an existing Workspace path at mount "pull-request"')
   })
 
   it("rejects capability workspace source conflicts", async () => {
@@ -1618,14 +1599,7 @@ describe("agent capability runtime", () => {
           id: "review",
           workspace: {
             sources: {
-              docs: {
-                async getKeys() {
-                  return ["duplicate.md"]
-                },
-                async getItem(key: string) {
-                  return { content: "duplicate", key }
-                },
-              },
+              docs: staticSource(["duplicate.md"], "duplicate"),
             },
           },
         }),
@@ -1634,14 +1608,7 @@ describe("agent capability runtime", () => {
       workspaceDefinition: {
         name: "review",
         sources: {
-          docs: {
-            async getKeys() {
-              return ["docs.md"]
-            },
-            async getItem(key: string) {
-              return { content: "docs", key }
-            },
-          },
+          docs: staticSource(["docs.md"], "docs"),
         },
       },
     })).rejects.toThrow('workspace contribution source "docs" conflicts')
@@ -1649,45 +1616,24 @@ describe("agent capability runtime", () => {
 
   it("rejects capability workspace source conflicts inside one contribution", async () => {
 
-    await expect(resolveAgentCapabilities({
+    await expect(resolveReview({
       capabilities: [
         defineCapability({
           id: "review",
           workspace: {
             sources: {
-              files: {
-                mount: "review/files",
-                async getKeys() {
-                  return []
-                },
-                async getItem(key: string) {
-                  return { content: "", key }
-                },
-              },
-              review: {
-                mount: "review",
-                async getKeys() {
-                  return []
-                },
-                async getItem(key: string) {
-                  return { content: "", key }
-                },
-              },
+              files: staticSource([], "", "review/files"),
+              review: staticSource([], "", "review"),
             },
           },
         }),
       ],
-    }, runtime(), {}, emptyWorkspace() as never, "read", {
-      workspaceDefinition: {
-        name: "review",
-        sources: {},
-      },
-    })).rejects.toThrow('workspace contribution source "review" conflicts with contributed Workspace Source "files"')
+    }, emptyWorkspace() as never, "read")).rejects.toThrow('workspace contribution source "review" conflicts with contributed Workspace Source "files"')
   })
 
   it("allows capability workspace sources with disjoint probe paths at the same mount", async () => {
 
-    const resolved = await resolveAgentCapabilities({
+    const resolved = await resolveReview({
       capabilities: [
         defineCapability({
           id: "review",
@@ -1699,12 +1645,7 @@ describe("agent capability runtime", () => {
           },
         }),
       ],
-    }, runtime(), {}, emptyWorkspace() as never, "read", {
-      workspaceDefinition: {
-        name: "review",
-        sources: {},
-      },
-    })
+    }, emptyWorkspace() as never, "read")
 
     expect(resolved.workspaceDefinition?.sources).toHaveProperty("instructions")
     expect(resolved.workspaceDefinition?.sources).toHaveProperty("docs")
@@ -1712,7 +1653,7 @@ describe("agent capability runtime", () => {
 
   it("rejects capability workspace sources with overlapping probe paths at the same mount", async () => {
 
-    await expect(resolveAgentCapabilities({
+    await expect(resolveReview({
       capabilities: [
         defineCapability({
           id: "review",
@@ -1724,12 +1665,7 @@ describe("agent capability runtime", () => {
           },
         }),
       ],
-    }, runtime(), {}, emptyWorkspace() as never, "read", {
-      workspaceDefinition: {
-        name: "review",
-        sources: {},
-      },
-    })).rejects.toThrow('workspace contribution source "docs" conflicts with contributed Workspace Source "instructions"')
+    }, emptyWorkspace() as never, "read")).rejects.toThrow('workspace contribution source "docs" conflicts with contributed Workspace Source "instructions"')
   })
 
   it("rejects overlapping capability workspace rules", async () => {
@@ -1812,15 +1748,7 @@ describe("agent capability runtime", () => {
               pullRequest: {
                 mount: "pull-request",
                 async resolve() {
-                  return {
-                    mount: "docs",
-                    async getKeys() {
-                      return ["summary.md"]
-                    },
-                    async getItem(key: string) {
-                      return { content: "review", key }
-                    },
-                  }
+                  return staticSource(["summary.md"], "review", "docs")
                 },
                 async getKeys() {
                   return []
@@ -1837,15 +1765,7 @@ describe("agent capability runtime", () => {
       workspaceDefinition: {
         name: "review",
         sources: {
-          docs: {
-            mount: "docs",
-            async getKeys() {
-              return ["README.md"]
-            },
-            async getItem(key: string) {
-              return { content: "docs", key }
-            },
-          },
+          docs: staticSource(["README.md"], "docs", "docs"),
         },
       },
     })).rejects.toThrow('workspace contribution source "pullRequest" conflicts with Workspace Source "docs"')
@@ -1855,7 +1775,7 @@ describe("agent capability runtime", () => {
     const workspace = writableWorkspace()
     await workspace.fs.writeFile("pull-request", "existing")
 
-    await expect(resolveAgentCapabilities({
+    await expect(resolveReview({
       capabilities: [
         defineCapability({
           id: "review",
@@ -1875,43 +1795,25 @@ describe("agent capability runtime", () => {
           },
         }),
       ],
-    }, runtime(), {}, workspace as never, "write", {
-      workspaceDefinition: {
-        name: "review",
-        sources: {},
-      },
-    })).rejects.toThrow('workspace contribution source "pullRequest" conflicts with an existing Workspace path at mount "pull-request"')
+    }, workspace as never, "write")).rejects.toThrow('workspace contribution source "pullRequest" conflicts with an existing Workspace path at mount "pull-request"')
   })
 
   it("rejects root-mounted capability workspace sources that shadow existing Workspace paths", async () => {
     const workspace = emptyWorkspace()
     workspace.fs.list.mockResolvedValue([{ path: "README.md", type: "file" }] as never)
 
-    await expect(resolveAgentCapabilities({
+    await expect(resolveReview({
       capabilities: [
         defineCapability({
           id: "review",
           workspace: {
             sources: {
-              repository: {
-                mount: "",
-                async getKeys() {
-                  return ["README.md"]
-                },
-                async getItem(key: string) {
-                  return { content: "review", key }
-                },
-              },
+              repository: staticSource(["README.md"], "review", ""),
             },
           },
         }),
       ],
-    }, runtime(), {}, workspace as never, "read", {
-      workspaceDefinition: {
-        name: "review",
-        sources: {},
-      },
-    })).rejects.toThrow('workspace contribution source "repository" conflicts with an existing Workspace path at mount ""')
+    }, workspace as never, "read")).rejects.toThrow('workspace contribution source "repository" conflicts with an existing Workspace path at mount ""')
   })
 
   it("rejects root-mounted capability workspace sources whose parent is an existing Workspace file", async () => {
@@ -1921,31 +1823,18 @@ describe("agent capability runtime", () => {
       throw new Error("missing")
     })
 
-    await expect(resolveAgentCapabilities({
+    await expect(resolveReview({
       capabilities: [
         defineCapability({
           id: "review",
           workspace: {
             sources: {
-              repository: {
-                mount: "",
-                async getKeys() {
-                  return ["docs/README.md"]
-                },
-                async getItem(key: string) {
-                  return { content: "review", key }
-                },
-              },
+              repository: staticSource(["docs/README.md"], "review", ""),
             },
           },
         }),
       ],
-    }, runtime(), {}, workspace as never, "read", {
-      workspaceDefinition: {
-        name: "review",
-        sources: {},
-      },
-    })).rejects.toThrow('workspace contribution source "repository" conflicts with an existing Workspace path at mount ""')
+    }, workspace as never, "read")).rejects.toThrow('workspace contribution source "repository" conflicts with an existing Workspace path at mount ""')
   })
 
   it("allows request-only capability workspace sources in non-empty Workspaces", async () => {
@@ -1967,15 +1856,7 @@ describe("agent capability runtime", () => {
       workspaceDefinition: {
         name: "review",
         sources: {
-          docs: {
-            mount: "docs",
-            async getKeys() {
-              return ["README.md"]
-            },
-            async getItem(key: string) {
-              return { content: "docs", key }
-            },
-          },
+          docs: staticSource(["README.md"], "docs", "docs"),
         },
       },
     })
@@ -1989,7 +1870,7 @@ describe("agent capability runtime", () => {
       ? []
       : [{ path: "README.md", type: "file" }] as never)
 
-    const resolved = await resolveAgentCapabilities({
+    const resolved = await resolveReview({
       capabilities: [
         defineCapability({
           id: "review",
@@ -2003,19 +1884,14 @@ describe("agent capability runtime", () => {
           },
         }),
       ],
-    }, runtime(), {}, workspace as never, "read", {
-      workspaceDefinition: {
-        name: "review",
-        sources: {},
-      },
-    })
+    }, workspace as never, "read")
 
     expect(resolved.workspaceDefinition?.sources).toHaveProperty("pullRequest")
   })
 
   it("allows root-mounted finite capability sources selected by concrete path", async () => {
 
-    const resolved = await resolveAgentCapabilities({
+    const resolved = await resolveReview({
       capabilities: [
         access({
           workspace: {
@@ -2037,12 +1913,7 @@ describe("agent capability runtime", () => {
           },
         }),
       ],
-    }, runtime(), {}, emptyWorkspace() as never, "read", {
-      workspaceDefinition: {
-        name: "review",
-        sources: {},
-      },
-    })
+    }, emptyWorkspace() as never, "read")
 
     expect(resolved.workspaceDefinition?.sources).toHaveProperty("pullRequest")
     await expect(resolved.workspace?.fs.exists("pull-request.json")).resolves.toBe(true)
@@ -2050,7 +1921,7 @@ describe("agent capability runtime", () => {
 
   it("allows request-only capability workspace sources selected by descriptor path", async () => {
 
-    const resolved = await resolveAgentCapabilities({
+    const resolved = await resolveReview({
       capabilities: [
         access({
           workspace: {
@@ -2069,12 +1940,7 @@ describe("agent capability runtime", () => {
           },
         }),
       ],
-    }, runtime(), {}, emptyWorkspace() as never, "read", {
-      workspaceDefinition: {
-        name: "review",
-        sources: {},
-      },
-    })
+    }, emptyWorkspace() as never, "read")
 
     expect(resolved.workspaceDefinition?.sources).toHaveProperty("inventory")
     await expect(resolved.workspace?.fs.exists(".vitehub/sources/inventory.json")).resolves.toBe(true)
@@ -2145,7 +2011,7 @@ describe("agent capability runtime", () => {
 
   it("rejects static capability workspace sources outside the selected Workspace Scope", async () => {
 
-    await expect(resolveAgentCapabilities({
+    await expect(resolveReview({
       capabilities: [
         access({
           workspace: {
@@ -2159,25 +2025,12 @@ describe("agent capability runtime", () => {
           id: "review",
           workspace: {
             sources: {
-              pullRequest: {
-                mount: "pull-request",
-                async getKeys() {
-                  return ["summary.md"]
-                },
-                async getItem(key: string) {
-                  return { content: "review", key }
-                },
-              },
+              pullRequest: staticSource(["summary.md"], "review", "pull-request"),
             },
           },
         }),
       ],
-    }, runtime(), {}, emptyWorkspace() as never, "read", {
-      workspaceDefinition: {
-        name: "review",
-        sources: {},
-      },
-    })).rejects.toThrow('workspace contribution source "pullRequest" is outside the selected Workspace Scope')
+    }, emptyWorkspace() as never, "read")).rejects.toThrow('workspace contribution source "pullRequest" is outside the selected Workspace Scope')
   })
 
   it("ignores caller-supplied Workspace Scope context while applying workspace contributions", async () => {
@@ -2188,15 +2041,7 @@ describe("agent capability runtime", () => {
           id: "review",
           workspace: {
             sources: {
-              pullRequest: {
-                mount: "pull-request",
-                async getKeys() {
-                  return ["summary.md"]
-                },
-                async getItem(key: string) {
-                  return { content: "review", key }
-                },
-              },
+              pullRequest: staticSource(["summary.md"], "review", "pull-request"),
             },
           },
         }),
@@ -2228,7 +2073,7 @@ describe("agent capability runtime", () => {
       throw new Error("resolver should not run")
     })
 
-    await expect(resolveAgentCapabilities({
+    await expect(resolveReview({
       capabilities: [
         defineCapability({
           id: "review",
@@ -2236,19 +2081,14 @@ describe("agent capability runtime", () => {
           workspace: resolveWorkspace,
         }),
       ],
-    }, runtime(), {}, emptyWorkspace() as never, "read", {
-      workspaceDefinition: {
-        name: "review",
-        sources: {},
-      },
-    })).rejects.toThrow('review() requires workspace.mode: "write"')
+    }, emptyWorkspace() as never, "read")).rejects.toThrow('review() requires workspace.mode: "write"')
     expect(resolveWorkspace).not.toHaveBeenCalled()
   })
 
   it("runs workspace contribution resolvers after earlier lifecycle phases", async () => {
     const seen = vi.fn()
 
-    const resolved = await resolveAgentCapabilities({
+    const resolved = await resolveReview({
       capabilities: [
         defineCapability({
           id: "setup",
@@ -2272,26 +2112,13 @@ describe("agent capability runtime", () => {
             })
             return {
               sources: {
-                pullRequest: {
-                  mount: "pull-request",
-                  async getKeys() {
-                    return ["summary.md"]
-                  },
-                  async getItem(key: string) {
-                    return { content: "review", key }
-                  },
-                },
+                pullRequest: staticSource(["summary.md"], "review", "pull-request"),
               },
             }
           },
         }),
       ],
-    }, runtime(), {}, emptyWorkspace() as never, "read", {
-      workspaceDefinition: {
-        name: "review",
-        sources: {},
-      },
-    })
+    }, emptyWorkspace() as never, "read")
 
     expect(seen).toHaveBeenCalledWith({
       configured: true,
@@ -2304,7 +2131,7 @@ describe("agent capability runtime", () => {
   it("preserves writable workspace methods when applying workspace contributions", async () => {
     const workspace = writableWorkspace()
 
-    const resolved = await resolveAgentCapabilities({
+    const resolved = await resolveReview({
       capabilities: [
         defineCapability({
           id: "review",
@@ -2324,12 +2151,7 @@ describe("agent capability runtime", () => {
           },
         }),
       ],
-    }, runtime(), {}, workspace as never, "write", {
-      workspaceDefinition: {
-        name: "review",
-        sources: {},
-      },
-    })
+    }, workspace as never, "write")
 
     await expect(resolved.workspace?.fs.readFile("pull-request/summary.md")).resolves.toBe("review context")
     const resolvedWorkspace = resolved.workspace
@@ -2378,15 +2200,7 @@ describe("agent capability runtime", () => {
         "workspace.sourceResolution.definition": {
           name: "review",
           sources: {
-            injected: {
-              mount: "injected",
-              async getKeys() {
-                return ["secret.md"]
-              },
-              async getItem(key: string) {
-                return { content: "secret", key }
-              },
-            },
+            injected: staticSource(["secret.md"], "secret", "injected"),
           },
         },
       },
@@ -2601,7 +2415,7 @@ describe("agent capability runtime", () => {
 
     await response.body?.cancel("client disconnected")
 
-    expect(cleanupErrors).toEqual([{ error: "client disconnected", failed: true }])
+    expect(cleanupErrors).toEqual([{ completed: false, failed: false, reason: "client disconnected" }])
   })
 
   it("passes Response cancel errors into cleanup", async () => {
@@ -2650,25 +2464,21 @@ describe("agent capability runtime", () => {
       isStepCount: () => () => false,
     }))
 
-    try {
-      const { defineAgent } = await import("../src/index.ts")
-      const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
-      const order: string[] = []
-      const agent = defineAgent({
-        capabilities: [{
-          close: () => { order.push("close") },
-          configure: () => { order.push("configure") },
-          id: "tracked",
-        }],
-        driver: { model: {} as never },
-      })
+    onTestFinished(() => { vi.doUnmock("ai") })
+    const { defineAgent } = await import("../src/index.ts")
+    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
+    const order: string[] = []
+    const agent = defineAgent({
+      capabilities: [{
+        close: () => { order.push("close") },
+        configure: () => { order.push("configure") },
+        id: "tracked",
+      }],
+      driver: { model: {} as never },
+    })
 
-      await expect(runAgentWithContext(agent, runtime(), {})).resolves.toMatchObject({ text: "ok" })
-      expect(order).toEqual(["configure", "close"])
-    }
-    finally {
-      vi.doUnmock("ai")
-    }
+    await expect(runAgentWithContext(agent, runtime(), {})).resolves.toMatchObject({ text: "ok" })
+    expect(order).toEqual(["configure", "close"])
   })
 
   it("does not close model-backed capability contexts twice when cleanup fails", async () => {
@@ -2683,26 +2493,22 @@ describe("agent capability runtime", () => {
       isStepCount: () => () => false,
     }))
 
-    try {
-      const { defineAgent } = await import("../src/index.ts")
-      const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
-      const close = vi.fn(() => {
-        throw new Error("cleanup failed")
-      })
-      const agent = defineAgent({
-        capabilities: [{
-          close,
-          id: "tracked",
-        }],
-        driver: { model: {} as never },
-      })
+    onTestFinished(() => { vi.doUnmock("ai") })
+    const { defineAgent } = await import("../src/index.ts")
+    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
+    const close = vi.fn(() => {
+      throw new Error("cleanup failed")
+    })
+    const agent = defineAgent({
+      capabilities: [{
+        close,
+        id: "tracked",
+      }],
+      driver: { model: {} as never },
+    })
 
-      await expect(runAgentWithContext(agent, runtime(), {})).rejects.toThrow("cleanup failed")
-      expect(close).toHaveBeenCalledTimes(1)
-    }
-    finally {
-      vi.doUnmock("ai")
-    }
+    await expect(runAgentWithContext(agent, runtime(), {})).rejects.toThrow("cleanup failed")
+    expect(close).toHaveBeenCalledTimes(1)
   })
 
   it("does not run invocation-scoped capability phases during agent resolution", async () => {
@@ -2717,28 +2523,24 @@ describe("agent capability runtime", () => {
       isStepCount: () => () => false,
     }))
 
-    try {
-      const { defineAgent } = await import("../src/index.ts")
-      const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
-      const order: string[] = []
-      const agent = defineAgent({
-        capabilities: [{
-          id: "tracked",
-          input: () => { order.push("input") },
-          resolve: () => { order.push("resolve") },
-        }],
-        driver: { model: {} as never },
-      })
+    onTestFinished(() => { vi.doUnmock("ai") })
+    const { defineAgent } = await import("../src/index.ts")
+    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
+    const order: string[] = []
+    const agent = defineAgent({
+      capabilities: [{
+        id: "tracked",
+        input: () => { order.push("input") },
+        resolve: () => { order.push("resolve") },
+      }],
+      driver: { model: {} as never },
+    })
 
-      await agent.resolve(runtime() as never)
-      expect(order).toEqual([])
+    await agent.resolve(runtime() as never)
+    expect(order).toEqual([])
 
-      await runAgentWithContext(agent, runtime(), { messages: [createMessage({ role: "user", text: "hello" })] })
-      expect(order).toEqual(["input", "resolve"])
-    }
-    finally {
-      vi.doUnmock("ai")
-    }
+    await runAgentWithContext(agent, runtime(), { messages: [createMessage({ role: "user", text: "hello" })] })
+    expect(order).toEqual(["input", "resolve"])
   })
 
   it("round-trips Capability CLI exposure through resolved Agent Definitions", async () => {

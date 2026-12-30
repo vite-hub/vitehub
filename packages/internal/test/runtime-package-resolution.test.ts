@@ -1,31 +1,24 @@
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
+import { mkdir } from "node:fs/promises"
 import { createRequire } from "node:module"
-import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 
-import { afterEach, describe, expect, it } from "vitest"
+import { describe, expect, it } from "vitest"
 
 import { createRuntimePackageResolver } from "../src/build/runtime-package-resolution.ts"
+import { tempDir, writeJson, writePackage } from "./support/temp.ts"
 
-const roots: string[] = []
 const resolvePackage = createRuntimePackageResolver((source) => {
   const value: unknown = JSON.parse(source)
   return value && typeof value === "object" && "name" in value ? value.name : undefined
 })
 
-afterEach(async () => {
-  await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true })))
-})
-
 async function project(exports?: object) {
-  const root = await mkdtemp(join(tmpdir(), "vitehub-runtime-resolution-"))
-  roots.push(root)
+  const root = await tempDir("vitehub-runtime-resolution-")
   const packageRoot = join(root, "node_modules", "@fixture", "runtime")
-  await mkdir(join(packageRoot, "lib"), { recursive: true })
-  await writeFile(join(packageRoot, "lib", "index.js"), "module.exports = {}\n")
-  const manifest = join(packageRoot, "package.json")
-  await writeFile(manifest, JSON.stringify({ name: "@fixture/runtime", main: "./lib/index.js", exports }))
-  return { manifest, packageRoot, root, resolver: createRequire(join(root, "package.json")) }
+  await writePackage(packageRoot, { name: "@fixture/runtime", main: "./lib/index.js", exports }, {
+    "lib/index.js": "module.exports = {}\n",
+  })
+  return { manifest: join(packageRoot, "package.json"), packageRoot, root, resolver: createRequire(join(root, "package.json")) }
 }
 
 describe("runtime package metadata resolution", () => {
@@ -36,7 +29,7 @@ describe("runtime package metadata resolution", () => {
 
   it("finds hidden metadata above a nested entry with a different package name", async () => {
     const fixture = await project({ ".": "./lib/index.js" })
-    await writeFile(join(fixture.packageRoot, "lib", "package.json"), JSON.stringify({ name: "entry-metadata" }))
+    await writeJson(join(fixture.packageRoot, "lib", "package.json"), { name: "entry-metadata" })
     await expect(resolvePackage("@fixture/runtime", fixture.resolver, fixture.root)).resolves.toBe(fixture.manifest)
   })
 

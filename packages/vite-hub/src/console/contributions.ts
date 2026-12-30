@@ -1,6 +1,6 @@
 import { describeViteHubConsoleDocumentActions, describeViteHubConsoleRuntimeReader, describeViteHubConsoleSection, isViteHubConsoleDocumentEditorSection, isViteHubConsoleRuntimeSection, readViteHubConsoleSection, resolveViteHubConsoleSectionPages } from "@vite-hub/internal/console"
 
-import { ownerModules } from "../internal/owner-modules.ts"
+import { hasOwnerModule, ownerModules } from "../internal/owner-modules.ts"
 
 import type { ViteHubConsoleDocumentSetup, ViteHubConsoleSectionContribution } from "@vite-hub/internal/console"
 import type { RateLimitVitePlugin } from "@vite-hub/rate-limit/vite"
@@ -88,8 +88,6 @@ function registerConsoleSection<TOptions>(
   return registered
 }
 
-const { authConsole, cmsVite, commentsVite, contentVite, emailVite, queueVite, rateLimitVite, sandboxTaskVite, scheduleVite, workflowVite, workspaceVite } = ownerModules
-
 async function rateLimitInspectionOptions(config?: ResolvedConfig) {
   if (!config) return
   // SAFETY: The Rate Limit owner registers this API under its canonical plugin name.
@@ -97,66 +95,130 @@ async function rateLimitInspectionOptions(config?: ResolvedConfig) {
   return await plugin?.api?.getInspectionOptions?.(config)
 }
 
-const registeredSections: readonly ConsoleRegisteredSection[] = [
-  authConsole && registerConsoleSection(authConsole.authConsoleSection, () => undefined),
-  contentVite && registerConsoleSection(contentVite.contentConsoleSection, context => ({
+type SectionFactory = () => ConsoleRegisteredSection | undefined
+
+const sectionEntries: ReadonlyArray<readonly [ConsoleSectionId, SectionFactory]> = [
+  ["analytics", () => ownerModules.analyticsVite && registerConsoleSection(ownerModules.analyticsVite.analyticsConsoleSection, () => undefined)],
+  ["auth", () => ownerModules.authConsole && registerConsoleSection(ownerModules.authConsole.authConsoleSection, () => undefined)],
+  ["content", () => ownerModules.contentVite && registerConsoleSection(ownerModules.contentVite.contentConsoleSection, context => ({
     contentImportBase: context.contentImportBase,
     projectRoot: context.projectRoot,
     schedules: context.scheduleDefinitions,
-    scheduling: cmsVite?.cmsStore({ projectRoot: context.projectRoot, serverDirs: context.serverDirs }) !== "github",
+    scheduling: hasOwnerModule("cmsVite") ? ownerModules.cmsVite?.cmsStore({ projectRoot: context.projectRoot, serverDirs: context.serverDirs }) !== "github" : true,
     serverDirs: context.serverDirs,
-  })),
-  commentsVite && registerConsoleSection(commentsVite.commentsConsoleSection, context => ({ projectRoot: context.projectRoot, serverDirs: context.serverDirs })),
-  emailVite && registerConsoleSection(emailVite.emailConsoleSection, () => undefined),
-  rateLimitVite && registerConsoleSection(rateLimitVite.rateLimitConsoleSection, async context => ({
+  }))],
+  ["comments", () => ownerModules.commentsVite && registerConsoleSection(ownerModules.commentsVite.commentsConsoleSection, context => ({ projectRoot: context.projectRoot, serverDirs: context.serverDirs }))],
+  ["email", () => ownerModules.emailVite && registerConsoleSection(ownerModules.emailVite.emailConsoleSection, () => undefined)],
+  ["rate-limits", () => ownerModules.rateLimitVite && registerConsoleSection(ownerModules.rateLimitVite.rateLimitConsoleSection, async context => ({
     counterDriver: false,
     projectRoot: context.projectRoot,
     rootDir: context.rateLimitDiscoveryRoot ?? context.projectRoot,
     scanDirs: context.rateLimitScanDirs,
     serverDirs: context.rateLimitDiscoveryRoot === undefined ? context.rateLimitServerDirs : undefined,
     ...await rateLimitInspectionOptions(context.rateLimitConfig),
-  })),
-  sandboxTaskVite && registerConsoleSection(sandboxTaskVite.sandboxTaskConsoleSection, context => ({
+  }))],
+  ["sandbox-tasks", () => ownerModules.sandboxTaskVite && registerConsoleSection(ownerModules.sandboxTaskVite.sandboxTaskConsoleSection, context => ({
     projectRoot: context.projectRoot,
     rootDir: context.sandboxTaskDiscoveryRoot ?? context.projectRoot,
-  })),
-  workspaceVite && registerConsoleSection(workspaceVite.workspaceConsoleSection, context => ({
+  }))],
+  ["workspaces", () => ownerModules.workspaceVite && registerConsoleSection(ownerModules.workspaceVite.workspaceConsoleSection, context => ({
     plugins: context.plugins,
     projectRoot: context.projectRoot,
     rootDir: context.discoveryRoot,
     serverDirs: context.serverDirs,
     serverRootDir: context.workspaceDiscoveryRoot ?? context.projectRoot,
-  })),
-  workflowVite && registerConsoleSection(workflowVite.workflowConsoleSection, context => ({
+  }))],
+  ["workflows", () => ownerModules.workflowVite && registerConsoleSection(ownerModules.workflowVite.workflowConsoleSection, context => ({
     projectRoot: context.projectRoot,
     rootDir: context.workflowDiscoveryRoot ?? context.discoveryRoot,
     serverDirs: context.serverDirs,
-  })),
-  queueVite && registerConsoleSection(queueVite.queueConsoleSection, context => ({
+  }))],
+  ["queues", () => ownerModules.queueVite && registerConsoleSection(ownerModules.queueVite.queueConsoleSection, context => ({
     projectRoot: context.projectRoot,
     rootDir: context.queueDiscoveryRoot ?? context.discoveryRoot,
     serverDirs: context.serverDirs,
-  })),
-  scheduleVite && registerConsoleSection(scheduleVite.scheduleConsoleSection, context => ({
+  }))],
+  ["schedules", () => ownerModules.scheduleVite && registerConsoleSection(ownerModules.scheduleVite.scheduleConsoleSection, context => ({
     plugins: context.plugins,
     projectRoot: context.projectRoot,
     rootDir: context.discoveryRoot,
     serverDirs: context.serverDirs,
     serverRootDir: context.scheduleDiscoveryRoot ?? context.projectRoot,
-  })),
-].filter(section => section !== undefined)
+  }))],
+]
+
+const sectionFactories = new Map<ConsoleSectionId, SectionFactory>(sectionEntries)
+const sectionCache = new Map<ConsoleSectionId, ConsoleRegisteredSection | undefined>()
+let allSectionsCache: Map<ConsoleSectionId, ConsoleRegisteredSection> | undefined
+
+function getSection(id: ConsoleSectionId): ConsoleRegisteredSection | undefined {
+  if (sectionCache.has(id)) return sectionCache.get(id)
+  const factory = sectionFactories.get(id)
+  if (!factory) return undefined
+  const registered = factory()
+  sectionCache.set(id, registered)
+  return registered
+}
+
+function getAllSections(): Map<ConsoleSectionId, ConsoleRegisteredSection> {
+  if (allSectionsCache) return allSectionsCache
+  const map = new Map<ConsoleSectionId, ConsoleRegisteredSection>()
+  for (const [id] of sectionEntries) {
+    const registered = getSection(id)
+    if (registered) map.set(registered.descriptor.id, registered)
+  }
+  allSectionsCache = map
+  return map
+}
+
+function lazyReadonlyArray<T>(resolve: () => readonly T[]): readonly T[] {
+  const target: T[] = []
+  let hydrated = false
+  const hydrate = (): readonly T[] => {
+    if (!hydrated) {
+      target.push(...resolve())
+      hydrated = true
+    }
+    return target
+  }
+  return new Proxy(target, {
+    get(_target, property) {
+      const list = hydrate()
+      const value: unknown = Reflect.get(list, property, list)
+      return typeof value === "function" ? value.bind(list) : value
+    },
+    getOwnPropertyDescriptor(_target, property) {
+      return Reflect.getOwnPropertyDescriptor(hydrate(), property)
+    },
+    has(_target, property) {
+      return Reflect.has(hydrate(), property)
+    },
+    ownKeys() {
+      return Reflect.ownKeys(hydrate())
+    },
+  })
+}
 
 /**
  * Iconify names that the contributed sections use. Owner packages declare these icons outside the Console icon scan, so
  * the Console build (`console.vite.config.ts`) bundles this list. The prebuilt Console then never fetches an icon at
  * runtime. The client adds the whole `vitehub` set itself, so its `i-vitehub-*` icons are not in the list.
  */
-export const consoleContributedSectionIcons: readonly string[] = [...new Set(registeredSections.flatMap(section => [section.descriptor.icon, ...section.descriptor.pages?.map(page => page.icon) ?? []]))]
-  .filter(icon => !icon.startsWith("i-vitehub-"))
-
-export const consoleContributedSections: ReadonlyMap<ConsoleSectionId, ConsoleRegisteredSection> = new Map(
-  registeredSections.map(section => [section.descriptor.id, section]),
+export const consoleContributedSectionIcons: readonly string[] = lazyReadonlyArray(() =>
+  [...new Set([...getAllSections().values()].flatMap(section => [section.descriptor.icon, ...section.descriptor.pages?.map(page => page.icon) ?? []]))]
+    .filter(icon => !icon.startsWith("i-vitehub-")),
 )
+
+export const consoleContributedSections: ReadonlyMap<ConsoleSectionId, ConsoleRegisteredSection> = {
+  get size() { return getAllSections().size },
+  get(key) { return getSection(key) },
+  has(key) { return getSection(key) !== undefined },
+  entries() { return getAllSections().entries() },
+  keys() { return getAllSections().keys() },
+  values() { return getAllSections().values() },
+  forEach(callbackfn, thisArg) { getAllSections().forEach(callbackfn, thisArg) },
+  [Symbol.iterator]() { return getAllSections()[Symbol.iterator]() },
+}
 
 export function isConsoleContributedSectionId(section: ConsoleSectionId): boolean {
   return consoleContributedSections.has(section)
@@ -185,10 +247,14 @@ export function describeConsoleRuntimeReaders(sections: readonly ConsoleSectionI
 }
 
 /** Ids of the contributed document editor sections. Discovery adds each one whose application module exists. */
-export const consoleDocumentEditorSectionIds: readonly ConsoleSectionId[] = registeredSections.flatMap(section => section.documents ? [section.descriptor.id] : [])
+export const consoleDocumentEditorSectionIds: readonly ConsoleSectionId[] = lazyReadonlyArray(() =>
+  [...getAllSections().values()].flatMap(section => section.documents ? [section.descriptor.id] : []),
+)
 
 /** Ids of the contributed record table sections that an application module turns on, such as `server/comments.ts`. */
-export const consoleEntrySectionIds: readonly ConsoleSectionId[] = registeredSections.flatMap(section => section.entry ? [section.descriptor.id] : [])
+export const consoleEntrySectionIds: readonly ConsoleSectionId[] = lazyReadonlyArray(() =>
+  [...getAllSections().values()].flatMap(section => section.entry ? [section.descriptor.id] : []),
+)
 
 /** The entry sections whose application module exists. */
 export async function discoverConsoleEntrySections(context: ConsoleSectionDiscoveryContext): Promise<ConsoleSectionId[]> {

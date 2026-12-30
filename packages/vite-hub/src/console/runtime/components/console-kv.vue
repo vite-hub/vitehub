@@ -460,6 +460,7 @@ onBeforeUnmount(() => {
             variant="naked"
             size="xs"
             icon="i-lucide-search"
+            data-export-omit
             :title="`No loaded keys match “${keyFilter.trim()}”`"
             :actions="[{ label: 'Clear filter', variant: 'ghost', onClick: clearKeyFilter }]"
            />

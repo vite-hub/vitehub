@@ -34,3 +34,20 @@ it("keeps the Databases of a copy that has its own", async () => {
   const own = await loadCopy(async () => ({ default: { default: { db: other, relations: {}, schema: {} } } }))
   expect(own.useDatabase("default").db).toBe(other)
 })
+
+it("reuses the lookup for a stable runtime and updates when the shared runtime changes", async () => {
+  const firstDb = { name: "first" }
+  const secondDb = { name: "second" }
+  const node = await nodeCopy()
+  const stable = { configured: new Set(["default"]), databases: { default: { db: firstDb, relations: {}, schema: {} } } }
+  Reflect.set(globalThis, sharedRuntimeKey, () => stable)
+
+  expect(node.useDatabase("default").db).toBe(firstDb)
+  expect(node.useDatabase("default").db).toBe(firstDb)
+
+  Reflect.set(globalThis, sharedRuntimeKey, () => ({
+    configured: new Set(["default"]),
+    databases: { default: { db: secondDb, relations: {}, schema: {} } },
+  }))
+  expect(node.useDatabase("default").db).toBe(secondDb)
+})

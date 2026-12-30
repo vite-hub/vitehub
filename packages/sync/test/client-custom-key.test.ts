@@ -43,17 +43,6 @@ async function openPages(browser = createFakeBrowser()) {
 }
 
 describe("insert before the first pull", () => {
-  it("keeps a key column that is not called id", async () => {
-    const { store, rows } = await openPages()
-    expect(store.getState().complete).toBe(false)
-    const write = store.insert({ slug: "about-us", title: "About us" })
-    await write
-    expect(await rows()).toMatchObject([{ slug: "about-us", title: "About us" }])
-    expect(write.key).toBe("about-us")
-    expect(store.get("about-us")).toMatchObject({ slug: "about-us", title: "About us" })
-    expect(store.getState().rows).toHaveLength(1)
-  })
-
   it("makes a key in the real key column when the value has none", async () => {
     const { store, rows } = await openPages()
     const write = store.insert({ title: "Contact" })

@@ -8,11 +8,11 @@
  */
 import { agentEnvIdentity, createAgentEnvIdentity } from "../internal/env-identity.ts"
 import { agentInvocationName } from "../internal/agent-invocation-name.ts"
-import { withForgeAccess } from "../internal/forge-access.ts"
+import { withForgeAccess } from "../internal/forge-access-key.ts"
 import { readDiscoveredAgentIdentity, readDiscoveredAgentName } from "../internal/discovered-agent-name.ts"
 import { agentParentNames } from "../internal/agent-definition-identity.ts"
 import { isRuntimeObject } from "../internal/runtime-type.ts"
-import { bytesToBase64 } from "../internal/base64.ts"
+import { bytesToBase64 } from "@vite-hub/internal/base64"
 import { cloneWorkflowJsonValue } from "../internal/workflow-portability.ts"
 import { agentChannelDeliveryWorkflowContextKey, isAgentChannelDeliveryWorkflowBinding } from "../internal/channel-delivery.ts"
 import type { AgentInvocationSnapshot, AgentInvocationStatus } from "../agent-invocation.ts"
@@ -22,7 +22,7 @@ import { retainedUserMessages } from "../internal/input-attachments.ts"
 import { type Message, materializeMessageAttachmentData, isAttachmentPart, isAttachmentBlob, isArrayBufferValue, isUint8ArrayValue } from "../messages.ts"
 import { agentInvokerInputReplayProvenance, portableResolvedAgentInvokerInput } from "../invoker.ts"
 import { requireAgentWorkflowContextKey } from "../internal/final-channel-output.ts"
-import { agentDiagnostics } from "../agent-diagnostics.ts"
+import { agentDiagnostics } from "../runtime-diagnostics.ts"
 import type {
   AgentRuntimeContext,
   AgentRunInput,
@@ -36,8 +36,7 @@ import type {
 } from "../types.ts"
 import { baseAgentDriverKind } from "../definition/base-agent-keys.ts"
 
-export interface AgentWorkflowInvocationPayload<CALL_OPTIONS = unknown> {
-  agentIdentity?: AgentRuntimeContext["agentIdentity"]
+export interface AgentWorkflowPayloadFields<CALL_OPTIONS> {
   journalAgentName?: string
   invocationClaimToken?: string
   capabilities?: Record<string, boolean>
@@ -57,9 +56,14 @@ export interface AgentWorkflowInvocationPayload<CALL_OPTIONS = unknown> {
   resolvedInvokerReplay?: ReturnType<typeof agentInvokerInputReplayProvenance>
   run?: Partial<AgentRunMetadata>
   trace?: AgentRuntimeContext["trace"]
-  runtime?: AgentRuntimeContext["runtime"]
   runtimeConfig?: AgentRuntimeConfig
 }
+
+export interface AgentWorkflowInvocationPayload<CALL_OPTIONS = unknown> extends AgentWorkflowPayloadFields<CALL_OPTIONS> {
+  agentIdentity?: AgentRuntimeContext["agentIdentity"]
+  runtime?: AgentRuntimeContext["runtime"]
+}
+
 export interface AgentWorkflowRun<TOutput = unknown> {
   error?: { code?: string, message: string, name?: string }
   id: string

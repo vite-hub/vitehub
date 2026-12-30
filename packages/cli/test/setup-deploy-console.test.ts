@@ -6,6 +6,7 @@ import { describe, expect, it } from "vitest"
 import { consoleEnv, consoleToken, consoleUrl, fakeConsole } from "./fake-console.ts"
 import { builtProject, fakeHosts } from "./setup-deploy-helpers.ts"
 import { runSetup } from "./setup-helpers.ts"
+import { cloudflareEnv, denoEnv, vercelEnv } from "./support/host.ts"
 
 import type { SetupDeployOutput, SetupError } from "../src/setup/index.ts"
 
@@ -14,11 +15,7 @@ type Host = "cloudflare" | "vercel" | "deno"
 
 const keyName = "VITEHUB_CONSOLE_KEY_CONSOLE_A1B2C3D4"
 const consoleKey = { names: [], prefix: "VITEHUB_CONSOLE_KEY_", required: true, secret: false, hasDefault: false, owners: ["console"] }
-const hostEnv: Record<Host, NodeJS.ProcessEnv> = {
-  cloudflare: { CLOUDFLARE_ACCOUNT_ID: "acc-1", CLOUDFLARE_API_TOKEN: "cf-token-1" },
-  vercel: { VERCEL_TEAM_ID: "team_1", VERCEL_TOKEN: "vercel-token-1" },
-  deno: { DENO_DEPLOY_ORG: "my-org", DENO_DEPLOY_TOKEN: "deno-token-1" },
-}
+const hostEnv: Record<Host, NodeJS.ProcessEnv> = { cloudflare: cloudflareEnv, deno: denoEnv, vercel: vercelEnv }
 const outputDirs: Record<Host, string> = { cloudflare: ".output", vercel: ".vercel/output", deno: ".output" }
 const vercelLink = { account: { id: "team_1" }, project: { id: "prj_1", name: "my-app" }, verified: true, linkedAt: "" }
 

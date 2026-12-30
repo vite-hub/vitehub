@@ -31,20 +31,15 @@ const driverErrorSchema = v.custom<Error>((value) => {
   return nativeError && v.is(v.object({ message: v.string(), name: v.string() }), value)
 })
 
-const driverOutcomeSchema = v.pipe(
-  v.array(v.unknown()),
-  v.length(2),
-  v.union([
-    v.strictTuple([v.undefined(), v.unknown()]),
-    v.strictTuple([driverErrorSchema, v.undefined()]),
-  ]),
-)
+function isDriverOutcome(value: unknown): value is [undefined, RateLimitDriverResult] | [Error, undefined] {
+  if (!Array.isArray(value) || value.length !== 2) return false
+  return value[0] === undefined || (value[1] === undefined && v.is(driverErrorSchema, value[0]))
+}
 
-const driverVoidOutcomeSchema = v.pipe(
-  v.array(v.unknown()),
-  v.length(2),
-  v.strictTuple([v.optional(driverErrorSchema), v.undefined()]),
-)
+function isDriverVoidOutcome(value: unknown): value is [Error | undefined, undefined] {
+  if (!Array.isArray(value) || value.length !== 2 || value[1] !== undefined) return false
+  return value[0] === undefined || v.is(driverErrorSchema, value[0])
+}
 
 type ResolvedDriverCapabilities = RateLimitDriverCapabilities & { readonly algorithms: readonly RateLimitAlgorithm[] }
 
@@ -73,6 +68,7 @@ function resolveDriverCapabilities(options: CreateRateLimiterOptions, capabiliti
     enforcement: capabilities.enforcement,
     rejectedAttempts: capabilities.rejectedAttempts,
     scope: capabilities.scope,
+    ...(capabilities.keyLimit === false ? { keyLimit: false } : {}),
     ...(capabilities.windows ? { windows: [...capabilities.windows] } : {}),
   }
 }
@@ -104,7 +100,7 @@ function normalizeDriverResult(
     throw rateLimitErrorDiagnostics.RATE_LIMIT_R0025({ message: "[vitehub] Rate Limit driver consume() must return an object with an allowed boolean." })
   }
   const resetAt = result.resetAt
-  if (resetAt !== undefined && (!v.is(v.number(), resetAt) || !Number.isFinite(resetAt) || resetAt <= 0 || resetAt > 8.64e15)) {
+  if (resetAt !== undefined && (typeof resetAt !== "number" || !Number.isFinite(resetAt) || resetAt <= 0 || resetAt > 8.64e15)) {
     throw rateLimitErrorDiagnostics.RATE_LIMIT_R0026({ message: "[vitehub] Rate Limit driver result resetAt must be a positive timestamp at most 8640000000000000 milliseconds." })
   }
 
@@ -146,7 +142,7 @@ const driverPeekResultSchema = v.object({
   used: v.pipe(v.number(), v.integer(), v.minValue(0)),
 })
 
-function normalizePeekResult(result: unknown, policy: ResolvedRateLimitPolicy): RateLimitCounter {
+function normalizePeekResult(result: unknown, limit: number, windowMs: number): RateLimitCounter {
   if (!v.is(driverPeekResultSchema, result)) {
     throw rateLimitErrorDiagnostics.RATE_LIMIT_R0037({ message: "[vitehub] Rate Limit driver peek() must return an object with a non-negative integer used count." })
   }
@@ -155,16 +151,16 @@ function normalizePeekResult(result: unknown, policy: ResolvedRateLimitPolicy): 
     throw rateLimitErrorDiagnostics.RATE_LIMIT_R0037({ message: "[vitehub] Rate Limit driver peek() resetAt must be a positive timestamp at most 8640000000000000 milliseconds." })
   }
   return {
-    limit: policy.limit,
-    remaining: normalizeOptionalInteger(result.remaining, "remaining") ?? Math.max(0, policy.limit - result.used),
+    limit,
+    remaining: normalizeOptionalInteger(result.remaining, "remaining") ?? Math.max(0, limit - result.used),
     ...(resetAt === undefined ? {} : { resetAt: new Date(resetAt) }),
     used: result.used,
-    windowMs: policy.windowMs,
+    windowMs,
   }
 }
 
 function assertKey(input: RateLimitConsumeInput, operation: "peek" | "reset"): void {
-  if (!input || !v.is(v.string(), input.key) || input.key.length === 0) {
+  if (!input || typeof input.key !== "string" || input.key.length === 0) {
     throw rateLimitErrorDiagnostics.RATE_LIMIT_R0038({ message: `[vitehub] Rate Limiter ${operation}() requires a non-empty key.` })
   }
 }
@@ -224,6 +220,7 @@ function inspectRateLimiterOptions(options: CreateRateLimiterOptions): {
   }
   const windows = Reflect.get(capabilities, "windows")
   const algorithms = Reflect.get(capabilities, "algorithms")
+  const keyLimit = Reflect.get(capabilities, "keyLimit")
   const inspectedCapabilities: RateLimitDriverCapabilities = {
     enforcement: Reflect.get(capabilities, "enforcement"),
     rejectedAttempts: Reflect.get(capabilities, "rejectedAttempts"),
@@ -231,6 +228,7 @@ function inspectRateLimiterOptions(options: CreateRateLimiterOptions): {
   }
   if (windows !== undefined) Object.assign(inspectedCapabilities, { windows })
   if (algorithms !== undefined) Object.assign(inspectedCapabilities, { algorithms })
+  if (keyLimit !== undefined) Object.assign(inspectedCapabilities, { keyLimit })
   return {
     policy,
     capabilities: inspectedCapabilities,
@@ -288,11 +286,21 @@ export function createRateLimiter(options: CreateRateLimiterOptions): RateLimite
     throw rateLimitErrorDiagnostics.RATE_LIMIT_R0029({ message: "[vitehub] createRateLimiter() requires inspectable Rate Limit options." })
   }
 
-  const driverInput = (input: RateLimitConsumeInput, cost = 1): RateLimitDriverInput => ({
+  const limitOf = (input: RateLimitConsumeInput, operation: "consume" | "peek"): number => {
+    const limit = input.limit ?? policy.limit
+    if (!Number.isSafeInteger(limit) || limit <= 0) {
+      throw rateLimitErrorDiagnostics.RATE_LIMIT_KEY_LIMIT_INVALID({ message: `[vitehub] Rate Limiter ${operation}() limit must be a positive whole number.` })
+    }
+    if (limit !== policy.limit && capabilities.keyLimit === false) {
+      throw rateLimitErrorDiagnostics.RATE_LIMIT_KEY_LIMIT_UNSUPPORTED({ message: `[vitehub] Rate Limit driver "${inspected.driverName}" counts with the limit of its provider config, so a call cannot set its own limit.` })
+    }
+    return limit
+  }
+  const driverInput = (input: RateLimitConsumeInput, limit: number, cost = 1): RateLimitDriverInput => ({
     algorithm: policy.algorithm,
     cost,
     key: input.key,
-    limit: policy.limit,
+    limit,
     name: inspected.policy.name,
     windowMs: policy.windowMs,
   })
@@ -303,9 +311,9 @@ export function createRateLimiter(options: CreateRateLimiterOptions): RateLimite
   const reset = inspected.reset
 
   const operations = operationCapabilities(inspected.driverName, {
-    peek: v.is(v.function(), peek),
-    refund: v.is(v.function(), refund),
-    reset: v.is(v.function(), reset),
+    peek: typeof peek === "function",
+    refund: typeof refund === "function",
+    reset: typeof reset === "function",
   })
   const unavailable = (cause: unknown, operation: string): Result<never, RateLimitOperationErrorCode> => [
     rateLimitUnavailable({ limit: policy.limit, windowMs: policy.windowMs }, `The "${inspected.driverName}" Rate Limit driver failed to ${operation}.`, driverFailedFix, cause),
@@ -315,65 +323,64 @@ export function createRateLimiter(options: CreateRateLimiterOptions): RateLimite
   const refundFor = (input: RateLimitDriverInput, token: string | undefined): RateLimitDecision["refund"] => {
     let spent = false
     return async () => {
-      if (!v.is(v.function(), refund)) return [rateLimitUnsupported(operations, "refund"), undefined]
+      if (typeof refund !== "function") return [rateLimitUnsupported(operations, "refund"), undefined]
       if (token === undefined) return [rateLimitUnsupported(operations, "refund", "Only a request that the Rate Limiter allowed and counted can be given back."), undefined]
       if (spent) return [rateLimitUnsupported(operations, "refund", "This request was already given back."), undefined]
       spent = true
       const outcome: unknown = await refund.call(driver, { ...input, token })
-      const parsed = v.safeParse(driverVoidOutcomeSchema, outcome)
-      if (!parsed.success) throw rateLimitErrorDiagnostics.RATE_LIMIT_REFUND_RESULT_INVALID()
-      const [error] = parsed.output
+      if (!isDriverVoidOutcome(outcome)) throw rateLimitErrorDiagnostics.RATE_LIMIT_REFUND_RESULT_INVALID()
+      const [error] = outcome
       return error ? unavailable(error.cause ?? error, "give back the request") : [undefined, undefined]
     }
   }
 
   return {
-    capabilities: { ...capabilities, ...operations, exactCost },
+    capabilities: { ...capabilities, ...operations, exactCost, keyLimit: capabilities.keyLimit !== false },
     async consume(input) {
-      if (!input || !v.is(v.string(), input.key) || input.key.length === 0) {
+      if (!input || typeof input.key !== "string" || input.key.length === 0) {
         throw rateLimitErrorDiagnostics.RATE_LIMIT_R0030({ message: "[vitehub] Rate Limiter consume() requires a non-empty key." })
       }
       const cost = input.cost ?? 1
       if (!Number.isSafeInteger(cost) || cost <= 0) {
         throw rateLimitErrorDiagnostics.RATE_LIMIT_COST_INVALID({ message: "[vitehub] Rate Limiter consume() cost must be a positive whole number." })
       }
-      if (cost > policy.limit) {
-        return [rateLimitLimited({ limit: policy.limit, remaining: 0, retryAfter: Math.ceil(policy.windowMs / 1_000), windowMs: policy.windowMs }), undefined]
+      const limit = limitOf(input, "consume")
+      if (cost > limit) {
+        return [rateLimitLimited({ limit, remaining: 0, retryAfter: Math.ceil(policy.windowMs / 1_000), windowMs: policy.windowMs }), undefined]
       }
-      const consumedInput = driverInput(input, cost)
-      const outcome = await consume.call(driver, { ...consumedInput })
-      if (!v.is(driverOutcomeSchema, outcome)) {
+      const consumedInput = driverInput(input, limit, cost)
+      const outcome: unknown = await consume.call(driver, { ...consumedInput })
+      if (!isDriverOutcome(outcome)) {
         throw rateLimitErrorDiagnostics.RATE_LIMIT_R0044({ message: "[vitehub] Rate Limit driver consume() must return [undefined, value] or [error, undefined]." })
       }
       const [error, result] = outcome
       if (error) {
         const cause = error.cause ?? error
         if (policy.failure === "allow") {
-          return [undefined, { cause, limit: policy.limit, refund: refundFor(consumedInput, undefined), windowMs: policy.windowMs }]
+          return [undefined, { cause, limit, refund: refundFor(consumedInput, undefined), windowMs: policy.windowMs }]
         }
-        return [rateLimitUnavailable({ limit: policy.limit, windowMs: policy.windowMs }, `The "${inspected.driverName}" Rate Limit driver failed to count the request.`, driverFailedFix, cause), undefined]
+        return [rateLimitUnavailable({ limit, windowMs: policy.windowMs }, `The "${inspected.driverName}" Rate Limit driver failed to count the request.`, driverFailedFix, cause), undefined]
       }
       const token = result?.allowed === true && typeof result.refundToken === "string" ? result.refundToken : undefined
-      return normalizeDriverResult(result, policy.limit, policy.windowMs, refundFor(consumedInput, token))
+      return normalizeDriverResult(result, limit, policy.windowMs, refundFor(consumedInput, token))
     },
     async peek(input) {
       assertKey(input, "peek")
-      if (!v.is(v.function(), peek)) return [rateLimitUnsupported(operations, "peek"), undefined]
-      const outcome: unknown = await peek.call(driver, driverInput(input))
-      const parsed = v.safeParse(driverOutcomeSchema, outcome)
-      if (!parsed.success) throw rateLimitErrorDiagnostics.RATE_LIMIT_R0043({ message: "[vitehub] Rate Limit driver peek() must return [undefined, value] or [error, undefined]." })
-      const [error, result] = parsed.output
+      if (typeof peek !== "function") return [rateLimitUnsupported(operations, "peek"), undefined]
+      const limit = limitOf(input, "peek")
+      const outcome: unknown = await peek.call(driver, driverInput(input, limit))
+      if (!isDriverOutcome(outcome)) throw rateLimitErrorDiagnostics.RATE_LIMIT_R0043({ message: "[vitehub] Rate Limit driver peek() must return [undefined, value] or [error, undefined]." })
+      const [error, result] = outcome
       if (error) return unavailable(error.cause ?? error, "read the counter")
-      return [undefined, normalizePeekResult(result, policy)]
+      return [undefined, normalizePeekResult(result, limit, policy.windowMs)]
     },
     policy,
     async reset(input) {
       assertKey(input, "reset")
-      if (!v.is(v.function(), reset)) return [rateLimitUnsupported(operations, "reset"), undefined]
-      const outcome: unknown = await reset.call(driver, driverInput(input))
-      const parsed = v.safeParse(driverVoidOutcomeSchema, outcome)
-      if (!parsed.success) throw rateLimitErrorDiagnostics.RATE_LIMIT_R0042({ message: "[vitehub] Rate Limit driver reset() must return [undefined, undefined] or [error, undefined]." })
-      const [error] = parsed.output
+      if (typeof reset !== "function") return [rateLimitUnsupported(operations, "reset"), undefined]
+      const outcome: unknown = await reset.call(driver, driverInput(input, policy.limit))
+      if (!isDriverVoidOutcome(outcome)) throw rateLimitErrorDiagnostics.RATE_LIMIT_R0042({ message: "[vitehub] Rate Limit driver reset() must return [undefined, undefined] or [error, undefined]." })
+      const [error] = outcome
       return error ? unavailable(error.cause ?? error, "reset the counter") : [undefined, undefined]
     },
   }

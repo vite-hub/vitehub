@@ -62,14 +62,16 @@ describe.each(databases)("Cloudflare idempotencyKey on %s", (_name, connect) => 
     expect(send).toHaveBeenCalledTimes(2)
   })
 
-  it("holds the key for dedupeFor instead of one day", async () => {
+  it("holds the key for dedupeFor instead of one day", async ({ onTestFinished }) => {
+    vi.useFakeTimers({ toFake: ["Date"] })
+    onTestFinished(() => { vi.useRealTimers() })
     const { client, send } = createClient("dedupe-for")
     const options = { dedupeFor: "1s", idempotencyKey: "short" } as const
 
     await client.send({ id: 1 }, options)
     await client.send({ id: 1 }, options)
     expect(send).toHaveBeenCalledTimes(1)
-    await new Promise(resolve => setTimeout(resolve, 1100))
+    vi.advanceTimersByTime(1100)
     await client.send({ id: 1 }, options)
     expect(send).toHaveBeenCalledTimes(2)
     expect(send).toHaveBeenLastCalledWith(expect.anything(), {})

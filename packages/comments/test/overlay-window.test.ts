@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { loadViteHubPageTools, stopViteHubPageTools } from "@vite-hub/internal/runtime/page-tools-loader"
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest"
 
 import { commentsButton, menuItem, openList, press, serveComments, type } from "./overlay-harness.ts"
 
@@ -49,7 +49,7 @@ beforeEach(() => {
 
 afterEach(async () => {
   vi.mocked(window.confirm).mockReturnValue(true)
-  document.querySelector("vitehub-pill")?.shadowRoot?.querySelector<HTMLButtonElement>("button.exit")?.click()
+  document.querySelector("vitehub-pill")?.querySelector("vitehub-account")?.shadowRoot?.querySelector<HTMLButtonElement>("button[data-turn-off]")?.click()
   await new Promise(resolve => setTimeout(resolve, 0))
   stopViteHubPageTools()
   for (const element of document.querySelectorAll("vitehub-pill, vitehub-comments, vitehub-window, vitehub-tools-off")) element.remove()
@@ -113,7 +113,7 @@ describe("the Comments list in the pill's window", () => {
     expect(panel.querySelector('textarea[aria-label="Reply"]')).toBe(input)
     expect(input.value).toBe("Unsent reply")
     vi.mocked(window.confirm).mockReturnValue(false)
-    document.querySelector("vitehub-pill")!.shadowRoot!.querySelector<HTMLButtonElement>("button[aria-label=\"Turn off ViteHub tools\"]")!.click()
+    document.querySelector("vitehub-pill")!.querySelector("vitehub-account")!.shadowRoot!.querySelector<HTMLButtonElement>("button[data-turn-off]")!.click()
     expect(window.confirm).toHaveBeenCalledOnce()
     expect(document.querySelector("vitehub-comments")).not.toBeNull()
   })
@@ -131,7 +131,7 @@ describe("the Comments list in the pill's window", () => {
     await vi.waitFor(() => expect(panel.querySelectorAll('[data-slot="comment-reply"]')).toHaveLength(2))
     await vi.waitFor(async () => expect((await comments.get(thread!.id))[1]!.messages.map(message => message.body)).toEqual(["Original comment", "Sent reply"]))
     await vi.waitFor(() => expect(panel.querySelector<HTMLTextAreaElement>('textarea[aria-label="Reply"]')!.value).toBe(""))
-    document.querySelector("vitehub-pill")!.shadowRoot!.querySelector<HTMLButtonElement>("button[aria-label=\"Turn off ViteHub tools\"]")!.click()
+    document.querySelector("vitehub-pill")!.querySelector("vitehub-account")!.shadowRoot!.querySelector<HTMLButtonElement>("button[data-turn-off]")!.click()
     expect(window.confirm).not.toHaveBeenCalled()
   })
 
@@ -150,15 +150,11 @@ describe("the Comments list in the pill's window", () => {
     history.replaceState(null, "", `/?comment=${thread!.n}`)
     document.cookie = "vitehub-tools=1"
     localStorage.setItem("vitehub-tools-off", "1")
-    try {
-      await loadViteHubPageTools({ load: () => import("../src/overlay/index.ts") })
-      await vi.waitFor(() => expect(document.querySelector("vitehub-comments")).not.toBeNull())
-      const shadow = document.querySelector("vitehub-comments")!.shadowRoot!
-      await vi.waitFor(() => expect(shadow.querySelector(`[data-slot="comment-thread"][aria-label="Comment ${thread!.n}"]`)?.textContent).toContain("Linked comment"))
-      await vi.waitFor(() => expect(location.search).toBe(""))
-    }
-    finally {
-      document.cookie = "vitehub-tools=; max-age=0"
-    }
+    onTestFinished(() => void (document.cookie = "vitehub-tools=; max-age=0"))
+    await loadViteHubPageTools({ load: () => import("../src/overlay/index.ts") })
+    await vi.waitFor(() => expect(document.querySelector("vitehub-comments")).not.toBeNull())
+    const shadow = document.querySelector("vitehub-comments")!.shadowRoot!
+    await vi.waitFor(() => expect(shadow.querySelector(`[data-slot="comment-thread"][aria-label="Comment ${thread!.n}"]`)?.textContent).toContain("Linked comment"))
+    await vi.waitFor(() => expect(location.search).toBe(""))
   })
 })

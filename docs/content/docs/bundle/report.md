@@ -31,7 +31,7 @@ A module gets its share of the bytes of the file that it is in, so the groups ad
 
 ## Why
 
-`vitehub bundle why <target>` gives the shortest import chain from an entry to a package, a file, or a group. When no chain exists, a plugin or the bundler added the module.
+When `vitehub bundle why <target>` finds no import chain from an entry, a plugin or the bundler added the module. See [Get started](/docs/bundle/get-started#find-why-a-package-is-in-the-output).
 
 ## Routes
 
@@ -58,9 +58,7 @@ The CLI says why, and `client.routesUnavailable` in `--json` holds the reason. T
 
 ## Against
 
-`--against <report>` compares the last build with a saved report. It gives the bytes, gzip bytes, and startup bytes of each side, and the groups that grew, shrank, were added, or were removed. The saved report can be the output of `vitehub bundle --json`, a copy of `.vitehub/bundle/`, or the root of another checkout with a build.
-
-If both reports are from the same build, the command says so. Run the production build again after the change, then compare.
+`--against <report>` compares the last build with a saved report (see [Commands](/docs/bundle/reference#commands)). If both reports are from the same build, the command says so; run the production build again after the change, then compare.
 
 ## How the plugin measures
 

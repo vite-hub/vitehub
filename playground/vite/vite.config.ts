@@ -133,10 +133,10 @@ export default defineConfig(async ({ mode }) => {
         public: { appName: env({ default: "Vite playground" }) },
       },
     },
-    kv: { kv: {}, queue: {} },
-    queue: { kv: {}, queue: {} },
+    kv: { queue: {} },
+    queue: { queue: {} },
     sandbox: { sandbox: { tasks: {} } },
-    schedule: { kv: {}, schedule: true },
+    schedule: { schedule: true },
     workspace: { workspace: {} },
   } as const
 
@@ -147,6 +147,6 @@ export default defineConfig(async ({ mode }) => {
     appType: "custom" as const,
     build: { outDir: "dist/client" },
     nitro: { serverEntry: `./${input}` },
-    plugins: [vitehub(options)],
+    plugins: [vitehub({ kv: {}, ...options })],
   }
 })

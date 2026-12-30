@@ -3,6 +3,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { pathToFileURL } from "node:url"
 
+import { contentRequestRuntimeKey } from "@vite-hub/internal/content-host"
 import { afterEach, describe, expect, it } from "vitest"
 
 import { defineSitemap } from "../src/seo.ts"
@@ -104,6 +105,17 @@ describe("/sitemap.xml", () => {
       "https://shop.example.com/feed.xml",
       "https://shop.example.com/products/kettle?color=red",
     ])
+  })
+
+  it("reads the request runtime of a Content with tenants", async () => {
+    const route = defineSitemapRoute({
+      site: "https://shop.example.com",
+      base: "/",
+      pages: [],
+      exclude: [],
+      content: async () => ({ [contentRequestRuntimeKey]: content({ sitemap: async () => [{ loc: "https://shop.example.com/tenant-page" }] }) }),
+    })
+    expect(locs(await sitemapOf(route))).toEqual(["https://shop.example.com/tenant-page"])
   })
 
   it("normalizes equivalent origins and encoded base paths without touching sibling URLs", async () => {

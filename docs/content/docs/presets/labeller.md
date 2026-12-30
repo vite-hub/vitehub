@@ -50,10 +50,9 @@ Labels accept the Gmail Channel's `color`, `labelListVisibility`, and `messageLi
 
 ## Synchronize the labels
 
-`vitehub channels sync` creates your labels in Gmail and updates their color and visibility. It prints the plan, and changes Gmail only with `--apply`:
+`vitehub channels sync` creates your labels in Gmail and updates their color and visibility. It prints the plan, and changes Gmail only when you pass `--apply`:
 
 ```sh
-vitehub channels sync --stage production --channel gmail
 vitehub channels sync --stage production --channel gmail --apply
 ```
 
@@ -84,21 +83,12 @@ export default defineSchedule({
 
 ## Clean up old mail
 
-`cleanup` moves labelled mail to Trash after some days. Each rule names a declared label and an age in days. Starred mail stays. `cleanup` is empty by default, so cleanup is off.
+`cleanup` moves labelled mail to Trash after some days. Each rule names a declared label and an age in days. Starred mail stays. `cleanup` is empty by default, so cleanup is off. Add it to `options` in `server/agents/inbox.ts`:
 
-```ts [server/agents/inbox.ts]
-import { labeller } from 'vite-hub/presets/labeller'
-import { defineAgent } from 'vite-hub/agent'
-
-export default defineAgent({
-  extends: labeller,
-  options: {
-    labels: { Promotions: { description: 'Sales and offers' } },
-    cleanup: {
-      promotions: { label: 'Promotions', olderThan: 14 },
-    },
-  },
-})
+```ts [server/agents/inbox.ts] fragment
+cleanup: {
+  promotions: { label: 'Promotions', olderThan: 14 },
+},
 ```
 
 Run the rules from a daily [Schedule](/docs/schedule) with `cleanupLabeller()`:
@@ -119,6 +109,7 @@ export default defineSchedule({
 For each rule, `cleanupLabeller()` searches `label:"<label>" older_than:<days>d -is:starred -in:trash` and returns the message IDs. It moves them to Trash only with `apply: true`, and `dryRun: false` and `trashEnabled: true` on the Agent. Otherwise it is a preview. `trashEnabled: false` stops every move to Trash: cleanup and the `trash` action of rules and labels.
 
 - Each run moves at most 500 messages per rule, so a large backlog takes several runs.
+- One or two matches move to Trash one by one. From three on, a rule's matches move with one Gmail `messages.batchModify` request, which also removes `INBOX`. When Gmail refuses that request with `400` or `404`, cleanup moves them one by one. Gmail answers the batch with an empty body, so a dropped connection leaves unknown whether Gmail applied it. The next run lists what is left.
 - `vitehub schedule run cleanup` starts a run now.
 
 ## Label older mail

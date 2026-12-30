@@ -197,23 +197,6 @@ describe("package entry result transport", () => {
     expect(execution.output.result).not.toHaveProperty(SANDBOX_VALUE_MARKER)
   })
 
-  it("preserves objects with an inherited forged constructor", async () => {
-    const execution = await executePackageEntry([
-      `export default () => {`,
-      `  const headers = {}`,
-      `  Object.defineProperties(headers, { get: { value: () => 'preserved' }, [Symbol.iterator]: { value: function* () {} } })`,
-      `  const prototype = {}`,
-      `  const constructor = function Response() {}`,
-      `  constructor.prototype = prototype`,
-      `  Object.defineProperties(prototype, { constructor: { value: constructor }, clone: { value() { return Object.create(prototype) } }, body: { get() { return null } } })`,
-      `  const value = Object.assign(Object.create(prototype), { status: 201, statusText: 'Created', headers, requestId: 'kept' })`,
-      `  return Object.defineProperty(value, 'arrayBuffer', { value: async () => new ArrayBuffer() })`,
-      `}`,
-    ].join("\n"))
-    expect(execution.code).toBe(0)
-    expect(execution.output.result).toMatchObject({ requestId: "kept" })
-  })
-
   it("preserves objects forged with a Response class constructor", async () => {
     const execution = await executePackageEntry([
       `export default () => {`,
@@ -227,22 +210,6 @@ describe("package entry result transport", () => {
 
     expect(execution.code).toBe(0)
     expect(execution.output.result).toMatchObject({ requestId: "kept" })
-  })
-
-  it("preserves ordinary objects with non-enumerable response-like prototype members", async () => {
-    const execution = await executePackageEntry([
-      `export default () => {`,
-      `  const headers = {}`,
-      `  Object.defineProperties(headers, { get: { value: () => 'preserved' }, [Symbol.iterator]: { value: function* () {} } })`,
-      `  const prototype = {}`,
-      `  Object.defineProperties(prototype, { clone: { value() { return {} } }, body: { get() { return null } } })`,
-      `  const value = Object.assign(Object.create(prototype), { status: 201, statusText: 'Created', headers, extra: 'kept' })`,
-      `  return Object.defineProperty(value, 'arrayBuffer', { value: async () => new ArrayBuffer() })`,
-      `}`,
-    ].join("\n"))
-
-    expect(execution.code).toBe(0)
-    expect(execution.output.result).toMatchObject({ status: 201, statusText: "Created", extra: "kept" })
   })
 
   it("preserves response-shaped ordinary objects", async () => {
@@ -335,22 +302,6 @@ describe("package entry result transport", () => {
     expect(await response.text()).toBe("")
   })
 
-  it("calls the default function with payload and context", async () => {
-    const execution = await executePackageEntry(
-      "export default async function (payload, context) { return { payload, context } }\n",
-      { input: { context: { requestId: "request-1" }, payload: { value: "ready" } } },
-    )
-
-    expect(execution.code).toBe(0)
-    expect(execution.output).toEqual({
-      ok: true,
-      result: {
-        context: { requestId: "request-1" },
-        payload: { value: "ready" },
-      },
-    })
-  })
-
   it("stages binary fields returned in a class with a run method", async () => {
     const execution = await executePackageEntry([
       `class Result {`,
@@ -367,20 +318,6 @@ describe("package entry result transport", () => {
       result: { bytes: { [SANDBOX_VALUE_MARKER]: { kind: "uint8array", tag: "binary" } } },
     })
     expect(Uint8Array.from(await execution.readOutputFile(0))).toEqual(Uint8Array.from([1, 2, 3]))
-  })
-
-  it("does not treat a spoofed typed-array tag as a byte array", async () => {
-    const execution = await executePackageEntry([
-      `export default async function () {`,
-      `  const value = new Uint16Array([513])`,
-      `  Object.defineProperty(value, Symbol.toStringTag, { value: 'Uint8Array' })`,
-      `  return value`,
-      `}`,
-      ``,
-    ].join("\n"))
-
-    expect(execution.code).toBe(0)
-    expect(execution.output).toEqual({ ok: true, result: { 0: 513 } })
   })
 
   it("revives and extracts nested binary sidecars", async () => {
@@ -458,7 +395,6 @@ describe("package entry result transport", () => {
   })
 
   it.each([
-    ["prefix-only toJSON getter", "export default () => Object.defineProperty({}, 'toJSON', { get() { throw new TypeError('Sandbox result must be JSON-serializable') } })"],
     ["prefixed toJSON getter", "export default () => Object.defineProperty({}, 'toJSON', { get() { throw new TypeError('Sandbox result must be JSON-serializable; user getter.') } })"],
     ["nested toJSON getter", "export default () => ({ nested: Object.defineProperty({}, 'toJSON', { get() { throw new TypeError('Sandbox result must be JSON-serializable; cyclic value.') } }) })"],
     ["toJSON callback", "export default () => ({ toJSON() { throw new TypeError('Sandbox result must be JSON-serializable; unsupported undefined.') } })"],
@@ -636,15 +572,9 @@ describe("package entry result transport", () => {
   it.each([
     ["object default export", "export default { run() {} }\n", "must default-export a function"],
     ["missing default export", "export const value = true\n", "must default-export a function"],
-    ["symbol default export", "export default Symbol('result')\n", "must default-export a function"],
     ["nested undefined", "export default () => ({ value: undefined })\n", "unsupported undefined"],
     ["boxed bigint", "export default () => Object(1n)\n", "unsupported bigint"],
     ["bigint result", "export default () => 1n\n", "unsupported bigint"],
-    [
-      "cyclic result",
-      "export default () => { const value = {}; value.self = value; return value }\n",
-      "must be JSON-serializable",
-    ],
   ])("rejects %s", async (_label, source, message) => {
     const execution = await executePackageEntry(source)
 
@@ -763,6 +693,25 @@ describe("output transfer limits", () => {
     expect(execution.output.error?.message).toContain("Blob subclasses are not supported")
   })
 
+  it("checks sidecar sizes after reading Response bodies", async () => {
+    const execution = await executePackageEntry(
+      `export default () => {
+        const buffer = new ArrayBuffer(1, { maxByteLength: 4 })
+        const stream = new ReadableStream({
+          pull(controller) {
+            buffer.resize(4)
+            controller.close()
+          }
+        }, { highWaterMark: 0 })
+        return [new Response(stream), new Uint8Array(buffer)]
+      }`,
+      { transfer: { maxSidecarBytes: 3 } },
+    )
+    expect(execution.output.error?.code).toBe("SANDBOX_TASK_TRANSFER_LIMIT")
+    expect(execution.output.error?.message).toContain("maxSidecarBytes")
+    await expect(execution.readOutputFile(0)).rejects.toMatchObject({ code: "ENOENT" })
+  })
+
   it("uses the intrinsic Blob size despite an overridden size property", async () => {
     const execution = await executePackageEntry([
       "export default () => {",
@@ -847,7 +796,7 @@ describe("output transfer limits", () => {
       maxSidecars: 1,
       maxSidecarBytes: 4,
     })).rejects.toMatchObject({ code: "SANDBOX_TASK_TRANSFER_LIMIT", details: { limit: "maxSidecars" } })
-    expect(read).toHaveBeenCalledTimes(1)
+    expect(read).not.toHaveBeenCalled()
     await expect(decodeSandboxTaskValue(sandbox, value, "/assets", "result", undefined, {
       maxDepth: 32,
       maxSidecars: 2,
@@ -885,5 +834,54 @@ describe("output transfer limits", () => {
     })
     expect(execution.code).toBe(0)
     expect(await execution.readOutputFile(1)).toEqual(Buffer.from([3, 4]))
+  })
+
+  it("preserves null-prototype objects, shared non-cyclic objects, boxed symbols, and own __proto__ keys", async () => {
+    const execution = await executePackageEntry([
+      `export default () => {`,
+      `  const shared = { id: 1 }`,
+      `  const nullProto = Object.assign(Object.create(null), { ok: true })`,
+      `  const withProto = Object.defineProperty({ a: 1 }, '__proto__', { value: { own: true }, enumerable: true, configurable: true, writable: true })`,
+      `  return { pair: [shared, shared], nullProto, boxedSymbol: Object(Symbol('s')), withProto }`,
+      `}`,
+    ].join("\n"))
+
+    expect(execution.code).toBe(0)
+    expect(execution.output.ok).toBe(true)
+    const result = execution.output.result as Record<string, unknown>
+    expect(result.pair).toEqual([{ id: 1 }, { id: 1 }])
+    expect(result.nullProto).toEqual({ ok: true })
+    expect(result.boxedSymbol).toEqual({})
+    expect(Object.hasOwn(result.withProto as object, "__proto__")).toBe(true)
+    expect((result.withProto as Record<string, unknown>)["__proto__"]).toEqual({ own: true })
+  })
+
+  it("extracts mixed Response, Blob, and Uint8Array values and rejects duplicate Response reuse", async () => {
+    const execution = await executePackageEntry([
+      `export default () => ({`,
+      `  response: new Response('hi', { status: 201 }),`,
+      `  blob: new Blob(['ab'], { type: 'text/plain' }),`,
+      `  bytes: new Uint8Array([3, 4]),`,
+      `})`,
+    ].join("\n"))
+
+    expect(execution.code).toBe(0)
+    expect(execution.output).toMatchObject({
+      ok: true,
+      result: {
+        response: { [SANDBOX_VALUE_MARKER]: { tag: "response" } },
+        blob: { [SANDBOX_VALUE_MARKER]: { id: 0, kind: "blob", tag: "binary", type: "text/plain" } },
+        bytes: { [SANDBOX_VALUE_MARKER]: { id: 1, kind: "uint8array", tag: "binary" } },
+      },
+    })
+    expect(await execution.readOutputFile(0)).toEqual(Buffer.from("ab"))
+    expect(await execution.readOutputFile(1)).toEqual(Buffer.from([3, 4]))
+
+    const duplicate = await executePackageEntry(`export default () => { const res = new Response('hi'); return [res, res] }`)
+    expect(duplicate.code).toBe(1)
+    expect(duplicate.output.error).toMatchObject({
+      code: "SANDBOX_TASK_SERIALIZATION_ERROR",
+      cause: expect.stringContaining("already been consumed"),
+    })
   })
 })

@@ -163,6 +163,34 @@ export function withComments(options: ViteHubOptions): ViteHubOptions {
   return options.database === undefined ? { ...options, database: true } : options
 }
 
+/** Analytics turns on the store of its driver: `database`, the default, or `kv`. The store set to `false` fails. */
+export function withAnalytics(options: ViteHubOptions): ViteHubOptions {
+  if (!options.analytics) return options
+  const driver = options.analytics === true ? "database" : options.analytics.driver ?? "database"
+  if (driver !== "database" && driver !== "kv") return options
+  if (options[driver] === false) throw viteHubErrorDiagnostics.VITE_HUB_ANALYTICS_STORE_OFF({ driver })
+  return options[driver] === undefined ? { ...options, [driver]: true } : options
+}
+
+/** Web Push keeps subscriptions and keys in the default Database, so it turns on `database`. `database: false` fails. */
+export function withWebPush(options: ViteHubOptions): ViteHubOptions {
+  if (!options.webPush) return options
+  if (options.database === false) throw viteHubErrorDiagnostics.VITE_HUB_WEB_PUSH_DATABASE_OFF()
+  return options.database === undefined ? { ...options, database: true } : options
+}
+
+/** What `hubWebPush()` needs to know of the app: whether it has Auth, and the `vite-hub` subpaths to import. */
+export function webPushPluginOptions({ auth, env }: ViteHubOptions) {
+  return {
+    auth: Boolean(auth),
+    imports: {
+      database: "vite-hub/web-push/database",
+      env: env === false ? "vite-hub/env/server" : "#vitehub/env/server",
+      runtime: "vite-hub/web-push/runtime",
+    },
+  }
+}
+
 /**
  * Connections store grants and activity in the default Database, so they enable `database` when it is unset.
  * `database: false` with `connections` fails.

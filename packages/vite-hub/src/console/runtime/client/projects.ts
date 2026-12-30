@@ -1,3 +1,5 @@
+import { isLoopbackHostname } from "@vite-hub/internal/loopback"
+
 /** The storage key of the project list. */
 export const consoleProjectsStorageKey = "vitehub-console:projects"
 
@@ -30,8 +32,6 @@ interface StoredProjects {
   projects: ConsoleLinkedProject[]
 }
 
-const loopbackHosts = new Set(["localhost", "127.0.0.1", "[::1]"])
-
 /**
  * Read a project URL that a person typed. It accepts an origin, such as `https://app.example.com`, or an origin and an
  * application mount, such as `https://app.example.com/portal`. A host without a scheme gets `https://`, or `http://` on
@@ -42,7 +42,7 @@ export function normalizeProjectUrl(input: string): { target: ConsoleProjectTarg
   if (!value) return { error: "Enter the URL of the app, such as https://app.example.com." }
   if (/\s/.test(value)) return { error: `“${value}” is not a URL. Enter the URL of the app, such as https://app.example.com.` }
   const host = value.split(/[/?#]/, 1)[0]!.replace(/:\d+$/, "")
-  const withScheme = /^[a-z][a-z\d+.-]*:\/\//i.test(value) ? value : `${loopbackHosts.has(host) ? "http" : "https"}://${value}`
+  const withScheme = /^[a-z][a-z\d+.-]*:\/\//i.test(value) ? value : `${isLoopbackHostname(host) ? "http" : "https"}://${value}`
   let url: URL
   try {
     url = new URL(withScheme)

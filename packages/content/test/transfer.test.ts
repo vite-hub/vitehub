@@ -1,6 +1,5 @@
 import { createHash } from "node:crypto"
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { readFile, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { afterEach, expect, it, vi } from "vitest"
 import { z } from "zod"
@@ -10,45 +9,40 @@ import { setBlobRuntimeConfig } from "@vite-hub/blob/runtime/state"
 import { bindConsoleContentAccess } from "@vite-hub/internal/console"
 import { consoleCallerHeader, createConsoleKeyPair } from "@vite-hub/internal/console-signature"
 import { consoleTeamHeader, createOperationRegistry, operationConfirmationHeader } from "@vite-hub/internal/operations"
-import { registerWorkspace } from "@vite-hub/workspace/test"
 
 import { blobOperations } from "../../blob/src/operations.ts"
 import { operationRpcRequest, operationRpcResponse } from "../../internal/test-utils/operation-rpc.ts"
 import { createFakeGitHub } from "../../workspace/test/fake-github.ts"
-import { runContentCli } from "../src/cli.ts"
 import { documents, singleton } from "../src/collections.ts"
-import { defineContent, image, optional } from "../src/index.ts"
+import { image, optional } from "../src/index.ts"
 import { contentOperations } from "../src/operations.ts"
-import { historyWorkspace } from "./history-workspace.ts"
+import { invokeContentCli } from "./support/cli.ts"
+import { tempDir } from "./support/temp.ts"
+import { createContent, createHistoryWorkspace, registerGitHubWorkspace } from "./support/workspace.ts"
 
-const cleanup: Array<() => Promise<void> | void> = []
 const registry = createOperationRegistry([{ operations: [...contentOperations, ...blobOperations] }])
 const media = ["--media", "default:covers/"]
 const cover = { pathname: "covers/post.png", contentType: "image/png" }
 
-afterEach(async () => {
+afterEach(() => {
   vi.useRealTimers()
   vi.unstubAllGlobals()
   setBlobRuntimeConfig(undefined)
-  for (const dispose of cleanup.splice(0).reverse()) await dispose()
 })
 
 async function app(beforeCall?: (operation: string) => Promise<void>, workspaceName?: string) {
-  const root = await mkdtemp(join(tmpdir(), "vitehub-transfer-"))
-  cleanup.push(() => rm(root, { force: true, recursive: true }))
+  const root = await tempDir("vitehub-transfer-")
   const store = { base: join(root, "blobs"), driver: "fs" } as const
   setBlobRuntimeConfig({ store, stores: { default: store } })
-  const workspace = workspaceName ?? await historyWorkspace(cleanup)
-  const content = defineContent({
+  const workspace = workspaceName ?? await createHistoryWorkspace()
+  const content = createContent({
     authorize: "console",
     workspace,
-    logger: false,
     collections: {
       posts: documents({ path: "posts/**/*.md", fields: { title: z.string(), cover: optional(image()) } }),
       settings: singleton({ path: "settings.json", fields: { name: z.string() } }),
     },
   })
-  cleanup.push(() => content.dispose())
   vi.stubGlobal(Symbol.for("vitehub.content.module"), async () => ({ default: content }))
   const consoleRoute = vi.fn(async () => ({ authorization: "Bearer example", target: "https://console.example.com/p/site", team: "editors" }))
   const sections = ["content", "blob:default"]
@@ -65,16 +59,7 @@ async function app(beforeCall?: (operation: string) => Promise<void>, workspaceN
     }
     return operationRpcResponse(url, await registry.call(operation, input, { app: { access: { mode: "local", sections: "all" }, development: true, user: null, surface: "cli" }, caller: "http" }))
   })
-  const run = async (...args: string[]) => {
-    let stdout = ""
-    let stderr = ""
-    const code = await runContentCli(args, {
-      consoleRoute, cwd: root, env, rootDir: "/app",
-      stderr: { write: chunk => !!(stderr += String(chunk)) },
-      stdout: { write: chunk => !!(stdout += String(chunk)) },
-    }, { fetch })
-    return { code, stderr, stdout }
-  }
+  const run = (...args: string[]) => invokeContentCli(args, { consoleRoute, cwd: root, env, fetch })
   return { consoleRoute, content, env, fetch, sections, workspace, file: join(root, "transfer.json"), posts: content.collection("posts"), run }
 }
 
@@ -113,11 +98,7 @@ it("skips matching published files added or updated on main after the draft bran
   const github = createFakeGitHub()
   vi.stubGlobal("fetch", github.fetch)
   github.commit("main", { "posts/a.md": "---\ntitle: Old\n---\n" })
-  const workspace = `transfer-github-${process.pid}`
-  registerWorkspace(workspace, {
-    store: { driver: "github", repo: "onmax/repo", token: "token", branch: "main", root: "", refs: { published: "main", draft: "vitehub/content" } },
-    rules: { "**": { write: false } },
-  })
+  const workspace = registerGitHubWorkspace({ namePrefix: "transfer-github" })
   const { file, posts, run } = await app(undefined, workspace)
   await posts.save("b", { data: { title: "Pending" } })
   const draft = github.head("vitehub/content")
@@ -253,8 +234,7 @@ it("rejects published files that no longer match the source schema instead of om
   const { content, file, posts, run, workspace } = await app()
   await posts.save("old", { data: { title: "Formerly valid" } })
   await content.publish()
-  const changed = defineContent({ workspace, logger: false, collections: { posts: documents({ path: "posts/**/*.md", fields: { required: z.string() } }) } })
-  cleanup.push(() => changed.dispose())
+  const changed = createContent({ workspace, collections: { posts: documents({ path: "posts/**/*.md", fields: { required: z.string() } }) } })
   vi.stubGlobal(Symbol.for("vitehub.content.module"), async () => ({ default: changed }))
   expect(await run("export", file)).toMatchObject({ code: 1, stderr: expect.stringContaining("posts/old") })
   await expect(readFile(file)).rejects.toMatchObject({ code: "ENOENT" })

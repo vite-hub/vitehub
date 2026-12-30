@@ -1,27 +1,18 @@
-import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises"
+import { mkdir, readFile, symlink } from "node:fs/promises"
 import { dirname, join, resolve } from "node:path"
 
 import { createProgram, flattenDiagnosticMessageText, getPreEmitDiagnostics, ModuleKind, ModuleResolutionKind, ScriptTarget } from "typescript"
-import { afterEach, describe, expect, it } from "vitest"
+import { describe, expect, it } from "vitest"
 
-import { hubDatabase } from "../src/nuxt.ts"
+import { setupNuxtDatabase } from "./support/nuxt.ts"
+import { tempDir, vitestTmpDir, writeProjectFile } from "./support/temp.ts"
 
-const tempDirs: string[] = []
+import type { CompilerOptions } from "typescript"
 
-afterEach(async () => {
-  await Promise.all(tempDirs.splice(0).map(dir => rm(dir, { force: true, recursive: true })))
-})
-
-async function writeModule(file: string, lines: string[]) {
-  await mkdir(dirname(file), { recursive: true })
-  await writeFile(file, [...lines, ""].join("\n"))
-}
+const writeModule = writeProjectFile
 
 async function createApp() {
-  const baseDir = join(import.meta.dirname, "../../../.vitest-tmp")
-  await mkdir(baseDir, { recursive: true })
-  const root = await mkdtemp(join(baseDir, "nuxt-types-"))
-  tempDirs.push(root)
+  const root = await tempDir("nuxt-types-", vitestTmpDir)
   await writeModule(join(root, "nuxt.config.ts"), ["export default {}"])
   await writeModule(join(root, "server/databases/default.ts"), [
     "import { defineDatabase } from '@vite-hub/database'",
@@ -33,6 +24,29 @@ async function createApp() {
   ])
   return root
 }
+
+function nuxtAppOptions(root: string, dev = false) {
+  return { buildDir: join(root, ".nuxt"), dev, rootDir: root, serverDir: join(root, "server"), srcDir: join(root, "app"), vite: {} }
+}
+
+function createTypeProgram(rootNames: string[], extraOptions: CompilerOptions = {}) {
+  return createProgram({
+    options: {
+      module: ModuleKind.ESNext,
+      moduleResolution: ModuleResolutionKind.Bundler,
+      noEmit: true,
+      skipLibCheck: true,
+      strict: true,
+      target: ScriptTarget.ES2022,
+      types: [],
+      ...extraOptions,
+    },
+    rootNames,
+  })
+}
+
+const formatDiagnostics = (program: ReturnType<typeof createProgram>) =>
+  getPreEmitDiagnostics(program).map(diagnostic => flattenDiagnosticMessageText(diagnostic.messageText, "\n"))
 
 const tableChecks = [
   "import type { schema, useDatabase } from '@vite-hub/database'",
@@ -49,37 +63,18 @@ const tableChecks = [
 
 describe("Database types in a Nuxt app", () => {
   it("creates the referenced types file without a Database Definition", async () => {
-    const baseDir = join(import.meta.dirname, "../../../.vitest-tmp")
-    await mkdir(baseDir, { recursive: true })
-    const root = await mkdtemp(join(baseDir, "nuxt-types-empty-"))
-    tempDirs.push(root)
+    const root = await tempDir("nuxt-types-empty-", vitestTmpDir)
     await writeModule(join(root, "nuxt.config.ts"), ["export default {}"])
-    const buildDir = join(root, ".nuxt")
-    const hooks: Array<(config: Record<string, unknown>) => Promise<void> | void> = []
-    await hubDatabase()(undefined, {
-      hook: (name: string, callback: (config: Record<string, unknown>) => Promise<void> | void) => {
-        if (name === "nitro:config") hooks.push(callback)
-      },
-      options: { buildDir, dev: false, rootDir: root, serverDir: join(root, "server"), srcDir: join(root, "app"), vite: {} },
-    })
-    for (const hook of hooks) await hook({ alias: {}, preset: "node" })
+    const nuxt = await setupNuxtDatabase(nuxtAppOptions(root))
+    await nuxt.runNitroConfig({ alias: {}, preset: "node" })
     await expect(readFile(join(root, ".vitehub/types/database.d.ts"), "utf8")).resolves.toContain("interface DatabaseRegistry")
   })
 
   it.each(["node", "vercel", "cloudflare-module"])("types schema tables in server/ and shared/ after nuxt prepare on %s", async (preset) => {
     const root = await createApp()
     const buildDir = join(root, ".nuxt")
-    const options: Record<string, unknown> = { buildDir, dev: false, rootDir: root, serverDir: join(root, "server"), srcDir: join(root, "app"), vite: {} }
-    const hooks: Array<(config: Record<string, unknown>) => Promise<void> | void> = []
-    const prepareTypesHooks: Array<(context: { references: { path: string }[], sharedTsConfig: { include?: string[] }, serverTsConfig: { include?: string[] } }) => void> = []
-    await hubDatabase()(undefined, {
-      hook: (name: string, callback: (config: Record<string, unknown>) => Promise<void> | void) => {
-        if (name === "nitro:config") hooks.push(callback)
-        if (name === "prepare:types") prepareTypesHooks.push(callback as (context: { references: { path: string }[], sharedTsConfig: { include?: string[] }, serverTsConfig: { include?: string[] } }) => void)
-      },
-      options,
-    })
-    for (const hook of hooks) await hook({ alias: {}, preset })
+    const nuxt = await setupNuxtDatabase(nuxtAppOptions(root))
+    await nuxt.runNitroConfig({ alias: {}, preset })
 
     const generatedTypes = join(root, ".vitehub/types/database.d.ts")
     await expect(readFile(generatedTypes, "utf8")).resolves.toContain("interface DatabaseRegistry")
@@ -88,7 +83,7 @@ describe("Database types in a Nuxt app", () => {
       sharedTsConfig: { include?: string[] }
       serverTsConfig: { include?: string[] }
     } = { references: [], sharedTsConfig: {}, serverTsConfig: {} }
-    for (const prepareTypes of prepareTypesHooks) prepareTypes(typeContext)
+    await nuxt.runHook("prepare:types", typeContext)
     expect(typeContext.references.map(reference => reference.path)).toContain(generatedTypes)
     expect(typeContext.sharedTsConfig.include?.map(path => resolve(buildDir, path))).toContain(generatedTypes)
     expect(typeContext.serverTsConfig.include?.map(path => resolve(buildDir, path))).toContain(generatedTypes)
@@ -97,20 +92,8 @@ describe("Database types in a Nuxt app", () => {
     const sharedFile = join(root, "shared/types/note.ts")
     await writeModule(serverFile, tableChecks)
     await writeModule(sharedFile, tableChecks)
-    const program = createProgram({
-      options: {
-        allowImportingTsExtensions: true,
-        module: ModuleKind.ESNext,
-        moduleResolution: ModuleResolutionKind.Bundler,
-        noEmit: true,
-        skipLibCheck: true,
-        strict: true,
-        target: ScriptTarget.ES2022,
-        types: [],
-      },
-      rootNames: [serverFile, sharedFile, generatedTypes],
-    })
-    expect(getPreEmitDiagnostics(program).map(diagnostic => flattenDiagnosticMessageText(diagnostic.messageText, "\n"))).toEqual([])
+    const program = createTypeProgram([serverFile, sharedFile, generatedTypes], { allowImportingTsExtensions: true })
+    expect(formatDiagnostics(program)).toEqual([])
   }, 60_000)
 
   it.each([
@@ -166,64 +149,30 @@ describe("Database types in a Nuxt app", () => {
       await mkdir(dirname(destination), { recursive: true })
       await symlink(join(import.meta.dirname, "../node_modules", pkg), destination)
     }
-    const hooks: Array<(config: Record<string, unknown>) => Promise<void> | void> = []
-    await hubDatabase()(undefined, {
-      hook: (name: string, callback: (config: Record<string, unknown>) => Promise<void> | void) => {
-        if (name === "nitro:config") hooks.push(callback)
-      },
-      options: { buildDir: join(root, ".nuxt"), dev, rootDir: root, serverDir: join(root, "server"), srcDir: join(root, "app"), vite: {} },
-    })
-    for (const hook of hooks) await hook({ alias: {}, preset: "node" })
+    const nuxt = await setupNuxtDatabase(nuxtAppOptions(root, dev))
+    await nuxt.runNitroConfig({ alias: {}, preset: "node" })
 
     const serverFile = join(root, "server/api/client.ts")
     await writeModule(serverFile, [
       "import { db, useDatabase } from '@vite-hub/database'",
       ...checks,
     ])
-    const program = createProgram({
-      options: {
-        module: ModuleKind.ESNext,
-        moduleResolution: ModuleResolutionKind.Bundler,
-        noEmit: true,
-        skipLibCheck: true,
-        strict: true,
-        target: ScriptTarget.ES2022,
-        types: [],
-      },
-      rootNames: [serverFile, join(root, ".vitehub/types/database.d.ts")],
-    })
-    expect(getPreEmitDiagnostics(program).map(diagnostic => flattenDiagnosticMessageText(diagnostic.messageText, "\n"))).toEqual([])
+    const program = createTypeProgram([serverFile, join(root, ".vitehub/types/database.d.ts")])
+    expect(formatDiagnostics(program)).toEqual([])
     const pgDeclarations = program.getSourceFiles().filter(file => /\/node_modules\/@types\/pg\//.test(file.fileName))
     expect(pgDeclarations.length > 0).toBe(packages.includes("pg"))
   }, 60_000)
 
   it("typechecks the generated Cloudflare middleware without @cloudflare/workers-types", async () => {
     const root = await createApp()
-    const hooks: Array<(config: Record<string, unknown>) => Promise<void> | void> = []
-    await hubDatabase({ driver: "cloudflare" })(undefined, {
-      hook: (name: string, callback: (config: Record<string, unknown>) => Promise<void> | void) => {
-        if (name === "nitro:config") hooks.push(callback)
-      },
-      options: { buildDir: join(root, ".nuxt"), dev: false, rootDir: root, serverDir: join(root, "server"), srcDir: join(root, "app"), vite: {} },
-    })
-    for (const hook of hooks) await hook({ alias: {}, preset: "cloudflare-module" })
+    const nuxt = await setupNuxtDatabase(nuxtAppOptions(root), { driver: "cloudflare" })
+    await nuxt.runNitroConfig({ alias: {}, preset: "cloudflare-module" })
 
     const middleware = join(root, ".vitehub/nitro/database/middleware.ts")
     const source = await readFile(middleware, "utf8")
     expect(source).toContain("from 'cloudflare:workers'")
     expect(source).not.toMatch(/from ["']@vite-hub\//)
-    const program = createProgram({
-      options: {
-        module: ModuleKind.ESNext,
-        moduleResolution: ModuleResolutionKind.Bundler,
-        noEmit: true,
-        skipLibCheck: true,
-        strict: true,
-        target: ScriptTarget.ES2022,
-        types: [],
-      },
-      rootNames: [middleware, join(import.meta.dirname, "../../vite-hub/templates/cloudflare-workers.d.ts")],
-    })
-    expect(getPreEmitDiagnostics(program).map(diagnostic => flattenDiagnosticMessageText(diagnostic.messageText, "\n"))).toEqual([])
+    const program = createTypeProgram([middleware, join(import.meta.dirname, "../../vite-hub/templates/cloudflare-workers.d.ts")])
+    expect(formatDiagnostics(program)).toEqual([])
   }, 60_000)
 })

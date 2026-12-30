@@ -1,4 +1,5 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished } from "vitest";
+import { computed, ref } from "vue";
 import { createClient } from "@libsql/client";
 import { drizzle } from "drizzle-orm/libsql";
 import { drizzle as drizzleD1 } from "drizzle-orm/d1";
@@ -35,12 +36,21 @@ const posts = sqliteTable("posts", {
   title: text("title").notNull(),
 });
 const schema = { posts, users };
-const clients: Array<ReturnType<typeof createClient>> = [];
 
+function memoryClient() {
+  const client = createClient({ url: "file::memory:" });
+  onTestFinished(() => client.close());
+  return client;
+}
+
+async function d1Database() {
+  const worker = new Miniflare({ d1Databases: ["DB"], modules: true, script: "export default {}" });
+  onTestFinished(() => worker.dispose());
+  return drizzleD1(await worker.getD1Database("DB"));
+}
 
 async function database(name = "default") {
-  const client = createClient({ url: "file::memory:" });
-  clients.push(client);
+  const client = memoryClient();
   const db = drizzle({ client });
   await client.execute(
     "create table users (id integer primary key autoincrement, email text not null unique, full_name text)",
@@ -58,7 +68,6 @@ async function database(name = "default") {
 }
 
 afterEach(() => {
-  for (const client of clients.splice(0)) client.close();
   delete consoleState().database;
   delete consoleState().sections;
   delete consoleState().navigationSections;
@@ -70,35 +79,56 @@ beforeEach(async () => {
 
 describe("Console database inspection", () => {
   it.each(["sqlite", "d1"])("orders tied rows by an unshadowed rowid on %s", async (driver) => {
-    const worker = driver === "d1" ? new Miniflare({ d1Databases: ["DB"], modules: true, script: "export default {}" }) : undefined;
-    try {
-      const client = worker ? undefined : createClient({ url: "file::memory:" });
-      if (client) clients.push(client);
-      const db = worker ? drizzleD1(await worker.getD1Database("DB")) : drizzle({ client: client! });
-      const tickets = sqliteTable("tickets", { rowid: text("ROWID"), id: integer("id"), key: text("key").primaryKey() });
-      await db.run(sql`create table tickets (ROWID text, id integer, key text primary key)`);
-      await db.run(sql`insert into tickets (ROWID, id) values ('same', 3), ('same', 1), ('same', 2)`);
-      installConsoleDatabase("/project", { default: { db, schema: { tickets } } }, ["default"]);
-      const ids = [];
-      for (let offset = 0; offset < 3; offset++) {
-        const page = await browseConsoleDatabase({ direction: "desc", limit: 1, offset, sort: "rowid", table: "tickets" });
-        ids.push(page.rows[0]?.id?.value);
-      }
-      expect(ids).toEqual(["2", "1", "3"]);
-    } finally {
-      await worker?.dispose();
+    const db = driver === "d1" ? await d1Database() : drizzle({ client: memoryClient() });
+    const tickets = sqliteTable("tickets", { rowid: text("ROWID"), id: integer("id"), key: text("key").primaryKey() });
+    await db.run(sql`create table tickets (ROWID text, id integer, key text primary key)`);
+    await db.run(sql`insert into tickets (ROWID, id) values ('same', 3), ('same', 1), ('same', 2)`);
+    installConsoleDatabase("/project", { default: { db, schema: { tickets } } }, ["default"]);
+    const ids = [];
+    for (let offset = 0; offset < 3; offset++) {
+      const page = await browseConsoleDatabase({ direction: "desc", limit: 1, offset, sort: "rowid", table: "tickets" });
+      ids.push(page.rows[0]?.id?.value);
     }
+    expect(ids).toEqual(["2", "1", "3"]);
   });
 
   it("keeps primary key order on a SQLite table without rowid", async () => {
-    const client = createClient({ url: "file::memory:" });
-    clients.push(client);
+    const client = memoryClient();
     const tickets = sqliteTable("tickets", { status: text("status"), id: integer("id").primaryKey() });
     await client.execute("create table tickets (status text, id integer primary key) without rowid");
     await client.execute("insert into tickets values ('open', 3), ('open', 1), ('open', 2)");
     installConsoleDatabase("/project", { default: { db: drizzle({ client }), schema: { tickets } } }, ["default"]);
     const page = await browseConsoleDatabase({ limit: 2, sort: "status", table: "tickets" });
     expect(page.rows.map(row => row.id?.value)).toEqual(["1", "2"]);
+  });
+
+  it("skips PRAGMA tie-breaker queries on a SQLite table with an integer primary key", async () => {
+    const rawClient = memoryClient();
+    await rawClient.execute("create table users (id integer primary key autoincrement, email text not null unique, full_name text)");
+    let queries = 0;
+    const countedClient = new Proxy(rawClient, {
+      get(target, prop) {
+        const value = Reflect.get(target, prop, target);
+        if ((prop === "execute" || prop === "batch") && typeof value === "function") {
+          return (...args: unknown[]) => {
+            queries++;
+            return Reflect.apply(value, target, args);
+          };
+        }
+        return typeof value === "function" ? value.bind(target) : value;
+      },
+    });
+    const db = drizzle({ client: countedClient });
+    await db.insert(users).values([
+      { email: "ada@example.com", name: "Ada" },
+      { email: "grace@example.com", name: "Grace" },
+    ]);
+    installConsoleDatabase("/project", { default: { db, schema: { users } } }, ["default"]);
+
+    queries = 0;
+    const page = await browseConsoleDatabase({ table: "users" });
+    expect(page.total).toBe(2);
+    expect(queries).toBe(2);
   });
 
   it("serves local table and row operations with Setup-only navigation", async () => {
@@ -172,8 +202,7 @@ describe("Console database inspection", () => {
       uniqueIndex("active_alias_unique").on(table.activeAlias).where(sql`${table.activeAlias} <> 'shared'`),
       uniqueIndex("expression_unique").on(sql`lower(${table.expression})`),
     ]);
-    const client = createClient({ url: "file::memory:" });
-    clients.push(client);
+    const client = memoryClient();
     const schema = { accounts };
     installConsoleDatabase("/project", { default: { db: drizzle({ client }), schema } }, ["default"]);
 
@@ -209,8 +238,7 @@ describe("Console database inspection", () => {
   });
 
   it("names the missing migration when a declared table is not in the database", async () => {
-    const client = createClient({ url: "file::memory:" });
-    clients.push(client);
+    const client = memoryClient();
     installConsoleDatabase("/project", { default: { db: drizzle({ client }), schema } }, ["default"]);
 
     await expect(browseConsoleDatabase({})).resolves.toMatchObject({ tables: expect.arrayContaining([expect.objectContaining({ name: "users" })]) });
@@ -223,24 +251,17 @@ describe("Console database inspection", () => {
   });
 
   it("points native D1 at Wrangler migrations for the binding", async () => {
-    const worker = new Miniflare({ d1Databases: ["DB"], modules: true, script: "export default {}" });
-    try {
-      const db = drizzleD1(await worker.getD1Database("DB"));
-      installConsoleDatabase("/project", { default: { db, schema } }, ["default"]);
+    installConsoleDatabase("/project", { default: { db: await d1Database(), schema } }, ["default"]);
 
-      await expect(browseConsoleDatabase({ table: "users" })).rejects.toMatchObject({
-        code: "DATABASE_TABLE_MISSING",
-        fix: expect.stringMatching(/wrangler d1 migrations apply <binding> --local.*wrangler d1 migrations apply <binding> --remote/u),
-        status: 409,
-      });
-    } finally {
-      await worker.dispose();
-    }
+    await expect(browseConsoleDatabase({ table: "users" })).rejects.toMatchObject({
+      code: "DATABASE_TABLE_MISSING",
+      fix: expect.stringMatching(/wrangler d1 migrations apply <binding> --local.*wrangler d1 migrations apply <binding> --remote/u),
+      status: 409,
+    });
   });
 
   it("preserves missing-column errors when the column name contains 'no such table'", async () => {
-    const client = createClient({ url: "file::memory:" });
-    clients.push(client);
+    const client = memoryClient();
     await client.execute("create table notes (id integer)");
     const notes = sqliteTable("notes", { id: integer().primaryKey(), missing: integer("no such table") });
     installConsoleDatabase("/project", { default: { db: drizzle({ client }), schema: { notes } } }, ["default"]);
@@ -358,6 +379,21 @@ describe("Console database inspection", () => {
         }
       }
     }
+  });
+
+  it("routes to the first matching table as the schema changes", () => {
+    const columns = [{ key: "id", name: "id", type: "text", nullable: false, primary: true, unique: true }];
+    const first = { name: "users", columns, position: { x: 80, y: 80 } };
+    const second = { ...first, position: { x: 80, y: 300 } };
+    const posts = { ...first, name: "posts", position: { x: 400, y: 80 } };
+    const tables = ref([first, second, posts]);
+    const relationships = [{ from: { table: "posts", column: "id" }, to: { table: "users", column: "id" } }];
+    const lines = computed(() => consoleSchemaLines(tables.value, relationships));
+    expect(lines.value).toEqual(consoleSchemaLines([first, posts], relationships));
+    tables.value[0]!.name = "authors";
+    expect(lines.value).toEqual(consoleSchemaLines([second, posts], relationships));
+    tables.value.splice(1, 1);
+    expect(lines.value).toEqual([]);
   });
 
   it("keeps distinct gutter and top lanes when many relationships leave one card", () => {

@@ -1,21 +1,14 @@
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
-import { dirname, resolve } from "node:path"
+import { resolve } from "node:path"
 
-import { afterEach, beforeEach, describe, expect, it } from "vitest"
+import { beforeEach, describe, expect, it } from "vitest"
 
 import { noWorkspaceVersions } from "../src/runnable/build.ts"
 import { buildPlaygroundTemplates, snapshotSources } from "../src/runnable/playground.ts"
 import { dependencyKey } from "../src/runnable/steps.ts"
+import { tempDir, writeFiles } from "./support/temp.ts"
 
 let dir: string
-beforeEach(async () => { dir = await mkdtemp(resolve(tmpdir(), "runnable-playground-")) })
-afterEach(() => rm(dir, { recursive: true, force: true }))
-
-async function write(path: string, contents: string) {
-  await mkdir(dirname(resolve(dir, path)), { recursive: true })
-  await writeFile(resolve(dir, path), contents)
-}
+beforeEach(async () => { dir = await tempDir("runnable-playground-") })
 
 const lessons = [{ slug: "first-kv", page: "/docs/kv", fixture: "kv" }]
 const examples = [
@@ -23,13 +16,13 @@ const examples = [
   { id: "blob", label: "Blob", description: "Store a file.", fixture: "blob", open: "server/api/blob.get.ts", preview: "/api/blob" },
 ]
 
-async function fixtures() {
-  await write("fixtures/kv/package.json", JSON.stringify({ name: "kv", dependencies: { "vite-hub": "^1.0.0", "@vite-hub/kv": "^1.0.0" } }))
-  await write("fixtures/kv-example/package.json", JSON.stringify({ name: "kv-example", scripts: { dev: "vite" }, dependencies: { "@vite-hub/kv": "^1.0.0", "vite-hub": "^1.0.0" } }))
-  await write("fixtures/kv-example/server/api/kv.get.ts", "export default () => 1\n")
-  await write("fixtures/blob/package.json", JSON.stringify({ name: "blob", dependencies: { "vite-hub": "^1.0.0", "@vite-hub/blob": "^1.0.0" } }))
-  await write("fixtures/blob/server/api/blob.get.ts", "export default () => 2\n")
-}
+const fixtures = () => writeFiles(dir, {
+  "fixtures/kv/package.json": JSON.stringify({ name: "kv", dependencies: { "vite-hub": "^1.0.0", "@vite-hub/kv": "^1.0.0" } }),
+  "fixtures/kv-example/package.json": JSON.stringify({ name: "kv-example", scripts: { dev: "vite" }, dependencies: { "@vite-hub/kv": "^1.0.0", "vite-hub": "^1.0.0" } }),
+  "fixtures/kv-example/server/api/kv.get.ts": "export default () => 1\n",
+  "fixtures/blob/package.json": JSON.stringify({ name: "blob", dependencies: { "vite-hub": "^1.0.0", "@vite-hub/blob": "^1.0.0" } }),
+  "fixtures/blob/server/api/blob.get.ts": "export default () => 2\n",
+})
 
 describe("playground examples", () => {
   it("reads each example from its fixture and shares the snapshot of a lesson with the same dependencies", async () => {

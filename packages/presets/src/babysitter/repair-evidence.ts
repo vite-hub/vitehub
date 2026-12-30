@@ -17,3 +17,16 @@ export function changedEvidence(before: Snapshot, after: Snapshot): string[] {
   }
   return changes.length > 20 ? [...changes.slice(0, 20), `+${changes.length - 20} more`] : changes;
 }
+
+export function carryWorkerResolutions(claimed: Snapshot["threads"], current: Snapshot["threads"] | undefined): Snapshot["threads"] {
+  const latest = new Map<string, Snapshot["threads"][number]>();
+  for (const thread of current ?? []) {
+    const id = String(thread.node_id ?? thread.id);
+    if (!latest.has(id)) latest.set(id, thread);
+  }
+  return claimed.map(thread => {
+    const match = latest.get(String(thread.node_id ?? thread.id));
+    return match?.resolutionSource === "worker" && match.isResolved === true
+      ? { ...thread, isResolved: true, resolutionSource: match.resolutionSource, resolutionObservedAt: match.resolutionObservedAt } : thread;
+  });
+}

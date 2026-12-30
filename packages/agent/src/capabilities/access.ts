@@ -1031,13 +1031,13 @@ async function sourceRequestVisible(
     return false
   }
 
-  const { workspaceSourceRequestMatches } = await loadWorkspaceAccessRuntime()
-  for (const entry of entries) {
-    if (entry.type !== "file" || !entry.path.endsWith(".json")) continue
-    const descriptor = await readSourceRequestDescriptor(fs, entry.path)
-    if (descriptor && workspaceSourceRequestMatches(descriptor, input)) return true
-  }
-  return false
+  const jsonEntries = entries.filter(entry => entry.type === "file" && entry.path.endsWith(".json"))
+  if (!jsonEntries.length) return false
+  const [{ workspaceSourceRequestMatches }, descriptors] = await Promise.all([
+    loadWorkspaceAccessRuntime(),
+    Promise.all(jsonEntries.map(entry => readSourceRequestDescriptor(fs, entry.path))),
+  ])
+  return descriptors.some(descriptor => Boolean(descriptor && workspaceSourceRequestMatches(descriptor, input)))
 }
 
 async function readSourceRequestDescriptor(

@@ -6,6 +6,7 @@ import type { ConsoleTrashItem } from "../src/console/runtime/client/account"
 import { startConsoleProjects } from "../src/console/runtime/client/project-session"
 import { memoryProjectStorage } from "../src/console/runtime/client/projects"
 import Trash from "../src/console/runtime/components/console-account-trash.vue"
+import { stubOperationFetch } from "./support/operation-rpc.ts"
 
 const navigate = vi.fn()
 const { account } = startConsoleProjects({ base: "", home: "/", mode: "account", navigate, pageOrigin: "https://console.example.com", storage: memoryProjectStorage() })
@@ -20,7 +21,7 @@ enableAutoUnmount(afterEach)
 
 beforeEach(() => {
   items = [...trash]
-  vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+  stubOperationFetch(async (url: string, init: RequestInit) => {
     const operation = decodeURIComponent(url.slice("/api/operations/".length))
     sent.push({ operation, input: JSON.parse(String(init.body)) })
     if (operation !== "trash.list") return Response.json({ ok: true, output: {} })

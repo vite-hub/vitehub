@@ -48,6 +48,62 @@ function appliesTo(entry: RouteRuleEntry, method: string): boolean {
   return !entry.method || entry.method === method || (method === "HEAD" && entry.method === "GET")
 }
 
+const noDefaultCachingFinders = new WeakSet<(...args: never[]) => unknown>()
+
+/** Whether `finder` has any rule enabling one of `cachingRuleNames`. */
+export function hasCachingRouteRules(finder: (guarded: string, query?: CachingRouteRuleQuery) => CachingRouteRule | undefined): boolean {
+  return !noDefaultCachingFinders.has(finder)
+}
+
+interface CachingRuleCandidate {
+  entry: RouteRuleEntry
+  order: number
+  offs: readonly RouteRuleEntry[]
+  subsetOffs?: readonly RouteRuleEntry[] | false
+}
+
+interface CandidateBucket {
+  all: readonly CachingRuleCandidate[]
+  byFirstSegment: ReadonlyMap<string, readonly CachingRuleCandidate[]>
+  wildcards: readonly CachingRuleCandidate[]
+}
+
+const dynamicSegmentPattern = /[\\:*?+()[\]{}|^$]/
+
+function mayHaveDotSegments(pattern: string): boolean {
+  return pattern.includes("/.") || pattern.includes("/%")
+}
+
+/** Returns the literal first path segment when a rou3 pattern can only match paths starting with it. */
+export function staticFirstSegment(pattern: string): string | undefined {
+  if (!pattern.startsWith("/") || mayHaveDotSegments(pattern)) return undefined
+  const slash = pattern.indexOf("/", 1)
+  const segment = slash === -1 ? pattern.slice(1) : pattern.slice(1, slash)
+  if (!segment || dynamicSegmentPattern.test(segment)) return undefined
+  return segment
+}
+
+/** Returns true when two rou3 patterns diverge on a literal leading segment before any dynamic syntax. */
+export function staticPrefixDisjoint(left: string, right: string): boolean {
+  if (!left.startsWith("/") || !right.startsWith("/") || mayHaveDotSegments(left) || mayHaveDotSegments(right)) return false
+  let leftStart = 1
+  let rightStart = 1
+  while (leftStart < left.length && rightStart < right.length) {
+    const leftSlash = left.indexOf("/", leftStart)
+    const rightSlash = right.indexOf("/", rightStart)
+    const leftEnd = leftSlash === -1 ? left.length : leftSlash
+    const rightEnd = rightSlash === -1 ? right.length : rightSlash
+    const leftSeg = left.slice(leftStart, leftEnd)
+    const rightSeg = right.slice(rightStart, rightEnd)
+    if (!leftSeg || !rightSeg || dynamicSegmentPattern.test(leftSeg) || dynamicSegmentPattern.test(rightSeg)) return false
+    if (leftSeg !== rightSeg) return true
+    if (leftSlash === -1 || rightSlash === -1) return false
+    leftStart = leftSlash + 1
+    rightStart = rightSlash + 1
+  }
+  return false
+}
+
 /**
  * Reads the route rules that Nitro serves and returns a function that finds a route rule that caches or prerenders a
  * guarded rou3 pattern. `toPattern` maps the path of a rule key to the rou3 pattern that the guard pattern is compared
@@ -60,30 +116,196 @@ function appliesTo(entry: RouteRuleEntry, method: string): boolean {
  * its router is not case sensitive.
  */
 export async function createCachingRouteRuleFinder(routeRules: RouteRules, toPattern: (path: string) => string = path => path): Promise<(guarded: string, query?: CachingRouteRuleQuery) => CachingRouteRule | undefined> {
-  const [{ normalizeRouteRules }, { compareRoutes, routesOverlap }] = await Promise.all([import("h3/rules"), import("rou3")])
+  if (!Object.keys(routeRules).length) {
+    const noop = () => undefined
+    noDefaultCachingFinders.add(noop)
+    return noop
+  }
+  const { normalizeRouteRules } = await import("h3/rules")
   const entries: RouteRuleEntry[] = Object.entries(normalizeRouteRules(routeRules)).map(([key, rules]) => {
     const [, method = "", path = key] = /^([A-Z]+) (\/.*)$/.exec(key) ?? []
     return { key, method, pattern: toPattern(path), rules }
   })
+  const enabledRuleNames = new Set<string>()
+  for (const entry of entries) {
+    for (const [name, value] of Object.entries(entry.rules)) {
+      if (value !== undefined && value !== false) enabledRuleNames.add(name)
+    }
+  }
+  if (!enabledRuleNames.size) {
+    const noop = () => undefined
+    noDefaultCachingFinders.add(noop)
+    return noop
+  }
 
-  return (guarded: string, { methods = cachedMethods, names = cachingRuleNames, exempt }: CachingRouteRuleQuery = {}) => {
-    for (const method of methods) {
-      const applied = entries.filter(entry => appliesTo(entry, method))
-      for (const name of names) {
-        const turnsOff = (entry: RouteRuleEntry, off: RouteRuleEntry): boolean => {
-          if (off.rules[name] !== false) return false
-          const relation = compareRoutes(off.pattern, entry.pattern)
-          if (relation === "equal") return methodOrder.indexOf(off.method) > methodOrder.indexOf(entry.method)
-          return relation === "subset" && ["equal", "superset"].includes(compareRoutes(off.pattern, guarded))
+  const hasDefaultCaching = cachingRuleNames.some(name => enabledRuleNames.has(name))
+  const { compareRoutes, routesOverlap } = await import("rou3")
+  const compareCache = new Map<string, ReturnType<typeof compareRoutes>>()
+  const overlapCache = new Map<string, boolean>()
+
+  const memoCompare = (left: string, right: string) => {
+    if (left === right) return "equal"
+    if (staticPrefixDisjoint(left, right)) return "disjoint"
+    const key = `${left}\0${right}`
+    let relation = compareCache.get(key)
+    if (relation === undefined) {
+      relation = compareRoutes(left, right)
+      compareCache.set(key, relation)
+    }
+    return relation
+  }
+
+  const memoOverlap = (left: string, right: string) => {
+    if (left === right) return true
+    if (staticPrefixDisjoint(left, right)) return false
+    const key = left <= right ? `${left}\0${right}` : `${right}\0${left}`
+    let overlaps = overlapCache.get(key)
+    if (overlaps === undefined) {
+      overlaps = routesOverlap(left, right)
+      overlapCache.set(key, overlaps)
+    }
+    return overlaps
+  }
+
+  const covers = (pattern: string, target: string) => {
+    const relation = memoCompare(pattern, target)
+    return relation === "equal" || relation === "superset"
+  }
+
+  const appliedByMethod = new Map<string, RouteRuleEntry[]>()
+  const cachingByMethodAndName = new Map<string, Map<string, CandidateBucket>>()
+  const offByMethodAndName = new Map<string, Map<string, readonly RouteRuleEntry[]>>()
+
+  const getApplied = (method: string): RouteRuleEntry[] => {
+    let applied = appliedByMethod.get(method)
+    if (!applied) {
+      applied = entries.filter(entry => appliesTo(entry, method))
+      appliedByMethod.set(method, applied)
+    }
+    return applied
+  }
+
+  const getOffEntries = (method: string, name: string, applied: readonly RouteRuleEntry[]): readonly RouteRuleEntry[] => {
+    let byName = offByMethodAndName.get(method)
+    if (!byName) offByMethodAndName.set(method, byName = new Map())
+    let offs = byName.get(name)
+    if (!offs) {
+      offs = applied.filter(entry => entry.rules[name] === false)
+      byName.set(name, offs)
+    }
+    return offs
+  }
+
+  const getBucket = (method: string, name: string, applied: readonly RouteRuleEntry[]): CandidateBucket => {
+    let byName = cachingByMethodAndName.get(method)
+    if (!byName) cachingByMethodAndName.set(method, byName = new Map())
+    let bucket = byName.get(name)
+    if (!bucket) {
+      const offs = getOffEntries(method, name, applied)
+      const all: CachingRuleCandidate[] = []
+      const byFirstSegment = new Map<string, CachingRuleCandidate[]>()
+      const wildcards: CachingRuleCandidate[] = []
+      for (const entry of applied) {
+        const value = entry.rules[name]
+        if (value === undefined || value === false) continue
+        const candidate: CachingRuleCandidate = { entry, order: all.length, offs }
+        all.push(candidate)
+        const segment = staticFirstSegment(entry.pattern)
+        if (segment) {
+          let list = byFirstSegment.get(segment)
+          if (!list) byFirstSegment.set(segment, list = [])
+          list.push(candidate)
         }
-        for (const entry of applied) {
-          const value = entry.rules[name]
-          if (value === undefined || value === false || !routesOverlap(guarded, entry.pattern)) continue
-          if (applied.some(off => turnsOff(entry, off)) || exempt?.(entry, applied, name)) continue
-          return { key: entry.key, name, method }
+        else {
+          wildcards.push(candidate)
+        }
+      }
+      bucket = { all, byFirstSegment, wildcards }
+      byName.set(name, bucket)
+    }
+    return bucket
+  }
+
+  const disablingRules = ({ entry, offs }: CachingRuleCandidate) => {
+    const subsets: RouteRuleEntry[] = []
+    for (const off of offs) {
+      const relation = memoCompare(off.pattern, entry.pattern)
+      if (relation === "equal" && methodOrder.indexOf(off.method) > methodOrder.indexOf(entry.method)) return false
+      if (relation === "subset") subsets.push(off)
+    }
+    return subsets
+  }
+
+  const matchesCandidate = (
+    guarded: string,
+    candidate: CachingRuleCandidate,
+    applied: readonly RouteRuleEntry[],
+    name: string,
+    exempt: CachingRouteRuleQuery["exempt"],
+  ): boolean => {
+    if (!memoOverlap(guarded, candidate.entry.pattern)) return false
+    candidate.subsetOffs ??= disablingRules(candidate)
+    if (candidate.subsetOffs === false || candidate.subsetOffs.some(off => covers(off.pattern, guarded)) || exempt?.(candidate.entry, applied, name)) return false
+    return true
+  }
+
+  const finder = (guarded: string, { methods = cachedMethods, names = cachingRuleNames, exempt }: CachingRouteRuleQuery = {}): CachingRouteRule | undefined => {
+    const guardedSegment = staticFirstSegment(guarded)
+    for (const method of methods) {
+      const applied = getApplied(method)
+      for (const name of names) {
+        if (!enabledRuleNames.has(name)) continue
+        const bucket = getBucket(method, name, applied)
+        if (!bucket.all.length) continue
+        if (!guardedSegment) {
+          for (const candidate of bucket.all) {
+            if (matchesCandidate(guarded, candidate, applied, name, exempt)) return { key: candidate.entry.key, name, method }
+          }
+          continue
+        }
+        const specific = bucket.byFirstSegment.get(guardedSegment)
+        const wildcards = bucket.wildcards
+        if (!wildcards.length) {
+          if (!specific) continue
+          for (const candidate of specific) {
+            if (matchesCandidate(guarded, candidate, applied, name, exempt)) return { key: candidate.entry.key, name, method }
+          }
+          continue
+        }
+        if (!specific) {
+          for (const candidate of wildcards) {
+            if (matchesCandidate(guarded, candidate, applied, name, exempt)) return { key: candidate.entry.key, name, method }
+          }
+          continue
+        }
+        let i = 0
+        let j = 0
+        while (i < specific.length && j < wildcards.length) {
+          const candidate = specific[i]!.order < wildcards[j]!.order ? specific[i++]! : wildcards[j++]!
+          if (matchesCandidate(guarded, candidate, applied, name, exempt)) return { key: candidate.entry.key, name, method }
+        }
+        while (i < specific.length) {
+          const candidate = specific[i++]!
+          if (matchesCandidate(guarded, candidate, applied, name, exempt)) return { key: candidate.entry.key, name, method }
+        }
+        while (j < wildcards.length) {
+          const candidate = wildcards[j++]!
+          if (matchesCandidate(guarded, candidate, applied, name, exempt)) return { key: candidate.entry.key, name, method }
         }
       }
     }
     return undefined
   }
+
+  if (!hasDefaultCaching) {
+    const fastFinder = (guarded: string, query?: CachingRouteRuleQuery): CachingRouteRule | undefined => {
+      const names = query?.names
+      if (!names || names.every(name => !enabledRuleNames.has(name))) return undefined
+      return finder(guarded, query)
+    }
+    noDefaultCachingFinders.add(fastFinder)
+    return fastFinder
+  }
+
+  return finder
 }

@@ -3,16 +3,12 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { defineAuth } from "../src/definition.ts"
 import { resolveAuthOptions } from "../src/runtime-options.ts"
+import { signUpRequest } from "./support/http.ts"
 
 const origin = "https://app.example.com"
-const body = { email: "ada@example.com", name: "Ada", password: "correct-horse-battery-staple" }
 
 async function signUpCookies(definition: ReturnType<typeof defineAuth>): Promise<string[]> {
-  const request = new Request(`${origin}/api/auth/sign-up/email`, {
-    method: "POST",
-    headers: { "content-type": "application/json", origin },
-    body: JSON.stringify(body),
-  })
+  const request = signUpRequest(origin, { password: "correct-horse-battery-staple" })
   const auth = betterAuth(resolveAuthOptions(definition, { request: request.clone() }).providerOptions)
   const response = await auth.handler(request)
   expect(response.status).toBe(200)

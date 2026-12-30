@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import "../core/vitehub.css";
 import "./drop-field.css";
-import { createDropField, type DropField } from "@vite-hub/ui/motion";
+import { createDropField, type DropField } from "@vite-hub/ui/motion/core";
 import { onBeforeUnmount, onMounted, ref, useTemplateRef } from "vue";
 import type { DropFieldEmits, DropFieldProps, DropFieldSlots } from "./types.ts";
 

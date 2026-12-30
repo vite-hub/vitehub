@@ -1,6 +1,6 @@
 import { defineDriverCapabilities } from "@vite-hub/runtime/capabilities"
 
-import { cloudflareFlags, cloudflareReasons, containerFlags, containerReasons, trustedHostFlags, trustedHostReasons, vercelFlags, vercelReasons } from "./internal/driver-capabilities.ts"
+import { cloudflareFlags, cloudflareReasons, containerFlags, containerReasons, hostProcessFlags, trustedHostFlags, trustedHostReasons, vercelFlags, vercelReasons } from "./internal/driver-capabilities.ts"
 
 /**
  * What one Sandbox driver can do. Read it from `useSandbox().capabilities` before you call an operation that a driver
@@ -50,24 +50,7 @@ export const cloudflareCapabilities: SandboxCapabilities = defineDriverCapabilit
 
 export const vercelCapabilities: SandboxCapabilities = defineDriverCapabilities("vercel", vercelFlags, vercelReasons)
 
-export const crabboxCapabilities: SandboxCapabilities = defineDriverCapabilities("crabbox", {
-  execStdin: false,
-  spawn: true,
-  ports: true,
-  rename: true,
-  hostCwd: true,
-  homeState: true,
-  resources: false,
-  networkPolicy: false,
-  credentials: false,
-  fetch: true,
-  status: true,
-  extend: false,
-  networkPolicyUpdate: false,
-  pty: false,
-  resume: false,
-  snapshot: false,
-}, {
+export const crabboxCapabilities: SandboxCapabilities = defineDriverCapabilities("crabbox", { execStdin: false, ...hostProcessFlags }, {
   resources: "Crabbox runs on a machine that you own, with the CPU and memory of that machine.",
   execStdin: "Crabbox runs each command over SSH with a closed input.",
   networkPolicy: "Crabbox runs on a machine that you own, with the network of that machine.",

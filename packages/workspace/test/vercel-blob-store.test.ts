@@ -7,6 +7,7 @@ import type { WritableWorkspaceFacade } from "../src/core/use.ts"
 import { checkGlobCwd, seedGlobCwdStore } from "./glob-cwd-checks.ts"
 import { copyWorkspacePath } from "../src/fs-ops.ts"
 import { createVercelBlobWorkspaceStore } from "../src/providers/vercel/blob-store.ts"
+import { replaceStorePath } from "../src/storage/replacement.ts"
 import { createWorkspace } from "../src/core/workspace.ts"
 import { isVitehubOwnedPath } from "@vite-hub/internal/owned-paths"
 
@@ -586,6 +587,73 @@ describe("Vercel Blob workspace store", () => {
     expect(keys).toContain("_vitehub/workspaces/docs/files/readme.md")
     expect(keys.length).toBeGreaterThan(2)
     expect(keys.every(key => key.startsWith("_vitehub/workspaces/docs/") && isVitehubOwnedPath(key))).toBe(true)
+  })
+
+  it("stats a directory with one limit-1 list call and zero child attribute downloads", async () => {
+    process.env.BLOB_READ_WRITE_TOKEN = "token"
+    const store = createVercelBlobWorkspaceStore({ driver: "vercel", token: "token" }, "docs")
+    for (let index = 0; index < 25; index++) {
+      const path = `guides/page-${index}.md`
+      await store.writeFile(path, { path, content: `page ${index}`, metadata: { index } })
+    }
+    blobMock.get.mockClear()
+    blobMock.list.mockClear()
+    blobMock.head.mockClear()
+
+    await expect(store.stat("guides")).resolves.toEqual({ path: "guides", type: "directory" })
+    expect(blobMock.get).toHaveBeenCalledTimes(1)
+    expect(blobMock.list).toHaveBeenCalledTimes(1)
+    expect(blobMock.list).toHaveBeenCalledWith(expect.objectContaining({
+      limit: 1,
+      prefix: "_vitehub/workspaces/docs/files/guides/",
+    }))
+    expect(blobMock.head).not.toHaveBeenCalled()
+
+    blobMock.get.mockClear()
+    blobMock.list.mockClear()
+    await expect(store.stat("missing-dir")).resolves.toBeUndefined()
+    expect(blobMock.get).toHaveBeenCalledTimes(1)
+    expect(blobMock.list).toHaveBeenCalledTimes(1)
+    expect(blobMock.list).toHaveBeenCalledWith(expect.objectContaining({
+      limit: 1,
+      prefix: "_vitehub/workspaces/docs/files/missing-dir/",
+    }))
+  })
+
+  it("replaces a directory tree with bounded concurrency and rolls back cleanly on failure", async () => {
+    process.env.BLOB_READ_WRITE_TOKEN = "token"
+    const store = createVercelBlobWorkspaceStore({ driver: "vercel", token: "token" }, "docs")
+    for (let index = 0; index < 12; index++) {
+      await store.writeFile(`tree/old-${index}.md`, { path: `tree/old-${index}.md`, content: `old-${index}` })
+    }
+    const del = blobMock.del.getMockImplementation()!
+    let activeDeletes = 0
+    let maxActiveDeletes = 0
+    blobMock.del.mockImplementation(async (...args) => {
+      activeDeletes++
+      maxActiveDeletes = Math.max(maxActiveDeletes, activeDeletes)
+      try {
+        await new Promise(resolve => setTimeout(resolve, 2))
+        return await del(...args)
+      }
+      finally {
+        activeDeletes--
+      }
+    })
+    try {
+      const incoming = Array.from({ length: 12 }, (_, index) => ({
+        path: `tree/new-${index}.md`,
+        content: `new-${index}`,
+      }))
+      await store[replaceStorePath]!({ directories: [], files: incoming, path: "tree", removeTree: true })
+      expect(maxActiveDeletes).toBeGreaterThan(1)
+      expect(maxActiveDeletes).toBeLessThanOrEqual(16)
+      await expect(store.readFile("tree/old-0.md")).resolves.toBeUndefined()
+      await expect(store.readFile("tree/new-11.md")).resolves.toMatchObject({ content: new TextEncoder().encode("new-11") })
+    }
+    finally {
+      blobMock.del.mockImplementation(del)
+    }
   })
 
   it.each(["", "/handbook", "handbook/", "../handbook", "hand//book", "hand.book", ".vitehub/workspaces"])("rejects prefix %j", async (prefix) => {
