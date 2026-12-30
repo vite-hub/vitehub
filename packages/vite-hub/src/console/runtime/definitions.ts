@@ -148,6 +148,8 @@ export interface ConsoleDocumentCollection {
   kind?: "documents" | "singleton"
   /** The id of the one document when `kind` is `singleton`. */
   document?: string
+  /** A singleton can have a page URL that depends on its fields. */
+  routable?: boolean
   /** The page of a singleton with a fixed `url`, such as `/about`. The sidebar lists these singletons as pages. */
   url?: string
   /** `json` and `yaml` documents have fields only, without a Markdown body. */
@@ -523,6 +525,7 @@ export function parseConsoleDocumentCollections(value: unknown): ConsoleDocument
     if (collection.kind === "singleton" && text(collection.document)) {
       parsed.kind = "singleton"
       parsed.document = collection.document
+      if (collection.routable === true) parsed.routable = true
       if (text(collection.url) && collection.url.startsWith("/")) parsed.url = collection.url
     }
     else if (collection.kind === "documents") parsed.kind = "documents"
