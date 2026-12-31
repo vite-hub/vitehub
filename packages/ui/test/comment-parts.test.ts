@@ -220,20 +220,19 @@ describe("mention ranking", () => {
 });
 
 describe("composer mentions", () => {
-  it("shows names, usernames and agent identity and submits only the selected account", async () => {
+  it("lists agents first on one line, with a username only for people of the same name, and submits the selected account", async () => {
     const people = [
       { id: "person", name: "River", username: "river" },
       { id: "bot", kind: "agent" as const, name: "River", username: "review-2" },
+      { id: "rivka", name: "Rivka Stone", username: "rivka" },
     ];
     const wrapper = mountTest(CommentCardComposer, { attachTo: document.body, global, props: { people } });
     const field = wrapper.get("textarea");
     await field.setValue("@riv");
     await flushPromises();
-    expect(wrapper.findAll("[data-slot=comment-composer-mention-username]").map(item => item.text())).toEqual(["@river", "@review-2"]);
-    expect(wrapper.findAll("[role=option]")[1]!.text()).toContain("Agent");
-    await field.setValue("@rev");
-    await flushPromises();
-    expect(wrapper.get("[role=option]").text()).toContain("@review-2");
+    expect(wrapper.findAll("[data-slot=comment-composer-mention-username]").map(item => item.text())).toEqual(["@review-2", "@river"]);
+    expect(wrapper.findAll("[data-slot=comment-composer-mention-name]").map(item => item.text())).toEqual(["River", "River", "Rivka Stone"]);
+    expect(wrapper.findAll("[role=option]")[0]!.text()).toContain("Agent");
     await field.trigger("keydown", { key: "Enter" });
     await flushPromises();
     expect(field.element).toHaveProperty("value", "@review-2 ");
@@ -662,7 +661,7 @@ describe("posted messages", () => {
   it("marks a queued reply's username when the directory loads after the message", async () => {
     const wrapper = mountReply({
       message: message("m1", {
-        body: "Hi @ana-review and @Ana Ruiz",
+        body: "Hi @ana-review",
         delivery: { files: [], requestId: "draft", status: "pending" },
         mentions: ["ana"],
       }),

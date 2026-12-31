@@ -1,5 +1,5 @@
 import type { ComarkPlugin } from "comark";
-import { foldName, rankMentionName, type CommentUser } from "@vite-hub/comments/client";
+import { foldName, hasMention, rankMentionName, type CommentUser } from "@vite-hub/comments/client";
 import type MarkdownIt from "markdown-it";
 import { displayName } from "../../registry/comments/person.ts";
 
@@ -27,20 +27,36 @@ export interface RankPeopleOptions {
 }
 
 /**
- * People whose name or username starts with the query, then people with a later word that starts with it. People of the
- * conversation come first in each group. A name that matches neither way is left out, so a finished `@Ana Ruiz `
+ * The name that a mention of `person` writes: their name, or their username when someone else of `people` has the same
+ * name, so the text tells them apart.
+ */
+export function mentionName(person: CommentUser, people: readonly CommentUser[]): string {
+  const name = displayName(person);
+  if (!person.username) return name;
+  const shared = !person.name || people.some((other) => other.id !== person.id && foldName(displayName(other)) === foldName(name));
+  return shared ? person.username : name;
+}
+
+/** The name of `person` that `body` mentions: any of `written`, then the name, then the username, which can be the first word of the name. */
+export function mentionedAs(body: string, person: CommentUser | undefined, written: readonly (string | undefined)[] = []): string | undefined {
+  return [...written, person && displayName(person), person?.username].find((name) => name && hasMention(body, name));
+}
+
+/**
+ * People whose name or username starts with the query, then people with a later word that starts with it. Agents, then people of the
+ * conversation, come first in each group. A name that matches neither way is left out, so a finished `@Ana Ruiz `
  * does not open the menu again.
  */
 export function rankPeople(people: readonly CommentUser[], query: string, options: RankPeopleOptions = {}): CommentUser[] {
   const q = foldName(query);
   const participants = new Set(options.participants);
   const seen = new Set<string>();
-  const groups: CommentUser[][] = [[], [], [], []];
+  const groups: CommentUser[][] = [[], [], [], [], [], []];
   for (const person of people) {
     if (person.id === options.exclude || seen.has(person.id)) continue;
     seen.add(person.id);
     const tier = person.username && foldName(person.username).startsWith(q) ? 0 : rankMentionName(displayName(person), q);
-    if (tier === 0 || tier === 1) groups[tier * 2 + (participants.has(person.id) ? 0 : 1)]!.push(person);
+    if (tier === 0 || tier === 1) groups[tier * 3 + (person.kind === "agent" ? 0 : participants.has(person.id) ? 1 : 2)]!.push(person);
   }
   return groups.flat().slice(0, options.limit ?? 6);
 }

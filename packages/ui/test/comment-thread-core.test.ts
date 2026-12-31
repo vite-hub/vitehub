@@ -109,10 +109,11 @@ describe("commentAttachmentItems", () => {
 });
 
 describe("mentions", () => {
-  it("names the people a message mentions: the stored name first, then the person, and the username while it is pending", () => {
+  it("names the people a message mentions: the stored name first, then the one in the text, then the person", () => {
     const sent = message({ mentionNames: { ana: "Ana (old)" }, mentions: ["ana", "ben", "cai", "gone"] });
     expect(commentMentionedNames(sent, [ana, ben, cai])).toEqual([{ id: "ana", name: "Ana (old)" }, { id: "ben", name: "Ben Soto" }, { id: "cai", name: "cai" }]);
-    expect(commentMentionedNames({ ...sent, delivery: { status: "pending" } } as CommentMessage, [ana, ben]).map(({ name }) => name)).toEqual(["Ana (old)", "ben"]);
+    expect(commentMentionedNames({ ...sent, body: "Hi @ben" }, [ana, ben]).map(({ name }) => name)).toEqual(["Ana (old)", "ben"]);
+    expect(commentMentionedNames(message({ body: "Hi @Ben Soto", mentions: ["ben"] }), [ben])).toEqual([{ id: "ben", name: "Ben Soto" }]);
   });
 
   it("returns empty immediately without scanning known people when a message has no mentions", () => {

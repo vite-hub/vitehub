@@ -98,7 +98,8 @@ describe("@vite-hub/ui package contract", () => {
     for (const slot of ["chat", "chat-session", "agent-session", "workbench"]) {
       expect(stylesheet, slot).toMatch(new RegExp(`\\[data-slot=["']?${slot}["']?\\]\\{[^}]*height:\\s*100%[^}]*min-height:\\s*0|min-height:\\s*0[^}]*height:\\s*100%`));
     }
-    const surfaces = stylesheet.replace(/\[data-slot=["']?agent-session-bubble["']?\]\[data-folded\]\s*\[data-slot=["']?agent-session-bubble-text["']?\]\s*\{[^}]*\}/g, "");
+    const surfaces = stylesheet.replace(/\[data-slot=["']?agent-session-bubble["']?\]\[data-folded\]\s*\[data-slot=["']?agent-session-bubble-text["']?\]\s*\{[^}]*\}/g, "")
+      .replace(/\[data-slot=["']?workbench-(?:panel|column)-header["']?\]:{1,2}after[^{}]*\{[^}]*\}/g, "");
     expect(surfaces).not.toMatch(/mask-image|linear-gradient/);
     const blurred = [...surfaces.matchAll(/([^{}]+)\{[^{}]*backdrop-filter:/g)].map(match => match[1]);
     expect(blurred).toEqual([

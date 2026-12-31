@@ -82,10 +82,10 @@ The layer loads the threads of the subject, draws a pin for each, and shows a to
 - Hover a pin to preview its thread. Click it to open the thread, reply, resolve, or reopen.
 - Resolved threads have no pin until the Resolved filter is on.
 - `?comment=<n>` in the URL opens thread `n` when the page loads. A thread on the whole page opens in the island.
-- Type `@` to mention a person. The client's `users` call finds people. Names that start with your text come first, then names with a later word that starts with it. Accents and case do not count, so `@jose` finds José. People who already wrote in the thread come first. You are never in the list.
+- Type `@` to mention a person. The client's `users` call finds people. Names that start with your text come first, then names with a later word that starts with it. Accents and case do not count, so `@jose` finds José. Agents come first, then people who already wrote in the thread. You are never in the list.
 - In the mention menu, arrow keys move, `Enter` or `Tab` picks, and `Esc` closes only the menu. `Shift+Enter` still breaks the line.
 - When `@` and two or more letters find no one, the menu shows one line instead of a list: "No one by that name can be mentioned here.", or "Could not load people." when the lookup fails. The composer logs the error with `console.warn`. The line is not an option, so `Enter` and `Tab` do not pick it. After a space, the menu stays closed, because the text is then more likely a sentence.
-- A posted message shows each mention as a chip. A mention of you has another color.
+- The box and the posted message show the chosen name in color. When two people in the list have the same name, the text gets the username instead. A mention of you has a background.
 - Paste, drop, or pick files when the app gives an `upload` function. See [Attachments](#attachments).
 - Select text, then press `C`: the comment is about that text.
 - A pin drops when the pointer goes up without moving. A touch that scrolls drops nothing.
@@ -446,7 +446,7 @@ Or set the tokens on your own class:
 }
 ```
 
-`--vh-comment-mention-bg` and `--vh-comment-mention-self-bg` set mention chip colors.
+`--vh-comment-mention-bg` and `--vh-comment-mention-self-bg` set the backgrounds of mentions.
 
 The buttons read their icons from the app's icon config: Nuxt UI's `appConfig.ui.icons` for names such as `check` and `close`, and `appConfig.viteHubUI.icons` for `edit`, `delete`, `reopen`, and the toolbar. See [Icons](/docs/ui/installation#icons) for every name.
 

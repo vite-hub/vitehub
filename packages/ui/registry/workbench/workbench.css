@@ -182,12 +182,23 @@
   [data-slot="workbench-panel-header"],
   [data-slot="workbench-column-header"] {
     align-items: center;
-    border-block-end: 1px solid var(--vh-border);
     display: flex;
     flex: none;
-    gap: 0.125rem;
+    gap: 0.25rem;
     height: var(--vh-workbench-topbar);
     padding-inline: 0.5rem 0.625rem;
+    position: relative;
+    z-index: 1;
+  }
+
+  [data-slot="workbench-panel-header"]::after,
+  [data-slot="workbench-column-header"]::after {
+    background: linear-gradient(var(--vh-bg), transparent);
+    content: "";
+    height: 0.75rem;
+    inset: 100% 0.625rem auto 0;
+    pointer-events: none;
+    position: absolute;
   }
 
   [data-slot="workbench-tabs"] {
@@ -207,20 +218,19 @@
     display: flex;
     flex: none;
     font-size: 0.75rem;
-    font-weight: 500;
-    height: 1.625rem;
+    height: 1.5rem;
     max-width: 10rem;
     position: relative;
     transition: background-color 150ms ease-out, color 150ms ease-out;
   }
 
   [data-slot="workbench-tab"]:hover {
-    background: var(--vh-workbench-hover);
+    background: color-mix(in oklab, var(--vh-bg-elevated) 60%, transparent);
     color: var(--vh-text);
   }
 
   [data-slot="workbench-tab"][data-active] {
-    background: var(--vh-workbench-pressed);
+    background: var(--vh-bg-elevated);
     color: var(--vh-highlighted);
   }
 
@@ -239,10 +249,6 @@
     padding: 0 0.5rem;
   }
 
-  [data-slot="workbench-tab"][data-closable][data-active] [data-slot="workbench-tab-button"] {
-    padding-inline-end: 1.5rem;
-  }
-
   [data-slot="workbench-tab-button"] span {
     overflow: hidden;
     text-overflow: ellipsis;
@@ -251,13 +257,13 @@
 
   [data-slot="workbench-tab-icon"] {
     flex: none;
-    height: 0.8125rem;
-    width: 0.8125rem;
+    height: 0.75rem;
+    width: 0.75rem;
   }
 
   [data-slot="workbench-tab-close"] {
     align-items: center;
-    background: color-mix(in oklab, var(--vh-text) 6%, var(--vh-bg));
+    background: transparent;
     border: 0;
     border-radius: calc(var(--vh-radius) * 0.5);
     color: inherit;
@@ -265,7 +271,7 @@
     display: flex;
     height: 1rem;
     inset-block-start: 50%;
-    inset-inline-end: 0.25rem;
+    inset-inline-start: 0.375rem;
     justify-content: center;
     opacity: 0;
     padding: 0;
@@ -274,37 +280,42 @@
     width: 1rem;
   }
 
-  [data-slot="workbench-tab"][data-active] [data-slot="workbench-tab-close"] {
-    background: color-mix(in oklab, var(--vh-text) 9%, var(--vh-bg));
-  }
-
   [data-slot="workbench-tab-close"] > * {
     height: 0.75rem;
     width: 0.75rem;
   }
 
-  [data-slot="workbench-tab"]:hover [data-slot="workbench-tab-close"],
-  [data-slot="workbench-tab"]:focus-within [data-slot="workbench-tab-close"],
-  [data-slot="workbench-tab"][data-active] [data-slot="workbench-tab-close"] {
+  @media (hover: hover) {
+    [data-slot="workbench-tab"]:hover [data-slot="workbench-tab-close"] {
+      opacity: 1;
+    }
+
+    [data-slot="workbench-tab"][data-closable]:hover [data-slot="workbench-tab-icon"] {
+      visibility: hidden;
+    }
+  }
+
+  @media (hover: none) {
+    [data-slot="workbench-tab-close"] {
+      pointer-events: none;
+    }
+  }
+
+  [data-slot="workbench-tab-close"]:focus-visible {
     opacity: 1;
   }
 
-  [data-slot="workbench-tab"][data-closable]:not([data-active]):is(:hover, :focus-within) [data-slot="workbench-tab-icon"] {
+  [data-slot="workbench-tab"]:has(> [data-slot="workbench-tab-close"]:focus-visible) [data-slot="workbench-tab-icon"] {
     visibility: hidden;
   }
 
-  [data-slot="workbench-tab"][data-closable]:not([data-active]):is(:hover, :focus-within) [data-slot="workbench-tab-button"] span {
-    inset-inline-start: -1rem;
-    position: relative;
-  }
-
   [data-slot="workbench-tab-close"]:hover {
-    background: color-mix(in oklab, var(--vh-text) 15%, var(--vh-bg));
+    background: var(--vh-bg-accented);
   }
 
   :is([data-slot="workbench-new-tab"], [data-slot="workbench-tab-menu"]) {
-    height: 1.625rem;
-    width: 1.625rem;
+    height: 1.5rem;
+    width: 1.5rem;
   }
 
   :is([data-slot="workbench-new-tab"], [data-slot="workbench-tab-menu"]) > * {

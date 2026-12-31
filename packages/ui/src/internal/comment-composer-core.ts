@@ -13,12 +13,11 @@
  * the page has it, and `busy` to the busy state. They do nothing while the core is not connected. The functions under
  * `on` are the listeners of the root element.
  */
-import { hasMention, type CommentUser } from "@vite-hub/comments/client";
+import type { CommentUser } from "@vite-hub/comments/client";
 import type { FileUIPart } from "ai";
-import { displayName } from "../../registry/comments/person.ts";
 import { commentPasteBody, commentPasteText } from "../headless/comment-card.ts";
 import { shake as shakeBox } from "../motion/helpers/shake.ts";
-import { mentionQuery, rankPeople } from "./comment-mentions.ts";
+import { mentionedAs, mentionName, mentionQuery, rankPeople, splitMentions } from "./comment-mentions.ts";
 import { consumedPointerEvents, pathOf, shakeEventName, swallowNextClick } from "./comments-core.ts";
 import { matchesAccept } from "./prompt-files.ts";
 
@@ -61,7 +60,7 @@ export interface CommentComposerHost {
   view: CommentComposerView;
   /** The prefix of the ids of the mention list and its options. */
   menuId: string;
-  /** The names chosen in the menu, by id. `nameOf` reads them first. */
+  /** The names chosen in the menu, by id. */
   picked: Map<string, string>;
   value: () => string;
   mentions: () => string[];
@@ -78,7 +77,7 @@ export interface CommentComposerHost {
   root: () => HTMLElement | null;
   search: () => ((query: string) => Promise<CommentUser[]>) | undefined;
   self: () => string | undefined;
-  nameOf: (id: string) => string | undefined;
+  personOf: (id: string) => CommentUser | undefined;
   setValue: (value: string) => void;
   setMentions: (ids: string[]) => void;
   setFiles: (files: File[]) => void;
@@ -113,11 +112,12 @@ export const pastedFiles = (clipboard: DataTransfer): File[] => {
   return Array.from(clipboard.files).filter((file) => file.type.startsWith("image/") || !hasText);
 };
 
+const mirroredStyles = ["font-family", "font-size", "font-weight", "letter-spacing", "line-height", "padding-block-end", "padding-block-start", "padding-inline-end", "padding-inline-start"];
 const escapeWindow = 2000;
 const revokeDelay = 1000;
 
 export function createCommentComposerCore(host: CommentComposerHost) {
-  const { view, picked, nameOf } = host;
+  const { view, picked } = host;
   let connected = false;
   let shakeId = 0;
   let shakeTimer: ReturnType<typeof setTimeout> | undefined;
@@ -127,6 +127,7 @@ export function createCommentComposerCore(host: CommentComposerHost) {
   let dismissed: number | undefined;
   let buttonsWidth = 0;
   let origin: Element | null | undefined;
+  let mirror: HTMLElement | undefined;
   let parts = new WeakMap<File, FileUIPart>();
   const urls = new Set<string>();
   const revokers = new Set<ReturnType<typeof setTimeout>>();
@@ -216,6 +217,42 @@ export function createCommentComposerCore(host: CommentComposerHost) {
     void setMultiline(text > line * 1.5);
   }
 
+  /** Colors the mentions of the field. A textarea has one color, so its text is drawn over it while it holds a mention. */
+  function paintMentions() {
+    const field = textarea();
+    const people = host.mentions().flatMap((id) => {
+      const name = field && mentionedAs(field.value, host.personOf(id), [picked.get(id)]);
+      return name ? [{ id, name }] : [];
+    });
+    const pieces = field ? splitMentions(field.value, people) : [];
+    if (!field || !pieces.some((piece) => typeof piece !== "string")) {
+      mirror?.remove();
+      return;
+    }
+    if (!mirror) {
+      mirror = document.createElement("div");
+      mirror.dataset.slot = "comment-composer-mirror";
+      mirror.ariaHidden = "true";
+    }
+    if (!mirror.isConnected) field.closest("[data-slot=comment-composer-box]")?.append(mirror);
+    let at = 0;
+    mirror.replaceChildren(...pieces.map((piece) => {
+      const length = typeof piece === "string" ? piece.length : piece.name.length + 1;
+      const text = field.value.slice(at, at + length);
+      at += length;
+      if (typeof piece === "string") return text;
+      const name = document.createElement("span");
+      name.dataset.slot = "comment-composer-mirror-mention";
+      name.textContent = text;
+      return name;
+    }), "\u200b");
+    const style = getComputedStyle(field);
+    for (const property of mirroredStyles) mirror.style.setProperty(property, style.getPropertyValue(property));
+    mirror.style.width = `${field.clientWidth}px`;
+    mirror.style.height = `${field.clientHeight}px`;
+    mirror.scrollTop = field.scrollTop;
+  }
+
   async function shake() {
     const id = ++shakeId;
     const reduced = typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -250,6 +287,11 @@ export function createCommentComposerCore(host: CommentComposerHost) {
     if (next === null && view.menu === null) return;
     view.menu = next;
     describeMenu();
+    if (next) void host.settled().then(raiseMenu);
+  }
+  function raiseMenu() {
+    const menu = host.root()?.querySelector<HTMLElement>("[data-slot=comment-composer-mentions]");
+    if (menu?.showPopover && !menu.matches(":popover-open")) menu.showPopover();
   }
   function describeMenu() {
     const field = textarea();
@@ -286,7 +328,8 @@ export function createCommentComposerCore(host: CommentComposerHost) {
       return;
     }
     const caret = field.selectionStart;
-    const name = person.username ?? displayName(person);
+    const taken = [...picked].map(([id, chosen]) => ({ id, name: chosen }));
+    const name = mentionName(person, [...current.items, ...taken]);
     const insert = `@${name} `;
     const next = host.value().slice(0, current.start) + insert + host.value().slice(caret).replace(/^ /u, "");
     picked.set(person.id, name);
@@ -363,10 +406,7 @@ export function createCommentComposerCore(host: CommentComposerHost) {
       if (sent.length > 0) view.hint = "Write a comment to send with the files.";
       return;
     }
-    const mentions = host.mentions().filter((id) => {
-      const name = nameOf(id);
-      return name !== undefined && hasMention(payload.text, name);
-    });
+    const mentions = host.mentions().filter((id) => mentionedAs(payload.text, host.personOf(id), [picked.get(id)]));
     host.submit({ body: payload.text, files: sent, mentions: [...mentions] });
   }
 
@@ -416,15 +456,24 @@ export function createCommentComposerCore(host: CommentComposerHost) {
 
   const hasFiles = (event: DragEvent) => attachmentsOn() && (event.dataTransfer?.types.includes("Files") ?? false);
 
+  function drawLines() {
+    measureLines();
+    paintMentions();
+  }
+  const followScroll = (event: Event) => {
+    if (mirror && event.target instanceof HTMLTextAreaElement) mirror.scrollTop = event.target.scrollTop;
+  };
+
   function connect(): () => void {
     const box = host.root();
-    const lines = typeof ResizeObserver === "function" ? new ResizeObserver(() => measureLines()) : undefined;
+    const lines = typeof ResizeObserver === "function" ? new ResizeObserver(() => drawLines()) : undefined;
     const group = textarea()?.closest("[data-slot=prompt-input-group]");
     box?.addEventListener(shakeEventName, onShake);
     document.addEventListener("pointerdown", pointerDown, true);
+    box?.addEventListener("scroll", followScroll, true);
     if (group) lines?.observe(group);
     connected = true;
-    measureLines();
+    drawLines();
     return () => {
       connected = false;
       lookup++;
@@ -433,6 +482,8 @@ export function createCommentComposerCore(host: CommentComposerHost) {
       setMenu(null);
       lines?.disconnect();
       box?.removeEventListener(shakeEventName, onShake);
+      box?.removeEventListener("scroll", followScroll, true);
+      mirror?.remove();
       document.removeEventListener("pointerdown", pointerDown, true);
       shakeId++;
       clearTimeout(shakeTimer);
@@ -478,7 +529,9 @@ export function createCommentComposerCore(host: CommentComposerHost) {
         focus();
       },
       inputCapture(event: Event) {
-        if (event.target instanceof HTMLTextAreaElement) void findPeople(event.target);
+        if (!(event.target instanceof HTMLTextAreaElement)) return;
+        paintMentions();
+        void findPeople(event.target);
       },
       keydownCapture: keydown,
       paste,
@@ -516,7 +569,7 @@ export function createCommentComposerCore(host: CommentComposerHost) {
         if (removed.length > 0) revokeAfterExit(removed);
       },
       lines() {
-        if (connected) measureLines();
+        if (connected) drawLines();
       },
     },
     takeOrigin,

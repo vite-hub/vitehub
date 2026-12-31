@@ -8,6 +8,7 @@ import { isRecord } from "@vite-hub/internal/object";
 import { hasMention, type CommentMessage, type CommentThread, type CommentUser } from "@vite-hub/comments/client";
 import { displayName } from "../../registry/comments/person.ts";
 import type { CommentAttachmentUrl, CommentThreadMenuItem } from "../../registry/comments/types.ts";
+import { mentionedAs } from "./comment-mentions.ts";
 import { consumedPointerEvents, pathOf, shakeDirtyComposers, swallowNextClick } from "./comments-core.ts";
 
 const imageExtensions = new Set(["apng", "avif", "bmp", "gif", "heic", "jpeg", "jpg", "png", "svg", "webp"]);
@@ -72,8 +73,7 @@ export interface CommentMentionedName {
 
 /**
  * The people that a message mentions, with the name to show for each. `known` lists the people that the reader knows,
- * and a later entry replaces an earlier one with the same id. A message that has not reached the server shows the
- * `username`, as that is what its text holds.
+ * and a later entry replaces an earlier one with the same id. Without a stored name, it is the one that the text holds.
  */
 export function commentMentionedNames(message: CommentMessage, known: readonly CommentUser[]): CommentMentionedName[] {
   if (message.mentions.length === 0) return [];
@@ -81,8 +81,7 @@ export function commentMentionedNames(message: CommentMessage, known: readonly C
   for (const person of known) byId.set(person.id, person);
   return message.mentions.flatMap((id) => {
     const person = byId.get(id);
-    const pendingName = message.delivery ? person?.username : undefined;
-    const name = message.mentionNames?.[id] ?? pendingName ?? (person ? displayName(person) : undefined);
+    const name = message.mentionNames?.[id] ?? mentionedAs(message.body, person) ?? (person ? displayName(person) : undefined);
     return name ? [{ id, name }] : [];
   });
 }

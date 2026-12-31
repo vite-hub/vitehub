@@ -295,11 +295,4 @@ async function reopen(): Promise<void> {
   flex: 1;
   max-height: none;
 }
-
-/* The reply box sits at the bottom of the panel, so its mention menu opens upward. */
-.console-comment-thread :deep([data-slot="comment-composer-mentions"]) {
-  bottom: 100%;
-  margin: 0 0 0.25rem;
-  top: auto;
-}
 </style>

@@ -56,7 +56,7 @@ function setup(given: Partial<CommentComposerHost> & { text?: string; controlled
     layout: () => "box",
     mentions: () => state.mentions,
     menuId: "m",
-    nameOf: (id) => picked.get(id) ?? (id === ben.id ? ben.name : undefined),
+    personOf: (id) => (id === ben.id ? ben : undefined),
     participants: () => [],
     picked,
     root: () => box,
@@ -191,6 +191,52 @@ describe("composer core: mentions", () => {
     core.retryLookup();
     await vi.waitFor(() => expect(view.menu?.items).toEqual([ben]));
     expect(view.menu?.failed).toBe(false);
+  });
+});
+
+describe("composer core: mention names", () => {
+  const box = `<div id="box"><div data-slot="comment-composer-box"><form><div data-slot="prompt-input-group"><textarea data-slot="prompt-input-textarea"></textarea></div></form></div></div>`;
+  const colored = () => [...document.querySelectorAll("[data-slot=comment-composer-mirror-mention]")].map((name) => name.textContent);
+
+  it("writes the name of a person with a username, and the username only when the names are the same", async () => {
+    const marta = { id: "marta", name: "Marta Ruiz", username: "marta" };
+    const namesake = { id: "other", name: "Marta Ruiz", username: "marta-2" };
+    const alone = setup({ search: () => async () => [marta] });
+    await alone.type("@mar");
+    alone.key("Enter");
+    expect(alone.state.value).toBe("@Marta Ruiz ");
+    const both = setup({ search: () => async () => [marta, namesake] });
+    await both.type("@mar");
+    both.key("Enter");
+    expect(both.state.value).toBe("@marta ");
+  });
+
+  it("sends the mention of a restored draft that holds the name or the username", () => {
+    for (const text of ["Hi @Marta Ruiz", "Hi @marta"]) {
+      const { core, sent, state } = setup({ personOf: () => ({ id: "marta", name: "Marta Ruiz", username: "marta" }) });
+      state.mentions = ["marta"];
+      core.submit({ text });
+      expect(sent[0]?.mentions).toEqual(["marta"]);
+    }
+  });
+
+  it("colors the chosen names while the text is written, and only those", async () => {
+    document.body.innerHTML = box;
+    const { core, field, key, state, type } = setup();
+    const disconnect = core.connect();
+    await type("Hi @be");
+    expect(colored()).toEqual([]);
+    key("Enter");
+    await Promise.resolve();
+    core.sync.lines();
+    expect(colored()).toEqual(["@Ben Soto"]);
+    await type(`${state.value}and @Sofía Benítez @`);
+    expect(colored()).toEqual(["@Ben Soto"]);
+    expect(document.querySelector("[data-slot=comment-composer-mirror]")?.textContent).toBe(`${field.value}\u200b`);
+    await type("Hi @");
+    expect(colored()).toEqual([]);
+    expect(document.querySelector("[data-slot=comment-composer-mirror]")).toBeNull();
+    disconnect();
   });
 });
 

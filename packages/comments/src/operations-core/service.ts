@@ -236,9 +236,9 @@ async function checkMentions(runtime: CommentsRuntime, input: { body: string, pr
     }
     const display = person.name ?? person.id
     const previous = input.previous?.mentions.includes(person.id) ? input.previous.mentionNames?.[person.id] ?? display : undefined
-    const name = previous && hasMention(input.body, previous) ? previous : person.username ?? display
-    if (!hasMention(input.body, name)) {
-      throw fail(commentsErrorDiagnostics.COMMENTS_R0007({ message: `The text does not name @${name}. Select the recipient again.` }), 400)
+    const name = [previous, display, person.username].find(written => written && hasMention(input.body, written))
+    if (!name) {
+      throw fail(commentsErrorDiagnostics.COMMENTS_R0007({ message: `The text does not name @${person.username ?? display}. Select the recipient again.` }), 400)
     }
     names.set(person.id, name)
     people.push(personOf(person))
