@@ -13,7 +13,6 @@ import {
   lstat,
   mkdir,
   mkdtemp,
-  readdir,
   readFile,
   realpath,
   rename,
@@ -24,7 +23,7 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { basename, delimiter, dirname, isAbsolute, join, posix, resolve } from "node:path";
+import { basename, delimiter, dirname, isAbsolute, join, resolve } from "node:path";
 import { Readable, Writable } from "node:stream";
 import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
@@ -34,7 +33,6 @@ import { stopMarkedProcesses } from "@vite-hub/internal/process-sweep";
 import { isTrustedHostReservedCommandEnvironmentKey } from "./trusted-host-environment.ts";
 
 import type {
-  SandboxFileEntry,
   SandboxRuntimePlan,
   SandboxRuntime,
   ResolvedSandboxFile,
@@ -53,7 +51,7 @@ import {
 } from "./requirements.ts";
 import { markBuiltInSandboxRuntime } from "./runtime.ts";
 import { acquireFileLock } from "./file-lock.ts";
-import { isExcludedSandboxPath, normalizeExcludedSandboxPaths } from "./file-listing.ts";
+import { listTrustedHostFiles, statTrustedHostFile } from "./trusted-host-files.ts";
 import { collectProcessWithInput, createSandboxSession, failureMessage, type RuntimeSession } from "./session.ts";
 
 type HostChildProcess = ChildProcessByStdio<Writable | null, Readable, Readable>;
@@ -528,28 +526,21 @@ async function createTrustedHostSession(options: {
       );
     },
     supportsListExclude: true,
-    async listFiles({ exclude, path, recursive = false }: { exclude?: readonly string[]; path: string; recursive?: boolean }) {
-      const root = resolveSessionPath(options.root, path);
-      const excluded = normalizeExcludedSandboxPaths(exclude);
-      if (isExcludedSandboxPath(path, excluded)) return [];
-      const entries: SandboxFileEntry[] = [];
-      await visit(root, path);
-      return entries.sort((left, right) => left.path.localeCompare(right.path));
-
-      async function visit(directory: string, logicalDirectory: string) {
-        for (const entry of await readdir(directory, { withFileTypes: true })) {
-          const physicalPath = join(directory, entry.name);
-          const logicalPath = posix.join(logicalDirectory, entry.name);
-          if (isExcludedSandboxPath(logicalPath, excluded)) continue;
-          const item = await lstat(physicalPath);
-          entries.push({
-            path: logicalPath,
-            size: entry.isFile() ? item.size : undefined,
-            type: entry.isDirectory() ? "directory" : entry.isSymbolicLink() ? "symlink" : "file",
-          });
-          if (recursive && entry.isDirectory()) await visit(physicalPath, logicalPath);
-        }
-      }
+    async listFiles({ abortSignal, exclude, path, recursive = false }: { abortSignal?: AbortSignal; exclude?: readonly string[]; path: string; recursive?: boolean }) {
+      return await listTrustedHostFiles({
+        abortSignal,
+        exclude,
+        path,
+        recursive,
+        root: resolveSessionPath(options.root, path),
+      });
+    },
+    async statFile({ abortSignal, path }: { abortSignal?: AbortSignal; path: string }) {
+      return await statTrustedHostFile({
+        abortSignal,
+        path,
+        target: resolveSessionPath(options.root, path),
+      });
     },
     async makeDirectory({ path, recursive = false }: { path: string; recursive?: boolean }) {
       await mkdir(resolveSessionPath(options.root, path), { recursive });

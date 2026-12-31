@@ -57,6 +57,43 @@ function findPrunePatterns(startPath: string, normalizedExcluded: ReadonlySet<st
   return patterns;
 }
 
+function parseCommandFileEntry(entry: string, contextPath: string): SandboxFileEntry {
+  const kindSeparator = entry.indexOf("\t");
+  const sizeSeparator = entry.indexOf("\t", kindSeparator + 1);
+  const kind = entry.slice(0, kindSeparator);
+  const size = entry.slice(kindSeparator + 1, sizeSeparator);
+  const path = entry.slice(sizeSeparator + 1);
+  if (kindSeparator < 1 || sizeSeparator < 0 || !path)
+    throw sandboxErrorDiagnostics.SANDBOX_R0107({ message: `[vitehub] Sandbox returned an invalid file entry for ${contextPath}.` });
+  return {
+    path,
+    size: kind === "f" ? Number(size) : undefined,
+    type: kind === "d" ? "directory" : kind === "l" ? "symlink" : "file",
+  };
+}
+
+export async function statCommandFile(
+  run: RuntimeSession["run"],
+  options: { abortSignal?: AbortSignal; path: string },
+  failure: (result: CommandResult) => Error,
+): Promise<SandboxFileEntry | null> {
+  options.abortSignal?.throwIfAborted();
+  const findPath = !options.path || options.path.startsWith("/") || options.path.startsWith("./") || options.path.startsWith("../") || options.path === "." || options.path === ".."
+    ? options.path
+    : `./${options.path}`;
+  const quoted = shellQuote(findPath);
+  const result = await run({
+    abortSignal: options.abortSignal,
+    command: `if test -e ${quoted} || test -L ${quoted}; then find -P ${quoted} -maxdepth 0 -printf '%y\\t%s\\t%p\\0'; else exit 3; fi`,
+  });
+  if (result.exitCode === 3) return null;
+  if (result.exitCode !== 0) throw failure(result);
+  const [entry] = result.stdout.split("\0").filter(Boolean);
+  if (!entry) return null;
+  const parsed = parseCommandFileEntry(entry, options.path);
+  return findPath === options.path ? parsed : { ...parsed, path: options.path };
+}
+
 export async function listCommandFiles(
   run: RuntimeSession["run"],
   options: { abortSignal?: AbortSignal; exclude?: readonly string[]; path: string; recursive?: boolean },
@@ -75,18 +112,7 @@ export async function listCommandFiles(
     command: `find -H ${shellQuote(options.path)} ${depth} ${prune}-printf '%y\\t%s\\t%p\\0'`,
   });
   if (result.exitCode !== 0) throw failure(result);
-  return result.stdout.split("\0").filter(Boolean).map((entry) => {
-    const kindSeparator = entry.indexOf("\t");
-    const sizeSeparator = entry.indexOf("\t", kindSeparator + 1);
-    const kind = entry.slice(0, kindSeparator);
-    const size = entry.slice(kindSeparator + 1, sizeSeparator);
-    const path = entry.slice(sizeSeparator + 1);
-    if (kindSeparator < 1 || sizeSeparator < 0 || !path)
-      throw sandboxErrorDiagnostics.SANDBOX_R0107({ message: `[vitehub] Sandbox returned an invalid file entry for ${options.path}.` });
-    return {
-      path,
-      size: kind === "f" ? Number(size) : undefined,
-      type: kind === "d" ? "directory" as const : kind === "l" ? "symlink" as const : "file" as const,
-    };
-  }).sort((left, right) => left.path.localeCompare(right.path));
+  return result.stdout.split("\0").filter(Boolean)
+    .map(entry => parseCommandFileEntry(entry, options.path))
+    .sort((left, right) => left.path.localeCompare(right.path));
 }

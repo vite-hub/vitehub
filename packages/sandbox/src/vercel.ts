@@ -1,4 +1,4 @@
-import { isExcludedSandboxPath, listCommandFiles, normalizeExcludedSandboxPaths } from "./internal/file-listing.ts";
+import { isExcludedSandboxPath, listCommandFiles, normalizeExcludedSandboxPaths, statCommandFile } from "./internal/file-listing.ts";
 import { mapWithLimit } from "@vite-hub/internal/concurrency";
 import { randomBytes, randomUUID } from "node:crypto";
 import { posix } from "node:path";
@@ -368,6 +368,20 @@ function isMissingFile(error: unknown) {
     && Reflect.get(error, "code") === "ENOENT";
 }
 
+function isMissingStatError(error: unknown) {
+  if (error === null || typeof error !== "object" || !Object.hasOwn(error, "code")) return false;
+  const code = Reflect.get(error, "code");
+  return code === "ENOENT" || code === "ENOTDIR";
+}
+
+function toVercelFileEntry(path: string, stat: VercelFileStat): SandboxFileEntry {
+  return {
+    path,
+    size: stat.isFile() ? stat.size : undefined,
+    type: stat.isDirectory() ? "directory" : stat.isSymbolicLink() ? "symlink" : "file",
+  };
+}
+
 function createVercelSession(
   id: string,
   instance: VercelSandboxInstance,
@@ -505,16 +519,7 @@ function createVercelSession(
           const stat = fs.lstat
             ? await fs.lstat(child, { signal: abortSignal })
             : await fs.stat(child, { signal: abortSignal });
-          const type: SandboxFileEntry["type"] = stat.isDirectory()
-            ? "directory"
-            : stat.isSymbolicLink()
-              ? "symlink"
-              : "file";
-          return {
-            path: child,
-            size: stat.isFile() ? stat.size : undefined,
-            type,
-          };
+          return toVercelFileEntry(child, stat);
         });
         const nextFrontier: string[] = [];
         for (const entry of stated) {
@@ -600,6 +605,25 @@ function createVercelSession(
     async spawn(options) {
       const process = await startCommand(options);
       return killOnAbort(vercelProcess(process, options.stdin), options.abortSignal);
+    },
+    async statFile({ abortSignal, path }) {
+      abortSignal?.throwIfAborted();
+      if (!fs?.lstat && !fs?.stat) {
+        return await statCommandFile(
+          run,
+          { abortSignal, path },
+          result => sandboxErrorDiagnostics.SANDBOX_R0145({ message: result.stderr }),
+        );
+      }
+      try {
+        const stat = fs.lstat
+          ? await fs.lstat(path, { signal: abortSignal })
+          : await fs.stat(path, { signal: abortSignal });
+        return toVercelFileEntry(path, stat);
+      } catch (error) {
+        if (isMissingStatError(error)) return null;
+        throw error;
+      }
     },
     async stop() {
       if (persistent) await stopInstance();
