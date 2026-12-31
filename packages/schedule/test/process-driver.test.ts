@@ -343,7 +343,7 @@ describe("Process Schedule Runtime", () => {
       keys: async (prefix?: string) => [...kv.keys()].filter(key => !prefix || key.startsWith(prefix)),
       set: async (key, value) => { kv.set(key, value) },
     } })
-    const unfinishedTime = new Date("2026-11-09T09:50:00.000Z")
+    const unfinishedTime = new Date("2026-11-09T09:20:00.000Z")
     await baseStore.createRun({ attemptCount: 1, createdAt: unfinishedTime, id: toRunId("static", "alpha", unfinishedTime), scheduleId: "alpha", scheduledAt: unfinishedTime, status: "running", target: "alpha", updatedAt: unfinishedTime })
 
     if (scenario === "missing checkpoint") {
@@ -368,7 +368,12 @@ describe("Process Schedule Runtime", () => {
       timings: { alpha: { cron: "*/10 * * * *" } },
     })
     try {
-      await vi.waitFor(() => expect(run).toHaveBeenCalledWith(expect.objectContaining({ scheduledAt: unfinishedTime })))
+      await vi.waitFor(() => {
+        for (const minute of [20, 30, 40, 50]) {
+          const scheduledAt = new Date(`2026-11-09T09:${minute}:00.000Z`)
+          expect(run).toHaveBeenCalledWith(expect.objectContaining({ scheduledAt }))
+        }
+      })
     }
     finally {
       await controller.close()

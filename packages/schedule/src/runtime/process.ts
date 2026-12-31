@@ -355,8 +355,14 @@ async function installRuntime(options: ProcessScheduleRuntimeOptions): Promise<S
         const runs = await readRecoveryRuns(batch.map(candidate => candidate.runId))
         for (let index = 0; index < batch.length; index++) {
           const run = runs[index]
-          if (run?.status !== "queued" && run?.status !== "running") continue
-          held.set(run.id, { scheduleId: batch[index]!.scheduleId, scheduledAt: run.scheduledAt })
+          if (!run) continue
+          const scheduleId = batch[index]!.scheduleId
+          if (latestBySchedule?.has(scheduleId)) {
+            const latest = latestBySchedule.get(scheduleId)
+            if (!latest || latest.scheduledAt < run.scheduledAt) latestBySchedule.set(scheduleId, run)
+          }
+          if (run.status !== "queued" && run.status !== "running") continue
+          held.set(run.id, { scheduleId, scheduledAt: run.scheduledAt })
         }
       }
       catch (error) {
