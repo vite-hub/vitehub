@@ -1135,4 +1135,69 @@ describe("local queue delivery with hosted provider rules", () => {
       await vi.waitFor(async () => expect(await engine.job(running!.messageId!)).toBeUndefined())
     }
   })
+
+  it("recovers valid jobs in enqueuedAt order alongside corrupted files and maintains deadByQueue across pruneDead, retryDead, and clear", async () => {
+    const now = Date.now()
+    const actualWrite = (await vi.importActual<typeof import("node:fs/promises")>("node:fs/promises")).writeFile
+    await actualWrite(join(base, "corrupted-1.json"), "{not valid json", "utf8")
+    await actualWrite(join(base, "corrupted-2.json"), JSON.stringify({ notAJob: true }), "utf8")
+
+    const pendingOrder = [7, 2, 14, 0, 9, 4, 12, 1, 10, 5, 13, 3, 11, 6, 8]
+    await Promise.all(pendingOrder.map(async (rank) => {
+      const key = `pending-${String(rank).padStart(2, "0")}`
+      await actualWrite(join(base, `${key}.json`), JSON.stringify({
+        attempts: 0,
+        availableAt: now + 3_600_000,
+        enqueuedAt: now - 10_000 + rank * 10,
+        id: key,
+        ...(rank === 0 ? { idempotencyKey: "held-key" } : {}),
+        key,
+        payload: { rank },
+        queue: "ordered",
+        state: "pending",
+      }), "utf8")
+    }))
+
+    await Promise.all(Array.from({ length: 115 }, async (_, index) => {
+      const key = `dead-${String(index).padStart(3, "0")}`
+      await actualWrite(join(base, `${key}.json`), JSON.stringify({
+        attempts: 2,
+        availableAt: now - 5_000,
+        enqueuedAt: now - 20_000 + index,
+        error: { message: "boom", name: "Error" },
+        failedAt: now - 10_000 + index * 10,
+        id: key,
+        ...(index === 114 ? { idempotencyKey: "held-key" } : {}),
+        key,
+        payload: { index },
+        queue: "ordered",
+        state: "dead",
+      }), "utf8")
+    }))
+
+    const delivered: string[] = []
+    const engine = engineFor({
+      ordered: {
+        concurrency: 1,
+        run: async (job) => { delivered.push(job.id) },
+      },
+    })
+    await engine.start()
+
+    const status = await engine.status()
+    expect(status.queues.ordered).toEqual({ dead: localQueueDeadLimit, pending: 15, running: 0 })
+
+    const pendingPage = await engine.jobsPage({ limit: 20, queue: "ordered", state: "pending" })
+    expect(pendingPage.jobs.map(job => job.id)).toEqual(
+      Array.from({ length: 15 }, (_, index) => `pending-${String(14 - index).padStart(2, "0")}`),
+    )
+
+    const retryResult = await engine.retryDead("ordered")
+    expect(retryResult).toEqual({ retried: 99, skipped: ["dead-114"] })
+
+    await vi.waitFor(() => expect(delivered).toHaveLength(99), { timeout: 10_000 })
+    expect(await engine.clear({ queue: "ordered", state: "dead" })).toBe(1)
+    expect(await engine.clear({ queue: "ordered", state: "pending" })).toBe(15)
+    expect((await engine.status()).queues.ordered).toBeUndefined()
+  })
 })

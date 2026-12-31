@@ -27,8 +27,10 @@ let loadDatabases: PostgresQueueDatabasesLoader | undefined
 let closing: Promise<void> | undefined
 interface EngineState {
   current?: { engine: PostgresQueueEngine, key: object | string }
-  pending?: Promise<PostgresQueueEngine>
+  inFlight?: Set<Promise<void>>
   started?: PostgresQueueEngine
+  swap?: Promise<PostgresQueueEngine>
+  version: number
   workers?: boolean
 }
 
@@ -44,7 +46,7 @@ function engineState(config: EngineConfig): EngineState {
   const key = JSON.stringify([config.database ?? null, config.development === true])
   let state = engines.get(key)
   if (!state) {
-    state = {}
+    state = { version: 0 }
     engines.set(key, state)
   }
   return state
@@ -94,38 +96,84 @@ export async function resolvePostgresQueueConnection(
   throw queueErrorDiagnostics.QUEUE_POSTGRES_MISSING_CONNECTION({ database: config.database })
 }
 
-function usePostgresQueueEngine(config: EngineConfig): Promise<PostgresQueueEngine> {
+function swapPostgresQueueEngine(
+  state: EngineState,
+  config: EngineConfig,
+  initial: ResolvedConnection,
+  observedVersion: number,
+): Promise<PostgresQueueEngine> {
+  const previousSwap = state.swap
+  let swap!: Promise<PostgresQueueEngine>
+  swap = (previousSwap?.catch(() => {}) ?? Promise.resolve()).then(async () => {
+    try {
+      assertOpen()
+      const { connection, key } = previousSwap || state.version !== observedVersion
+        ? await resolvePostgresQueueConnection(config)
+        : initial
+      assertOpen()
+      state.version++
+      if (state.current?.key === key) {
+        startWorkers(state, state.current.engine)
+        return state.current.engine
+      }
+      const previous = state.current?.engine
+      const engine = createPostgresQueueEngine({
+        connection,
+        development: config.development === true,
+        load: loadQueueDefinition,
+        missing: missingQueueDefinitionError,
+        queues: listQueueDefinitionNames,
+        refreshConnection: async () => { await usePostgresQueueEngine(config) },
+      })
+      state.current = { engine, key }
+      if (previous) {
+        const closingPrevious = previous.close().catch((error: unknown) => {
+          console.error("[vitehub:queue] The postgres driver cannot close its previous connection.", error)
+        }).finally(() => retiring.delete(closingPrevious))
+        retiring.add(closingPrevious)
+      }
+      startWorkers(state, engine)
+      return engine
+    }
+    finally {
+      if (state.swap === swap) state.swap = undefined
+    }
+  })
+  state.swap = swap
+  return swap
+}
+
+async function usePostgresQueueEngine(config: EngineConfig): Promise<PostgresQueueEngine> {
   assertOpen()
   const state = engineState(config)
-  const pending = (state.pending?.catch(() => {}) ?? Promise.resolve()).then(async () => {
+  let done!: () => void
+  const flight = new Promise<void>((resolve) => { done = resolve })
+  const active = state.inFlight ??= new Set()
+  active.add(flight)
+  try {
+    const version = state.version
+    const resolved = await resolvePostgresQueueConnection(config)
     assertOpen()
-    const { connection, key } = await resolvePostgresQueueConnection(config)
-    assertOpen()
-    if (state.current?.key === key) {
+    if (!state.swap && state.current?.key === resolved.key) {
+      state.version++
       startWorkers(state, state.current.engine)
       return state.current.engine
     }
-    const previous = state.current?.engine
-    const engine = createPostgresQueueEngine({
-      connection,
-      development: config.development === true,
-      load: loadQueueDefinition,
-      missing: missingQueueDefinitionError,
-      queues: listQueueDefinitionNames,
-      refreshConnection: async () => { await usePostgresQueueEngine(config) },
-    })
-    state.current = { engine, key }
-    if (previous) {
-      const closing = previous.close().catch((error: unknown) => {
-        console.error("[vitehub:queue] The postgres driver cannot close its previous connection.", error)
-      }).finally(() => retiring.delete(closing))
-      retiring.add(closing)
+    if (state.swap) {
+      await state.swap.catch(() => {})
+      assertOpen()
+      if (!state.swap && state.current?.key === resolved.key) {
+        state.version++
+        startWorkers(state, state.current.engine)
+        return state.current.engine
+      }
     }
-    startWorkers(state, engine)
-    return engine
-  })
-  state.pending = pending
-  return pending
+    return await swapPostgresQueueEngine(state, config, resolved, version)
+  }
+  finally {
+    active.delete(flight)
+    done()
+  }
 }
 
 export async function createPostgresQueueRuntimeClient(options: QueueRuntimeDriverOptions): Promise<QueueClient> {
@@ -168,7 +216,10 @@ export function closePostgresQueues(): Promise<void> {
     const states = [...engines.values()]
     for (const state of states) state.workers = undefined
     setQueueRuntimeJobStore(undefined)
-    await Promise.all(states.map(state => state.pending?.catch(() => {})))
+    await Promise.all(states.flatMap(state => [
+      state.swap?.catch(() => {}),
+      ...(state.inFlight ?? []),
+    ]))
     await Promise.all([...states.map(state => state.current?.engine.close()), ...retiring])
     engines.clear()
     loadDatabases = undefined

@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto"
 import { mkdir, open, readdir, readFile, rename, rm, writeFile } from "node:fs/promises"
 import { hostname } from "node:os"
 
+import { mapWithLimit } from "@vite-hub/internal/concurrency"
 import { join, resolve } from "pathe"
 
 import { readQueueTimes } from "../duration.ts"
@@ -83,6 +84,7 @@ export interface LocalQueueEngineOptions {
 
 const maxTimerDelay = 2 ** 31 - 1
 const storeRetryMaxMs = 30_000
+const fsConcurrencyLimit = 32
 
 function storeRetryDelayMs(failures: number): number {
   return Math.min(10 * 2 ** (failures - 1), storeRetryMaxMs)
@@ -189,8 +191,26 @@ function idempotencyIndexKey(queue: string, idempotencyKey: string): string {
 class JobMap extends Map<string, StoredJob> {
   readonly byId = new Map<string, Set<StoredJob>>()
   readonly byIdempotency = new Map<string, Set<StoredJob>>()
+  readonly deadByQueue = new Map<string, Set<StoredJob>>()
   readonly pendingByQueue = new Map<string, { jobs: Set<StoredJob>, nextAt: number }>()
   readonly expiringJobs = new Set<StoredJob>()
+
+  markDead(job: StoredJob) {
+    if (job.state !== "dead") return
+    let set = this.deadByQueue.get(job.queue)
+    if (!set) {
+      set = new Set()
+      this.deadByQueue.set(job.queue, set)
+    }
+    set.add(job)
+  }
+
+  unmarkDead(job: StoredJob) {
+    const set = this.deadByQueue.get(job.queue)
+    if (!set) return
+    set.delete(job)
+    if (set.size === 0) this.deadByQueue.delete(job.queue)
+  }
 
   markPending(job: StoredJob) {
     if (job.state !== "pending") return
@@ -227,8 +247,14 @@ class JobMap extends Map<string, StoredJob> {
     }
     update(this.byId, job.id)
     if (job.idempotencyKey !== undefined) update(this.byIdempotency, idempotencyIndexKey(job.queue, job.idempotencyKey))
-    if (add) this.markPending(job)
-    else this.unmarkPending(job)
+    if (add) {
+      this.markPending(job)
+      this.markDead(job)
+    }
+    else {
+      this.unmarkPending(job)
+      this.unmarkDead(job)
+    }
   }
 
   override set(key: string, job: StoredJob) {
@@ -247,6 +273,7 @@ class JobMap extends Map<string, StoredJob> {
   override clear() {
     this.byId.clear()
     this.byIdempotency.clear()
+    this.deadByQueue.clear()
     this.pendingByQueue.clear()
     this.expiringJobs.clear()
     super.clear()
@@ -339,8 +366,11 @@ export function createLocalQueueEngine(options: LocalQueueEngineOptions): LocalQ
   }
 
   async function unlink(job: Pick<StoredJob, "key">) {
-    await rm(`${file(job)}.tmp`, { force: true })
-    await rm(file(job), { force: true })
+    const results = await Promise.allSettled([
+      rm(`${file(job)}.tmp`, { force: true }),
+      rm(file(job), { force: true }),
+    ])
+    for (const result of results) if (result.status === "rejected") throw result.reason
   }
 
   function arm(at: number) {
@@ -412,21 +442,28 @@ export function createLocalQueueEngine(options: LocalQueueEngineOptions): LocalQ
   }
 
   async function pruneDead(queue: string) {
-    const dead = [...jobs.values()].filter(job => job.queue === queue && job.state === "dead" && !writingKeys.has(job.key))
+    const queueDead = jobs.deadByQueue.get(queue)
+    if (!queueDead || queueDead.size <= localQueueDeadLimit) return
+    const dead = [...queueDead].filter(job => job.state === "dead" && !writingKeys.has(job.key))
       .sort((a, b) => (a.failedAt ?? 0) - (b.failedAt ?? 0))
+    const excess: StoredJob[] = []
     for (const job of dead.slice(0, Math.max(0, dead.length - localQueueDeadLimit))) {
       if (writingKeys.has(job.key) || jobs.get(job.key) !== job) continue
       jobs.delete(job.key)
+      excess.push(job)
+    }
+    await mapWithLimit(excess, fsConcurrencyLimit, async (job) => {
       await unlink(job).catch((error: unknown) => {
         console.error(`[vitehub:queue] The local provider cannot delete the dead job file ${file(job)}.`, error)
       })
-    }
+    })
   }
 
   async function markDead(job: StoredJob, payload: JobPayload, error: DeliveryError, reason = `after ${job.attempts} attempts`) {
     storeFailures.delete(job)
     job.state = "dead"
     jobs.unmarkPending(job)
+    jobs.markDead(job)
     job.error = error
     job.failedAt = Date.now()
     console.error(`[vitehub:queue] The local provider stopped delivery of a "${job.queue}" job ${reason}. The job stays in ${file(job)}.`)
@@ -457,6 +494,7 @@ export function createLocalQueueEngine(options: LocalQueueEngineOptions): LocalQ
   async function complete(job: StoredJob, payload: JobPayload) {
     job.state = "done"
     jobs.unmarkPending(job)
+    jobs.unmarkDead(job)
     try {
       await unlink(job)
       jobs.delete(job.key)
@@ -546,7 +584,6 @@ export function createLocalQueueEngine(options: LocalQueueEngineOptions): LocalQ
   async function recover() {
     await mkdir(base, { recursive: true })
     await loadClaims()
-    const recovered: StoredJob[] = []
     const names = await readdir(base)
     const pending = new Set(names.filter(name => /^batch-[a-f0-9-]{36}\.pending$/.test(name)))
     const markersToRemove = new Set(pending)
@@ -559,35 +596,42 @@ export function createLocalQueueEngine(options: LocalQueueEngineOptions): LocalQ
         console.error(`[vitehub:queue] The local provider cannot delete the unfinished batch file ${join(base, name)}.`, error)
       }
     }
+    const staleBatchFiles: { marker: string, name: string }[] = []
+    const jsonNames: string[] = []
     for (const name of names) {
       const marker = name.replace(/\.\d+\.json(?:\.tmp)?$/, ".pending")
       if (marker !== name && pending.has(marker)) {
-        await removeBatchFile(name, marker)
+        staleBatchFiles.push({ marker, name })
         continue
       }
-      if (!name.endsWith(".json")) continue
+      if (name.endsWith(".json")) jsonNames.push(name)
+    }
+    await mapWithLimit(staleBatchFiles, fsConcurrencyLimit, ({ marker, name }) => removeBatchFile(name, marker))
+    const loaded = await mapWithLimit(jsonNames, fsConcurrencyLimit, async (name): Promise<StoredJob | undefined> => {
       try {
         const job: unknown = JSON.parse(await readFile(join(base, name), "utf8"))
         if (!isStoredJob(job) || `${job.key}.json` !== name) {
           console.error(`[vitehub:queue] The local provider skips ${join(base, name)}: it is not a stored job.`)
-          continue
+          return undefined
         }
         if (job.state === "done") {
           await unlink(job).catch(() => {})
-          continue
+          return undefined
         }
         if (options.development !== true && job.error && !job.error.code) {
           job.error = { message: "[vitehub] Queue Delivery failed.", name: "Error" }
           await persist(job, {})
         }
         delete job.payload
-        recovered.push(job)
+        return job
       }
       catch (error) {
         console.error(`[vitehub:queue] The local provider skips ${join(base, name)}: it cannot read it.`, error)
+        return undefined
       }
-    }
-    for (const marker of markersToRemove) await removeBatchFile(marker)
+    })
+    await mapWithLimit([...markersToRemove], fsConcurrencyLimit, marker => removeBatchFile(marker))
+    const recovered = loaded.filter((job): job is StoredJob => job !== undefined)
     for (const job of recovered.sort((a, b) => a.enqueuedAt - b.enqueuedAt)) jobs.set(job.key, job)
     for (const queue of new Set(recovered.map(job => job.queue))) await pruneDead(queue)
     schedule()
@@ -626,19 +670,25 @@ export function createLocalQueueEngine(options: LocalQueueEngineOptions): LocalQ
     async clear(filter = {}) {
       await this.start()
       return await mutate(async () => {
-        let cleared = 0
         if (filter.state === undefined) {
           for (const key of claims.keys()) if (filter.queue === undefined || key.startsWith(`${filter.queue}\u0000`)) claims.delete(key)
           await persistClaims(Date.now())
         }
+        const toClear: StoredJob[] = []
         for (const job of jobs.values()) {
           if (job.state === "done" || attemptInFlight(job)) continue
           if (filter.queue !== undefined && job.queue !== filter.queue) continue
           if (filter.state !== undefined && job.state !== filter.state) continue
-          jobs.delete(job.key)
-          await unlink(job)
-          cleared++
+          toClear.push(job)
         }
+        let cleared = 0
+        await mapWithLimit(toClear, fsConcurrencyLimit, async (job) => {
+          if (jobs.get(job.key) !== job || job.state === "done" || attemptInFlight(job)) return
+          if (filter.state !== undefined && job.state !== filter.state) return
+          jobs.delete(job.key)
+          cleared++
+          await unlink(job)
+        })
         return cleared
       })
     },
@@ -790,30 +840,30 @@ export function createLocalQueueEngine(options: LocalQueueEngineOptions): LocalQ
       await this.start()
       return await mutate(async () => {
         const now = Date.now()
-        const held = new Set<string>()
-        for (const job of jobs.values()) {
-          if (job.queue === queue && job.idempotencyKey !== undefined && (job.state === "pending" || attemptInFlight(job))) held.add(job.idempotencyKey)
-        }
-        const dead = [...jobs.values()].filter(job => job.queue === queue && job.state === "dead" && !attemptInFlight(job))
+        const dead = [...(jobs.deadByQueue.get(queue) ?? [])].filter(job => job.state === "dead" && !attemptInFlight(job))
           .sort((a, b) => (b.failedAt ?? 0) - (a.failedAt ?? 0) || b.enqueuedAt - a.enqueuedAt)
         const result: QueueRetryDeadResult = { retried: 0, skipped: [] }
+        const held = new Set<string>()
         const selected: StoredJob[] = []
         for (const job of dead) {
-          if (job.idempotencyKey !== undefined && held.has(job.idempotencyKey)) {
-            result.skipped.push(job.id)
-            continue
+          if (job.idempotencyKey !== undefined) {
+            if (held.has(job.idempotencyKey) || keyHeld(job)) {
+              held.add(job.idempotencyKey)
+              result.skipped.push(job.id)
+              continue
+            }
+            held.add(job.idempotencyKey)
           }
-          if (job.idempotencyKey !== undefined) held.add(job.idempotencyKey)
           selected.push(job)
           writingKeys.add(job.key)
         }
         try {
           for (let start = 0; start < selected.length; start += retryDeadBatchSize) {
-            for (const job of selected.slice(start, start + retryDeadBatchSize)) {
+            await mapWithLimit(selected.slice(start, start + retryDeadBatchSize), fsConcurrencyLimit, async (job) => {
               await revive(job, now)
               writingKeys.delete(job.key)
               result.retried++
-            }
+            })
             schedule()
           }
         }
