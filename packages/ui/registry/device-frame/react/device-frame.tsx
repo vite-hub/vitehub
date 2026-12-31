@@ -210,13 +210,13 @@ export function DeviceFrameToolbar({ label = "Device", start, end, "device-icon"
     <div aria-label={label} data-slot="device-frame-toolbar" role="toolbar">
       {start}
       <label data-focus-ring="" data-slot="device-frame-select">
-        {deviceIcon === undefined ? <Icon aria-hidden="true" data-slot="device-frame-icon" strokeWidth={1.75} /> : renderSlot(deviceIcon, { kind })}
+        {deviceIcon === undefined ? <Icon aria-hidden="true" data-slot="device-frame-icon" strokeWidth={1.5} /> : renderSlot(deviceIcon, { kind })}
         <span aria-hidden="true" data-slot="device-frame-select-label">{frame.preset?.label ?? "Custom"}</span>
         <select aria-label={label} value={frame.preset ? size.id : "custom"} onChange={(event) => frame.pick(event.target.value)}>
           {frame.presets.map((item) => <option key={item.id} value={item.id}>{`${item.label} · ${item.width} × ${item.height}`}</option>)}
           {frame.preset ? null : <option disabled value="custom">Custom</option>}
         </select>
-        <ChevronDown aria-hidden="true" data-slot="device-frame-chevron" strokeWidth={1.75} />
+        <ChevronDown aria-hidden="true" data-slot="device-frame-chevron" strokeWidth={1.5} />
       </label>
       <NumberField
         aria-label="Width"
@@ -238,7 +238,7 @@ export function DeviceFrameToolbar({ label = "Device", start, end, "device-icon"
         }}
       />
       <button data-slot="device-frame-button" type="button" onClick={frame.rotate}>
-        {rotateIcon ?? <RotateCcwSquare aria-hidden="true" data-slot="device-frame-icon" strokeWidth={1.75} />}
+        {rotateIcon ?? <RotateCcwSquare aria-hidden="true" data-slot="device-frame-icon" strokeWidth={1.5} />}
         <span>Rotate</span>
       </button>
       {frame.breakpoints.length
@@ -278,7 +278,7 @@ export function DeviceFrameToolbar({ label = "Device", start, end, "device-icon"
         <button aria-pressed={size.zoom === null ? "true" : "false"} data-slot="device-frame-button" type="button" onClick={() => frame.update({ zoom: null })}>Fit</button>
         {end}
         <button aria-label="Leave device mode" data-slot="device-frame-close" title="Leave device mode" type="button" onClick={() => frame.update({ on: false })}>
-          {closeIcon ?? <X aria-hidden="true" data-slot="device-frame-icon" strokeWidth={1.75} />}
+          {closeIcon ?? <X aria-hidden="true" data-slot="device-frame-icon" strokeWidth={1.5} />}
         </button>
       </div>
     </div>

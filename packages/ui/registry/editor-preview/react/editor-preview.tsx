@@ -128,7 +128,7 @@ export function EditorPreview(props: EditorPreviewProps) {
               {revealAt && activePath
                 ? (
                     <button aria-label={revealLabel} data-slot="editor-preview-reveal" style={placed({ top: revealAt.top })} title={revealLabel} type="button" onClick={() => revealInPreview(activePath)}>
-                      <ScanEye aria-hidden="true" strokeWidth={1.75} />
+                      <ScanEye aria-hidden="true" strokeWidth={1.5} />
                     </button>
                   )
                 : null}
@@ -146,7 +146,7 @@ export function EditorPreview(props: EditorPreviewProps) {
             {editor && edit?.path
               ? (
                   <button data-slot="editor-preview-edit" style={placed(edit)} type="button" onClick={() => edit.path && focusInEditor(edit.path)}>
-                    <PencilLine aria-hidden="true" strokeWidth={1.75} />
+                    <PencilLine aria-hidden="true" strokeWidth={1.5} />
                     <span>{editLabel}</span>
                   </button>
                 )

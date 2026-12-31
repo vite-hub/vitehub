@@ -136,7 +136,7 @@
         {/if}
         {#if revealAt && activePath}
           <button aria-label={revealLabel} data-slot="editor-preview-reveal" style:--vh-editor-preview-top={revealAt.top} title={revealLabel} type="button" onclick={() => activePath && revealInPreview(activePath)}>
-            <ScanEye aria-hidden="true" strokeWidth={1.75} />
+            <ScanEye aria-hidden="true" strokeWidth={1.5} />
           </button>
         {/if}
       </div>
@@ -156,7 +156,7 @@
       {/if}
       {#if editor && edit?.path}
         <button data-slot="editor-preview-edit" style:--vh-editor-preview-top={edit.top} style:--vh-editor-preview-left={edit.left} type="button" onclick={() => edit?.path && focusInEditor(edit.path)}>
-          <PencilLine aria-hidden="true" strokeWidth={1.75} />
+          <PencilLine aria-hidden="true" strokeWidth={1.5} />
           <span>{editLabel}</span>
         </button>
       {/if}

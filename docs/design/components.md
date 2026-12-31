@@ -83,7 +83,7 @@ Use `kbd` for shortcut labels. Hide keyboard hints on touch screens when the sam
 
 ## Icons
 
-Use the ViteHub set (`i-vitehub-*`) for Server Primitives and docs areas, and Lucide (`i-lucide-*`) for other interface icons. The docs draw both on a 24px grid with a 1.5px stroke, round caps, and round joins. Add a missing primitive icon to `packages/icons`. Brand logos come from Simple Icons (`i-simple-icons-*`). Never mix in another icon set.
+Use the ViteHub set (`i-vitehub-*`) for Server Primitives and docs areas, and Lucide (`i-lucide-*`) for other interface icons. Both have a 24px grid, a 1.5px stroke, round caps, and round joins, everywhere. Only the mark of a checkbox or a step uses 3, because it is very small. `@vite-hub/ui/styles.css` sets the stroke of Lucide icons, so do not set it on an icon. Add a missing primitive icon to `packages/icons`. Brand logos come from Simple Icons (`i-simple-icons-*`). Never mix in another icon set.
 
 Use one icon for one action:
 
