@@ -115,7 +115,7 @@ onBeforeUnmount(() => {
         <slot />
       </div>
       <div class="vitehub-sidebar__rule" />
-      <ConsoleSidebarItem v-if="homeLink" :label="homeLink.label" icon="i-lucide-arrow-up-right" :href="homeLink.href" />
+      <ConsoleSidebarItem v-if="homeLink" :label="homeLink.label" icon="i-lucide-arrow-left" :href="homeLink.href" />
       <slot name="footer" />
     </nav>
   </div>

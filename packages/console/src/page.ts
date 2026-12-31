@@ -57,7 +57,8 @@ export function renderConsolePage(html: string, request: Request, homeLink?: Con
   return marked.replace("<head>", `<head>\n    <link rel="preload" href="${consoleAccountPath}" as="fetch" crossorigin>`)
 }
 
-function attribute(value: string): string {
+/** Escapes a value for a double-quoted HTML attribute. */
+export function attribute(value: string): string {
   return value.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
 }
 
