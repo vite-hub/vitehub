@@ -333,7 +333,7 @@ describe("Process Schedule Runtime", () => {
     expect(idleRun).toHaveBeenCalledWith(expect.objectContaining({ scheduledAt: new Date("2026-11-09T10:00:00.000Z") }))
   })
 
-  it.each(["failed lookup", "missing checkpoint"])("scans the full recovery window after a %s", async (scenario) => {
+  it.each(["failed lookup", "missing checkpoint", "failed lookup and missing checkpoint", "stale checkpoint"])("scans the full recovery window after a %s", async (scenario) => {
     const kv = new Map<string, unknown>()
     const baseStore = createKVScheduleRunStore({ kvStore: {
       delete: async key => { kv.delete(key) },
@@ -346,7 +346,14 @@ describe("Process Schedule Runtime", () => {
     const unfinishedTime = new Date("2026-11-09T09:20:00.000Z")
     await baseStore.createRun({ attemptCount: 1, createdAt: unfinishedTime, id: toRunId("static", "alpha", unfinishedTime), scheduleId: "alpha", scheduledAt: unfinishedTime, status: "running", target: "alpha", updatedAt: unfinishedTime })
 
-    if (scenario === "missing checkpoint") {
+    const failLookup = scenario.includes("failed lookup")
+    if (scenario === "stale checkpoint") {
+      const checkpoint = [...kv].filter(([key]) => key.includes("/newest-run/"))
+      const scheduledAt = new Date("2026-11-09T09:40:00.000Z")
+      await baseStore.createRun({ attemptCount: 1, createdAt: scheduledAt, id: toRunId("static", "alpha", scheduledAt), scheduleId: "alpha", scheduledAt, status: "running", target: "alpha", updatedAt: scheduledAt })
+      for (const [key, value] of checkpoint) kv.set(key, value)
+    }
+    if (scenario.includes("missing checkpoint")) {
       for (const key of kv.keys()) {
         if (key.includes("/newest-run/")) kv.delete(key)
       }
@@ -359,7 +366,7 @@ describe("Process Schedule Runtime", () => {
       now: () => new Date("2026-11-09T10:00:20.000Z"),
       onError,
       registry: { alpha: async () => ({ cron: "*/10 * * * *", run }) },
-      scheduleRunStore: scenario === "missing checkpoint" ? baseStore : {
+      scheduleRunStore: !failLookup ? baseStore : {
         ...baseStore,
         async listRunsBatch() {
           throw batchFailure
@@ -379,7 +386,7 @@ describe("Process Schedule Runtime", () => {
       await controller.close()
     }
 
-    if (scenario === "failed lookup") expect(onError).toHaveBeenCalledWith(batchFailure)
+    if (failLookup) expect(onError).toHaveBeenCalledWith(batchFailure)
   })
 
   it("pools candidate recovery IDs across multiple active schedules into 100-key concurrent batches", async () => {

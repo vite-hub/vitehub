@@ -190,6 +190,7 @@ async function installRuntime(options: ProcessScheduleRuntimeOptions): Promise<S
   const activeWakes = new Set<Promise<void>>()
   let closing = false
   let definitions = new Map<string, StaticScheduleEntry>()
+  const recoveredTimes = new Map<string, Date>()
   let startupLatestRuns: Map<string, ScheduleRunRecord | undefined> | undefined
 
   function waitUntil(value: PromiseLike<unknown>): void {
@@ -209,22 +210,22 @@ async function installRuntime(options: ProcessScheduleRuntimeOptions): Promise<S
       if (startupLatestRuns?.has(scheduleId)) {
         const run = startupLatestRuns.get(scheduleId)
         startupLatestRuns.delete(scheduleId)
-        return run?.scheduledAt
+        return run?.scheduledAt ?? recoveredTimes.get(scheduleId)
       }
       const [run] = await options.scheduleRunStore.listRuns({ scheduleId, idPrefix: "srun_static_", limit: 1 })
-      return run?.scheduledAt
+      return run?.scheduledAt ?? recoveredTimes.get(scheduleId)
     },
     ...(options.scheduleRunStore.listRunsBatch && {
       async latestScheduledAtBatch(scheduleIds) {
         if (startupLatestRuns && scheduleIds.every(id => startupLatestRuns!.has(id))) {
           const cached = startupLatestRuns
           startupLatestRuns = undefined
-          return scheduleIds.map(id => cached.get(id)?.scheduledAt)
+          return scheduleIds.map(id => cached.get(id)?.scheduledAt ?? recoveredTimes.get(id))
         }
         const results = await options.scheduleRunStore.listRunsBatch!(
           scheduleIds.map(scheduleId => ({ scheduleId, idPrefix: "srun_static_", limit: 1 })),
         )
-        return results.map(runs => runs[0]?.scheduledAt)
+        return scheduleIds.map((id, index) => results[index]?.[0]?.scheduledAt ?? recoveredTimes.get(id))
       },
     }),
     reportError,
@@ -357,10 +358,8 @@ async function installRuntime(options: ProcessScheduleRuntimeOptions): Promise<S
           const run = runs[index]
           if (!run) continue
           const scheduleId = batch[index]!.scheduleId
-          if (latestBySchedule?.has(scheduleId)) {
-            const latest = latestBySchedule.get(scheduleId)
-            if (!latest || latest.scheduledAt < run.scheduledAt) latestBySchedule.set(scheduleId, run)
-          }
+          const recovered = recoveredTimes.get(scheduleId)
+          if (!recovered || recovered < run.scheduledAt) recoveredTimes.set(scheduleId, run.scheduledAt)
           if (run.status !== "queued" && run.status !== "running") continue
           held.set(run.id, { scheduleId, scheduledAt: run.scheduledAt })
         }
@@ -436,6 +435,7 @@ async function installRuntime(options: ProcessScheduleRuntimeOptions): Promise<S
     }
     finally {
       startupLatestRuns = undefined
+      recoveredTimes.clear()
     }
   }
   catch (error) {
