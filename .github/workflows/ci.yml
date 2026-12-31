@@ -616,6 +616,10 @@ jobs:
       - name: Compare the ports with Vue
         working-directory: packages/ui/frameworks
         run: corepack pnpm test --shard ${{ matrix.shard }}
+      - name: Scroll the chat in Vue, React and Svelte
+        if: ${{ matrix.shard == '2/6' }}
+        working-directory: packages/ui/frameworks
+        run: corepack pnpm run test:scroller
 
   # Installs every @vitehub registry item with shadcn-vue into four new apps (Vite + Vue + Tailwind 4, Nuxt 5,
   # stock shadcn-vue with Reka UI, and Nuxt 5 with Nuxt UI), builds each one, and renders the examples in Chromium.
