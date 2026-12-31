@@ -162,7 +162,7 @@ it("resolves concurrent steady-state sends in parallel without serializing", asy
   }
 })
 
-it("does not revert to a stale connection when a slow resolution finishes after a newer swap", async () => {
+it.each(["swap", "reuse"])("ignores a stale connection after a newer %s", async (mode) => {
   vi.stubEnv("QUEUE_POSTGRES_URL", "")
   const clientA = postgres("postgres://localhost/queue?application_name=a")
   const clientB = postgres("postgres://localhost/queue?application_name=b")
@@ -186,19 +186,21 @@ it("does not revert to a stale connection when a slow resolution finishes after 
     const client = await createPostgresQueueRuntimeClient({ ...config, queue: "jobs" })
     expect(created).toHaveLength(1)
 
+    if (mode === "reuse") currentClient = clientB
+    const expectedEngines = mode === "reuse" ? 1 : 2
     holdNext = true
     const staleSend = client.send({ from: "stale" })
     await slowStarted.promise
 
-    currentClient = clientB
+    currentClient = mode === "reuse" ? clientA : clientB
     const [freshError] = await client.send({ from: "fresh" })
     expect(freshError).toBeUndefined()
-    expect(created).toHaveLength(2)
+    expect(created).toHaveLength(expectedEngines)
 
     releaseSlow.resolve()
     const [staleError] = await staleSend
     expect(staleError).toBeUndefined()
-    expect(created).toHaveLength(2)
+    expect(created).toHaveLength(expectedEngines)
   }
   finally {
     releaseSlow.resolve()

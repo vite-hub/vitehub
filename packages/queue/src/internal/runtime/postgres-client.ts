@@ -111,6 +111,7 @@ function swapPostgresQueueEngine(
         ? await resolvePostgresQueueConnection(config)
         : initial
       assertOpen()
+      state.version++
       if (state.current?.key === key) {
         startWorkers(state, state.current.engine)
         return state.current.engine
@@ -125,7 +126,6 @@ function swapPostgresQueueEngine(
         refreshConnection: async () => { await usePostgresQueueEngine(config) },
       })
       state.current = { engine, key }
-      state.version++
       if (previous) {
         const closingPrevious = previous.close().catch((error: unknown) => {
           console.error("[vitehub:queue] The postgres driver cannot close its previous connection.", error)
@@ -155,6 +155,7 @@ async function usePostgresQueueEngine(config: EngineConfig): Promise<PostgresQue
     const resolved = await resolvePostgresQueueConnection(config)
     assertOpen()
     if (!state.swap && state.current?.key === resolved.key) {
+      state.version++
       startWorkers(state, state.current.engine)
       return state.current.engine
     }
@@ -162,6 +163,7 @@ async function usePostgresQueueEngine(config: EngineConfig): Promise<PostgresQue
       await state.swap.catch(() => {})
       assertOpen()
       if (!state.swap && state.current?.key === resolved.key) {
+        state.version++
         startWorkers(state, state.current.engine)
         return state.current.engine
       }

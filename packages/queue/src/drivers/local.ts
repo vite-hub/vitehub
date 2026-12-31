@@ -681,11 +681,15 @@ export function createLocalQueueEngine(options: LocalQueueEngineOptions): LocalQ
           if (filter.state !== undefined && job.state !== filter.state) continue
           toClear.push(job)
         }
+        let cleared = 0
         await mapWithLimit(toClear, fsConcurrencyLimit, async (job) => {
+          if (jobs.get(job.key) !== job || job.state === "done" || attemptInFlight(job)) return
+          if (filter.state !== undefined && job.state !== filter.state) return
           jobs.delete(job.key)
+          cleared++
           await unlink(job)
         })
-        return toClear.length
+        return cleared
       })
     },
     close() {
