@@ -3,6 +3,8 @@ import * as drizzle from "drizzle-orm"
 
 import type { EnvSqlRunner } from "@vite-hub/env/database"
 
+import type { SQL, SQLWrapper } from "drizzle-orm"
+
 const sql = drizzle.sql
 
 export function oauthReferences(db: EnvSqlRunner, namespace: string, initialize: () => Promise<void>) {
@@ -47,5 +49,14 @@ export function oauthReferences(db: EnvSqlRunner, namespace: string, initialize:
     await db.run(sql`INSERT INTO vitehub_connection_oauth_refs (namespace, name, key, revision) SELECT ${namespace}, json_extract(value, '$[0]'), json_extract(value, '$[1]'), json_extract(value, '$[2]') FROM json_each(${payload}) WHERE true ON CONFLICT (namespace, key, name) DO UPDATE SET revision = excluded.revision`)
   }
 
-  return { prepareReferences, retain, retainMany }
+  async function removeStale(target: string, stale: readonly { name: string, key: string, revision: string }[], leaseTable: SQLWrapper, scope: SQL) {
+    if (!stale.length) return
+    const payload = JSON.stringify(stale)
+    const candidates = db.postgres
+      ? sql`SELECT name, key, revision FROM jsonb_to_recordset(${payload}::jsonb) AS r(name TEXT, key TEXT, revision TEXT)`
+      : sql`SELECT json_extract(value, '$.name'), json_extract(value, '$.key'), json_extract(value, '$.revision') FROM json_each(${payload})`
+    await db.run(sql`DELETE FROM vitehub_connection_oauth_refs WHERE namespace = ${namespace} AND (name, key, revision) IN (${candidates}) AND key IN (SELECT key FROM vitehub_connection_oauth_refs WHERE namespace = ${namespace} AND name = ${target}) AND NOT EXISTS (SELECT 1 FROM ${leaseTable} WHERE ${scope}name = vitehub_connection_oauth_refs.name)`)
+  }
+
+  return { prepareReferences, removeStale, retain, retainMany }
 }

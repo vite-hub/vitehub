@@ -601,7 +601,7 @@ export function createDatabaseConnectionStore(options: { activityRetention?: Con
     return { handled: true, value }
   }
 
-  const { prepareReferences, retain, retainMany } = oauthReferences(db, namespace, initialize)
+  const { prepareReferences, removeStale, retain, retainMany } = oauthReferences(db, namespace, initialize)
   async function assertAtomicRemoval() {
     if (db.postgres) return
     const driver = options.db
@@ -764,11 +764,13 @@ export function createDatabaseConnectionStore(options: { activityRetention?: Con
           if (value.success) await restore(key.slice("connection/".length), value.output.client)
         }
         await retainMany(toRetain)
+        const stale: Array<{ name: string, key: string, revision: string }> = []
         for (const row of refs) {
           const { name, key, revision } = v.parse(v.object({ name: identifier, key: identifier, revision: identifier }), row)
           if (live.has(JSON.stringify([name, key])) || (unresolved.has(name) && key.startsWith("connections-server/"))) continue
-          await db.run(sql`DELETE FROM vitehub_connection_oauth_refs WHERE namespace = ${namespace} AND name = ${name} AND key = ${key} AND revision = ${revision} AND key IN (SELECT key FROM vitehub_connection_oauth_refs WHERE namespace = ${namespace} AND name = ${target}) AND NOT EXISTS (SELECT 1 FROM ${leaseTable} WHERE ${scope}name = ${name})`)
+          stale.push({ name, key, revision })
         }
+        await removeStale(target, stale, leaseTable, scope)
         return { preserveDiscovery: unresolved.size > 0 }
       },
       async assertLease(name, owner, revision) {

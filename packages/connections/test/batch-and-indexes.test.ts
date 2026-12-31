@@ -449,7 +449,7 @@ describe("Connections D1 batching, indexes, backoff, and bad-condition invariant
         await removal.retain(name, clientKey)
         await removal.retain(name, `connections-server/host-${i % 3}`)
       }
-      await removal.retain("ghost", "connections-client/shared-0")
+      for (let i = 0; i < 10; i++) await removal.retain(`ghost-${i}`, "connections-client/shared-0")
 
       metered.reset()
       const result = await removal.reconcile("svc-0", Date.now(), async name => `connections-server/host-${Number(name.slice(4)) % 3}`)
@@ -460,7 +460,7 @@ describe("Connections D1 batching, indexes, backoff, and bad-condition invariant
         args: ["connections:owner-1"],
         sql: "SELECT name, key FROM vitehub_connection_oauth_refs WHERE namespace = ? ORDER BY name, key",
       })
-      expect(remainingRefs.rows.some(r => r.name === "ghost")).toBe(false)
+      expect(remainingRefs.rows.some(r => String(r.name).startsWith("ghost-"))).toBe(false)
       expect(remainingRefs.rows.filter(r => r.name === "svc-1")).toHaveLength(2)
 
       await metered.client.execute({

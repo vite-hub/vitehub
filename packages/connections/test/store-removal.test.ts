@@ -64,7 +64,7 @@ it("batches OAuth reference reconciliation on Postgres", async () => {
     })
     await removal.retain(name, clientKey)
   }
-  await removal.retain("stale", "connections-client/c-0")
+  for (let i = 0; i < 10; i++) await removal.retain(`stale-${i}`, "connections-client/c-0")
 
   queries = 0
   const result = await removal.reconcile("svc-0", Date.now(), async name => `connections-server/s-${Number(name.slice(4)) % 2}`)
@@ -72,6 +72,6 @@ it("batches OAuth reference reconciliation on Postgres", async () => {
   expect(queries).toBeLessThanOrEqual(6)
 
   const rows = (await pg.query("SELECT name, key FROM vitehub_connection_oauth_refs WHERE namespace = $1 ORDER BY name, key", ["connections:first"]) as { rows: Array<{ key: string, name: string }> }).rows
-  expect(rows.some(r => r.name === "stale")).toBe(false)
+  expect(rows.some(r => String(r.name).startsWith("stale-"))).toBe(false)
   expect(rows.filter(r => r.name === "svc-1")).toHaveLength(2)
 }, 60_000)
