@@ -60,20 +60,20 @@ describe("consolePageServes", () => {
   })
 
   it("does not serve HTML for a file that does not exist", () => {
-    for (const path of ["/no-such-file.png", "/favicon.ico", "/robots.txt", "/sitemap.xml", "/backup.zip", "/wp-login.php", "/old/chunk-1a2b.JS"]) expect(consolePageServes(path), path).toBe(false)
+    for (const path of ["/no-such-file.png", "/favicon.ico", "/robots.txt", "/sitemap.xml", "/backup.zip", "/wp-login.php", "/old/chunk-1a2b.JS", "/README.md", "/backup.rar", "/.env.local", "/.git/config", "/favicon.ico/", "/favicon%2Eico", "/%2egit/config"]) expect(consolePageServes(path), path).toBe(false)
   })
 
-  it("serves the page at screens whose names hold a dot", () => {
+  it("serves the page at paths whose names hold a dot", () => {
     for (const path of [
       "/content/posts/release-1.0",
+      "/Content/posts/release-1.0",
       "/content/packages/vue.js",
       "/content/posts/2026/logo.png",
       "/databases/analytics.db",
       "/databases/default/main.users",
       "/agents/support/invocations/1700000000.123",
       "/agents/support/invocations/report.json",
-      "/releases/notes/v0.19.1",
-      "/content.v2",
+      "/invite/gh.octocat.3f0c1a52-6d1e-4b7e-9a55-0d8c2f4b7e11",
     ]) expect(consolePageServes(path), path).toBe(true)
   })
 

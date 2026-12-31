@@ -30,18 +30,18 @@ export function consolePageBoot(request: Request): ConsolePageBoot {
  */
 export const consoleAccountPath = "/api/account"
 
-const siteFilePath = /\.(?:asp|aspx|avif|bak|bmp|cgi|css|csv|env|gif|gz|htm|html|ico|ini|jpeg|jpg|js|json|jsp|log|map|mjs|mp3|mp4|otf|pdf|php|png|sql|svg|tar|tgz|tiff|ttf|txt|wasm|webm|webmanifest|webp|woff|woff2|xml|yaml|yml|zip)$/i
-
-const screensWithChosenNames = /^\/(?:agents|content|databases)\//
+const pathsWithNames = /^\/(?:agents|content|databases|invite)\//i
 
 /**
  * Whether the HTML fallback serves the Console page at a path. Routes and assets under /api, /p, /assets, /fonts, /mcp,
- * /page, /.well-known and the retired versioned skill routes answer a JSON 404 instead. So does a path that names a
- * file, such as `/favicon.ico`, unless it is below a screen whose names can look like one.
+ * /page, /.well-known and the retired versioned skill routes answer a JSON 404 instead. So does a path with a dot, such
+ * as `/favicon.ico` or `/.env.local`: the Console's own paths have none, except below the prefixes of `pathsWithNames`,
+ * which hold an invocation, a document, a database, a table, or an invitation (`gh.<login>.<uuid>`). Any path below those
+ * gets the page. Add the prefix of a new route with such names.
  */
 export function consolePageServes(pathname: string): boolean {
   if (/^\/(?:(?:api|p|assets|fonts|mcp|page|\.well-known)(?:\/|$)|skills\/.)/.test(pathname)) return false
-  return !siteFilePath.test(pathname) || screensWithChosenNames.test(pathname)
+  return !/\.|%2e/i.test(pathname) || pathsWithNames.test(pathname)
 }
 
 /**
