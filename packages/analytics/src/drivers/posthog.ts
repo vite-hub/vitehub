@@ -158,7 +158,7 @@ export function createPostHogAnalyticsDriver(options: PostHogAnalyticsOptions): 
       const conditions = steps.map(name => `event = ${name}`).join(", ")
       const names = [...new Set(steps)].join(", ")
       const [row = []] = await hogql(
-        `select ${counts} from (select windowFunnel(${windowMs})(toUInt64(toUnixTimestamp64Milli(timestamp)), ${conditions}) as level from events where ${inRange(query)} and event in (${names}) and ${visitor} is not null group by ${visitor})`,
+        `select ${counts} from (select windowFunnel(${windowMs})(_toUInt64(toUnixTimestamp64Milli(timestamp)), ${conditions}) as level from events where ${inRange(query)} and event in (${names}) and ${visitor} is not null group by ${visitor})`,
       )
       return query.steps.map((event, index) => ({ event, visitors: Number(row[index] ?? 0) }))
     },
