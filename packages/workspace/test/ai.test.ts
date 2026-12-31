@@ -150,12 +150,14 @@ describe("createWorkspaceTools", () => {
       shellWorkspace: async () => ({ createReadonlyWorkspaceFs, runWorkspaceInspectionCommand }),
     })
 
-    await expect(runShell(createWorkspaceTools(createAssets({ "README.md": "# Docs\n" })), "cat README.md")).resolves.toMatchObject({
+    const tools = createWorkspaceTools(createAssets({ "README.md": "# Docs\n" }))
+    await expect(runShell(tools, "cat README.md")).resolves.toMatchObject({
       exitCode: 0,
       stdout: "configured\n",
     })
+    await expect(runShell(tools, "pwd")).resolves.toMatchObject({ exitCode: 0 })
     expect(createReadonlyWorkspaceFs).toHaveBeenCalledOnce()
-    expect(runWorkspaceInspectionCommand).toHaveBeenCalledOnce()
+    expect(runWorkspaceInspectionCommand).toHaveBeenCalledTimes(2)
   })
 
   it("forwards tool cancellation to a custom Shell driver", async () => {

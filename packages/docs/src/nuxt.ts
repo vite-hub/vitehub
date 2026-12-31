@@ -947,14 +947,14 @@ const docsNuxtModule: DocsNuxtModule = defineNuxtModule<DocsModuleOptions>({
       }
     })
 
-    addServerHandler({ route: "/api/_docs/page/**", handler: resolver.resolve("./runtime/server/page.js") })
-    addServerHandler({ route: "/api/_docs/search.json", handler: resolver.resolve("./runtime/server/search.js") })
-    addServerHandler({ route: "/sitemap.xml", handler: resolver.resolve("./runtime/server/sitemap.js") })
+    addServerHandler({ route: "/api/_docs/page/**", lazy: true, handler: resolver.resolve("./runtime/server/page.js") })
+    addServerHandler({ route: "/api/_docs/search.json", lazy: true, handler: resolver.resolve("./runtime/server/search.js") })
+    addServerHandler({ route: "/sitemap.xml", lazy: true, handler: resolver.resolve("./runtime/server/sitemap.js") })
     addServerHandler({ middleware: true, handler: resolver.resolve("./runtime/server/trailing-slash.js") })
     for (const method of ["get", "head"] as const) {
-      for (const route of ["/llms.txt", "/llms-full.txt", "/sitemap.md"]) addServerHandler({ route, method, handler: resolver.resolve("./runtime/server/llms.js") })
+      for (const route of ["/llms.txt", "/llms-full.txt", "/sitemap.md"]) addServerHandler({ route, method, lazy: true, handler: resolver.resolve("./runtime/server/llms.js") })
     }
-    if (config.mcp) addServerHandler({ route: "/mcp", handler: resolver.resolve("./runtime/server/mcp.js") })
+    if (config.mcp) addServerHandler({ route: "/mcp", lazy: true, handler: resolver.resolve("./runtime/server/mcp.js") })
     if (config.markdownPages) addServerHandler({ middleware: true, handler: resolver.resolve("./runtime/server/markdown.js") })
 
     /**
@@ -1101,7 +1101,7 @@ const docsNuxtModule: DocsNuxtModule = defineNuxtModule<DocsModuleOptions>({
           }
         }
       }
-      nitro.handlers = [...nitro.handlers ?? [], ...(["get", "head"] as const).map(method => ({ route: "/raw/**", method, handler: resolver.resolve("./runtime/server/raw.js") }))]
+      nitro.handlers = [...nitro.handlers ?? [], ...(["get", "head"] as const).map(method => ({ route: "/raw/**", method, lazy: true, handler: resolver.resolve("./runtime/server/raw.js") }))]
       nitro.alias = {
         ...nitro.alias,
         "#docs/manifest": manifestFile, "#docs/content": contentFile, "#docs/parser": parserFile, "#docs/example-sources": exampleSourcesFile, "#docs/image-sizes": imageSizesFile, "#docs/agent": agentFile,

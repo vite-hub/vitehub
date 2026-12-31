@@ -126,7 +126,8 @@ export interface GitHubInstallOptions {
   /**
    * A shared pnpm store outside the workspaces. Its corepack directory caches pinned pnpm versions.
    * Installs copy files out of it and never link them, so a pass that edits `node_modules` cannot
-   * change what another pull request receives. Defaults to a store inside each workspace.
+   * change what another pull request receives. A relative path starts at this process's working
+   * directory. Defaults to a store inside each workspace.
    */
   store?: string;
 }
@@ -192,7 +193,7 @@ export async function installGitHubPullRequestWorkspace(target: string, signal?:
   if (activity) activity.running++;
   try {
     signal?.throwIfAborted();
-    await installWorkspace(target, signal, run, options.store);
+    await installWorkspace(target, signal, run, options.store && resolve(options.store));
   } finally {
     if (activity) { activity.running--; activity.finished++; }
     release();
