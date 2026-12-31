@@ -534,8 +534,11 @@ describe("@vite-hub/shell workspace inspection", () => {
   it("returns an earlier missing path without waiting for a later lookup", async () => {
     const workspace = new MemoryWorkspace({})
     const fs = createReadonlyWorkspaceFs(workspace)
-    const slow = Promise.withResolvers<boolean>()
-    fs.exists = async path => path === "slow.txt" ? slow.promise : false
+    let rejectSlow!: (error: Error) => void
+    const slow = new Promise<boolean>((_resolve, reject) => {
+      rejectSlow = reject
+    })
+    fs.exists = async path => path === "slow.txt" ? slow : false
     try {
       await expect(runWorkspaceInspectionCommand(workspace, "cat missing.txt slow.txt", {
         fs,
@@ -545,7 +548,7 @@ describe("@vite-hub/shell workspace inspection", () => {
       })
     }
     finally {
-      slow.reject(new Error("Lookup failed"))
+      rejectSlow(new Error("Lookup failed"))
     }
   })
 
