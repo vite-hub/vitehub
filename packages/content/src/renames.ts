@@ -126,28 +126,55 @@ export async function pendingRenames<TRevision extends RevisionWithMetadata>(
   deleted: ReadonlySet<string>,
   scanLimit: number,
 ): Promise<Map<string, string>> {
-  const origins = new Map([...added].map(id => [id, id]))
+  const byOrigin = new Map<string, string[]>()
+  for (const id of added) {
+    if (!byOrigin.has(id)) byOrigin.set(id, [id])
+  }
   const found = new Map<string, string>()
+  if (!byOrigin.size || !deleted.size) return found
   let cursor: string | undefined
   let scanned = 0
   do {
     const page = await list(cursor)
     for (const revision of page.revisions) {
       scanned++
-      for (const [id, origin] of origins) {
-        const entry = revisionEntry(revision, collection, origin, locale, sourceLocale)
-        if (!entry) continue
-        const from = entry.renamedFrom
+      const content = revision.metadata?.content
+      const documents = isPlainRecord(content) ? content.documents : undefined
+      if (!Array.isArray(documents) || !documents.length) continue
+      let seen: Set<string> | undefined
+      let transitions: Array<{ origin: string, ids: string[], from: string | undefined }> | undefined
+      let isRemove: boolean | undefined
+      for (const document of documents) {
+        if (!isPlainRecord(document)) continue
+        if (document.collection !== collection || (document.locale ?? sourceLocale) !== locale) continue
+        const origin = document.id
+        if (typeof origin !== "string") continue
+        const ids = byOrigin.get(origin)
+        if (!ids || seen?.has(origin)) continue
+        ;(seen ??= new Set()).add(origin)
+        const from = document.renamedFrom
         if (typeof from === "string") {
-          if (deleted.has(from)) {
-            found.set(id, from)
-            origins.delete(id)
-          }
-          else origins.set(id, from)
+          ;(transitions ??= []).push({ origin, ids, from })
         }
-        else if (revisionAction(revision) === "remove" || entry.removed === true) origins.delete(id)
+        else if (document.removed === true || (isRemove ??= revisionAction(revision) === "remove")) {
+          ;(transitions ??= []).push({ origin, ids, from: undefined })
+        }
       }
-      if (!origins.size) return found
+      if (transitions) {
+        for (const { origin } of transitions) byOrigin.delete(origin)
+        for (const { ids, from } of transitions) {
+          if (from === undefined) continue
+          if (deleted.has(from)) {
+            for (const id of ids) found.set(id, from)
+          }
+          else {
+            const target = byOrigin.get(from)
+            if (target) target.push(...ids)
+            else byOrigin.set(from, [...ids])
+          }
+        }
+        if (!byOrigin.size) return found
+      }
     }
     cursor = page.cursor
   } while (cursor && scanned < scanLimit)
