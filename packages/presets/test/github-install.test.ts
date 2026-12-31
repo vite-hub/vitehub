@@ -3,7 +3,7 @@ import * as snapshots from "../src/github/install-snapshot.ts";
 import * as inputs from "../src/github/install-inputs.ts";
 import { chmod, symlink, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, relative } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
 import { validateGitHubInstallInputs } from "../src/github/install-inputs.ts";
 import { assertGitHubDependenciesCurrent, createGitHubInstallSlots, hasCurrentGitHubDependencies, installGitHubPullRequestWorkspace, isGitHubLockfileDefect, readGitHubDependencyStatus } from "../src/github/install.ts";
@@ -112,6 +112,16 @@ it("installs from a store outside the workspace and copies files out of it", asy
   expect((await readFile(join(root, ".git", "args.txt"), "utf8")).split("\n")).toEqual([
     "pnpm@10.34.6", "install", "--frozen-lockfile", "--ignore-scripts", "--ignore-pnpmfile", "--config.manage-package-manager-versions=false", `--store-dir=${store}`, "--package-import-method=copy", "",
   ]);
+});
+it("shares a store given as a relative path instead of creating one in each temporary install folder", async () => {
+  const root = await fixture();
+  const store = await mkdtemp(join(tmpdir(), "vitehub-store-"));
+  roots.push(store);
+  await installGitHubPullRequestWorkspace(root, undefined, async ({ cwd, command, env }) => {
+    expect(command).toContain(`--store-dir=${store}`);
+    expect(env.COREPACK_HOME).toBe(join(store, "corepack"));
+    await mkdir(join(cwd, "node_modules"));
+  }, { store: relative(process.cwd(), store) });
 });
 it("reuses the cached pnpm version in a fresh workspace with a separate home", async () => {
   const first = await fixture();
