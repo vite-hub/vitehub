@@ -2,8 +2,9 @@
  * Owns trace activity and trace payload normalization for runtime trace events.
  *
  * Callers rely on these invariants:
- * - Public payloads are deep-cloned with structuredClone only when cloning preserves enumerable fields and drops no
- *   unsupported state (CryptoKey, WebAssembly.Module, SharedArrayBuffer, modified RegExp, symbol keys, or accessors).
+ * - Public payloads are deep-cloned (via a single-pass plain-value fast path or structuredClone fallback) only when
+ *   cloning preserves enumerable fields and drops no unsupported state (CryptoKey, WebAssembly.Module,
+ *   SharedArrayBuffer, modified RegExp, symbol keys, or accessors).
  * - Unsafe, hostile, or non-clonable payloads downgrade to `{ visibility: "private" }` without invoking getters.
  * - Plain objects (`Object.prototype` or `null` prototype) and arrays bypass native brand checks without throwing.
  *
@@ -410,6 +411,111 @@ function preservesEnumerableFields(source: unknown, snapshot: unknown, seen?: Ma
   return true
 }
 
+const fastCloneBail: unique symbol = /* @__PURE__ */ Symbol("fast-clone-bail")
+const fastCloneUnsafe: unique symbol = /* @__PURE__ */ Symbol("fast-clone-unsafe")
+const maxFastCloneDepth = 32
+
+function captureIsProxy(): ((value: unknown) => boolean) | undefined {
+  return globalThis.process?.getBuiltinModule?.("node:util")?.types?.isProxy
+}
+
+const isProxyValue = /* @__PURE__ */ captureIsProxy()
+
+function tryFastClonePlainTraceValue(value: unknown, seen?: Set<object>, depth = 0): unknown {
+  if (value === null || typeof value !== "object") {
+    if (typeof value === "function" || typeof value === "symbol") return fastCloneUnsafe
+    if (typeof value === "undefined" && value !== undefined) return fastCloneBail
+    return value
+  }
+  if (!isProxyValue) return fastCloneBail
+  if (isProxyValue(value)) return fastCloneUnsafe
+  if (depth > maxFastCloneDepth) return fastCloneBail
+  if (seen) {
+    if (seen.has(value)) return fastCloneBail
+    seen.add(value)
+  }
+
+  if (Array.isArray(value)) {
+    // doctor-disable-next-line typescript/boundaries/no-cross-realm-prototype-identity -- Only local arrays take this shortcut. Other realms use the full clone checks.
+    if (Object.getPrototypeOf(value) !== Array.prototype) return fastCloneBail
+    const length = value.length
+    const keys = Reflect.ownKeys(value)
+    if (keys.length !== length + 1) return fastCloneBail
+    const out: unknown[] = Array<unknown>(length)
+    let visited = seen
+    for (let index = 0; index < length; index += 1) {
+      const descriptor = Object.getOwnPropertyDescriptor(value, index)
+      if (!descriptor || !descriptor.enumerable) return fastCloneBail
+      if (!("value" in descriptor)) return fastCloneUnsafe
+      const item = descriptor.value
+      if (item === null || typeof item !== "object") {
+        if (typeof item === "function" || typeof item === "symbol") return fastCloneUnsafe
+        if (typeof item === "undefined" && item !== undefined) return fastCloneBail
+        out[index] = item
+        continue
+      }
+      if (!visited) {
+        visited = new Set<object>()
+        visited.add(value)
+      }
+      const cloned = tryFastClonePlainTraceValue(item, visited, depth + 1)
+      if (cloned === fastCloneBail || cloned === fastCloneUnsafe) return cloned
+      out[index] = cloned
+    }
+    return out
+  }
+
+  const prototype: unknown = Object.getPrototypeOf(value)
+  // doctor-disable-next-line typescript/boundaries/no-cross-realm-prototype-identity -- Only local plain objects take this shortcut. Other realms use the full clone checks.
+  if (prototype === Object.prototype || prototype === null) {
+    const out: Record<string, unknown> = {}
+    const keys = Reflect.ownKeys(value)
+    let visited = seen
+    for (let index = 0; index < keys.length; index += 1) {
+      const key = keys[index]!
+      const descriptor = Object.getOwnPropertyDescriptor(value, key)
+      if (!descriptor) continue
+      if (!descriptor.enumerable) {
+        if (key === "cause" || key === "errors") return fastCloneBail
+        continue
+      }
+      if (typeof key === "symbol") return fastCloneUnsafe
+      if (!("value" in descriptor)) return fastCloneUnsafe
+      const item = descriptor.value
+      let cloned: unknown
+      if (item === null || typeof item !== "object") {
+        if (typeof item === "function" || typeof item === "symbol") return fastCloneUnsafe
+        if (typeof item === "undefined" && item !== undefined) return fastCloneBail
+        cloned = item
+      }
+      else {
+        if (!visited) {
+          visited = new Set<object>()
+          visited.add(value)
+        }
+        cloned = tryFastClonePlainTraceValue(item, visited, depth + 1)
+        if (cloned === fastCloneBail || cloned === fastCloneUnsafe) return cloned
+      }
+      if (key === "__proto__") {
+        Object.defineProperty(out, key, { configurable: true, enumerable: true, value: cloned, writable: true })
+      }
+      else {
+        out[key] = cloned
+      }
+    }
+    return out
+  }
+
+  // doctor-disable-next-line typescript/boundaries/no-cross-realm-prototype-identity -- Only local Dates take this shortcut. Other realms use the full clone checks.
+  if (prototype === Date.prototype) {
+    const time = reflectedDateTime(value)
+    if (time === undefined || Reflect.ownKeys(value).length !== 0) return fastCloneBail
+    return new Date(time)
+  }
+
+  return fastCloneBail
+}
+
 export function normalizedTracePayload(payload: TraceEventPayload | undefined): TraceEventPayload | undefined {
   if (payload === undefined) return
   if (!payload || typeof payload !== "object") return { visibility: "private" }
@@ -419,10 +525,15 @@ export function normalizedTracePayload(payload: TraceEventPayload | undefined): 
     if (!visibility || !("value" in visibility)) return { visibility: "private" }
     if (visibility.value === "public") {
       const value = Object.getOwnPropertyDescriptor(payload, "value")
-      if (value && "value" in value && !containsUnsafeStructuredCloneState(value.value)) {
-        const snapshot = structuredClone(value.value)
-        if (preservesEnumerableFields(value.value, snapshot) && !containsSharedArrayBuffer(snapshot)) {
-          return { value: snapshot, visibility: "public" }
+      if (value && "value" in value) {
+        const fast = tryFastClonePlainTraceValue(value.value)
+        if (fast === fastCloneUnsafe) return { visibility: "private" }
+        if (fast !== fastCloneBail) return { value: fast, visibility: "public" }
+        if (!containsUnsafeStructuredCloneState(value.value)) {
+          const snapshot = structuredClone(value.value)
+          if (preservesEnumerableFields(value.value, snapshot) && !containsSharedArrayBuffer(snapshot)) {
+            return { value: snapshot, visibility: "public" }
+          }
         }
       }
     }

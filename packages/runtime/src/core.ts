@@ -386,7 +386,9 @@ function traceEventAttributes(
 ): Record<string, unknown> | undefined {
   const activity = normalized ? event.activity : normalizedTraceActivity(event.activity)
   const payload = normalized ? event.payload : normalizedTracePayload(event.payload)
-  const next: Record<string, unknown> = { ...normalizeTraceAttributes(event.attributes, content) }
+  const base = normalizeTraceAttributes(event.attributes, content)
+  if (!activity && !payload) return base
+  const next: Record<string, unknown> = base ?? {}
   if (activity) {
     next["vitehub.activity.owner"] = activity.owner
     next["vitehub.activity.phase"] = activity.phase
@@ -396,26 +398,31 @@ function traceEventAttributes(
     if (payload.visibility === "public") next["vitehub.payload.value"] = payload.value
     if (payload.visibility === "summary") next["vitehub.payload.summary"] = payload.summary
   }
-  return Object.keys(next).length ? next : undefined
+  return next
 }
 
 function aggregateTraceAttributes(attributes: Record<string, unknown> | undefined): Record<string, unknown> | undefined {
   if (!attributes) return undefined
-  const next = { ...attributes }
-  delete next["vitehub.activity.owner"]
-  delete next["vitehub.activity.phase"]
-  delete next["vitehub.payload.summary"]
-  delete next["vitehub.payload.value"]
-  delete next["vitehub.payload.visibility"]
-  return Object.keys(next).length ? next : undefined
+  let next: Record<string, unknown> | undefined
+  for (const key in attributes) {
+    if (!Object.hasOwn(attributes, key) || isExcludedAggregateAttributeKey(key)) continue
+    next ??= {}
+    if (key === "__proto__") Object.defineProperty(next, key, { configurable: true, enumerable: true, value: attributes[key], writable: true })
+    else next[key] = attributes[key]
+  }
+  return next
 }
 
 function stepTraceAttributes(attributes: Record<string, unknown> | undefined): Record<string, unknown> | undefined {
   if (!attributes) return undefined
-  const next = { ...attributes }
-  delete next["vitehub.activity.owner"]
-  delete next["vitehub.activity.phase"]
-  return Object.keys(next).length ? next : undefined
+  let next: Record<string, unknown> | undefined
+  for (const key in attributes) {
+    if (!Object.hasOwn(attributes, key) || key === "vitehub.activity.owner" || key === "vitehub.activity.phase") continue
+    next ??= {}
+    if (key === "__proto__") Object.defineProperty(next, key, { configurable: true, enumerable: true, value: attributes[key], writable: true })
+    else next[key] = attributes[key]
+  }
+  return next
 }
 
 function snapshotTraceContext({ id, parentId, sampled }: TraceContext): TraceContext {
@@ -731,30 +738,38 @@ function openTelemetryId(value: string, length: 16 | 32): string {
 }
 
 export function traceEventsToOpenTelemetryLogRecords(events: Iterable<TraceEventLogEntry>, options: OpenTelemetrySpanViewOptions = {}): OpenTelemetryLogRecordView[] {
-  const entries = [...events]
-  return deriveTraceRuns(entries).flatMap((run) => {
+  const content = options.content === "metadata" ? "metadata" : "content"
+  return deriveTraceRuns(events).flatMap((run) => {
     const spanId = openTelemetryId(traceRunSpanId(run), 16)
     const traceId = openTelemetryId(traceRunTraceId(run), 32)
+    const stepSpanIds = new Map<string, string>()
     return run.events.map((event) => {
       const id = stepId(event)
-      const attributes = traceEventAttributes(event, options.content === "metadata" ? "metadata" : "content")
+      let eventSpanId = spanId
+      if (id) {
+        let cached = stepSpanIds.get(id)
+        if (!cached) {
+          cached = stepSpanId(spanId, id)
+          stepSpanIds.set(id, cached)
+        }
+        eventSpanId = cached
+      }
+      const attributes = traceEventAttributes(event, content) ?? {}
+      attributes["vitehub.event.sequence"] = event.sequence
+      attributes["vitehub.event.type"] = event.type
+      attributes["vitehub.run.id"] = run.id
+      if (id) attributes["vitehub.step.id"] = id
       const warning = event.name === "agent.stream.error" && event.attributes?.["error.recoverable"] === true
       const error = !warning && (event.type === "error" || /\.(?:cancelled|error|failed)$/.test(event.name))
       return {
-        attributes: {
-          ...attributes,
-          "vitehub.event.sequence": event.sequence,
-          "vitehub.event.type": event.type,
-          "vitehub.run.id": run.id,
-          ...(id ? { "vitehub.step.id": id } : {}),
-        },
+        attributes,
         eventName: event.name,
         ...(warning
           ? { severityNumber: 13, severityText: "WARN" }
           : error
             ? { severityNumber: 17, severityText: "ERROR" }
             : {}),
-        spanId: id ? stepSpanId(spanId, id) : spanId,
+        spanId: eventSpanId,
         time: event.timestamp,
         traceId,
       }
