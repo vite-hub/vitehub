@@ -198,14 +198,9 @@ export function glob(input: GlobInput): FileSource<string> {
     key: string,
     ctx: SourceContext,
     paths: ResolvedGlobPaths,
-    safeDirs?: PendingDirChecks,
   ): Promise<ResolvedGlobFile> {
     const followSymlinks = options.followSymlinks === true
-    const dirChecks = followSymlinks
-      ? undefined
-      : safeDirs
-        ? { dirs: safeDirs, retain: true }
-        : { dirs: getPendingDirs(ctx, paths.cwd), retain: false }
+    const dirChecks = followSymlinks ? undefined : getPendingDirs(ctx, paths.cwd)
     const file = await resolveRootedGlobFile(key, paths, followSymlinks, dirChecks)
     if (!file) throw missingKeyError(key)
     return file
@@ -215,9 +210,8 @@ export function glob(input: GlobInput): FileSource<string> {
     key: string,
     ctx: SourceContext,
     paths: ResolvedGlobPaths,
-    safeDirs?: PendingDirChecks,
   ): Promise<SourceFile<string>> {
-    const { path: filePath, stats } = await resolveGlobFile(key, ctx, paths, safeDirs)
+    const { path: filePath, stats } = await resolveGlobFile(key, ctx, paths)
     const { readFile, stat } = nodeFs ?? await loadNodeFs()
     const [bytes, info] = stats
       ? [await readFile(filePath), stats]
@@ -262,8 +256,7 @@ export function glob(input: GlobInput): FileSource<string> {
     },
     async getItems(ctx: SourceContext): Promise<SourceFile<string>[]> {
       const { listing, paths } = await getCachedListing(ctx)
-      const safeDirs = options.followSymlinks === true ? undefined : new Map<string, Promise<boolean>>()
-      return await mapWithLimit(listing.keys, globReadConcurrency, key => readGlobItem(key, ctx, paths, safeDirs))
+      return await mapWithLimit(listing.keys, globReadConcurrency, key => readGlobItem(key, ctx, paths))
     },
   }
   return markSourceOrigin(source, "glob")
@@ -316,27 +309,21 @@ interface ResolvedGlobFile {
   stats?: Stats
 }
 
-interface AncestorDirChecks {
-  dirs: PendingDirChecks
-  retain: boolean
-}
-
 async function isSafeAncestorDir(
   dir: string,
   lstat: typeof import("node:fs/promises").lstat,
-  dirChecks?: AncestorDirChecks,
+  dirChecks?: PendingDirChecks,
 ): Promise<boolean> {
   if (!dirChecks) return !(await lstat(dir)).isSymbolicLink()
-  const cached = dirChecks.dirs.get(dir)
+  const cached = dirChecks.get(dir)
   if (cached) return await cached
   const check = lstat(dir).then(stats => !stats.isSymbolicLink())
-  dirChecks.dirs.set(dir, check)
-  if (dirChecks.retain) return await check
+  dirChecks.set(dir, check)
   try {
     return await check
   }
   finally {
-    dirChecks.dirs.delete(dir)
+    dirChecks.delete(dir)
   }
 }
 
@@ -344,7 +331,7 @@ async function resolveRootedGlobFile(
   key: string,
   paths: ResolvedGlobPaths,
   followSymlinks: boolean,
-  dirChecks?: AncestorDirChecks,
+  dirChecks?: PendingDirChecks,
 ): Promise<ResolvedGlobFile | undefined> {
   const { lstat, realpath } = nodeFs ?? await loadNodeFs()
   const { isAbsolute, relative, resolve, sep } = nodePath ?? await loadNodePath()

@@ -563,10 +563,19 @@ export function defineCollection<
           options.signal?.throwIfAborted()
           const query = await collection.parseQuery(input as object)
           if (loadAll) {
-            resolveLimit(options.limit, defaultLimit, maxLimit)
+            const limit = resolveLimit(options.limit, defaultLimit, maxLimit)
             options.signal?.throwIfAborted()
             const sourceItems = await loadAll({ query, signal: options.signal })
             options.signal?.throwIfAborted()
+            if (transform && sourceItems.length > limit) {
+              const items: TItem[] = []
+              for (let start = 0; start < sourceItems.length; start += limit) {
+                options.signal?.throwIfAborted()
+                const batch = await transformItems(sourceItems.slice(start, start + limit), options.signal)
+                for (const item of batch) items.push(project(item, keys))
+              }
+              return items
+            }
             const transformed = await transformItems(sourceItems, options.signal)
             return keys ? transformed.map(item => project(item, keys)) : transformed
           }

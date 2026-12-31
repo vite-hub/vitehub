@@ -165,6 +165,24 @@ describe("10WH r8 source optimizations", () => {
   })
 
   describe("array() single-pass all(), deferred cursor digest, and top-k heap sort", () => {
+    it("bounds concurrent transforms by the requested page size", async () => {
+      let active = 0
+      let peak = 0
+      const rows = Array.from({ length: 10 }, (_, id) => ({ id }))
+      const collection = defineCollection({
+        route: false,
+        source: array(rows),
+        async transform(item) {
+          peak = Math.max(peak, ++active)
+          await Promise.resolve()
+          active--
+          return item
+        },
+      })
+      expect(await collection.all({ limit: 3 })).toEqual(rows)
+      expect(peak).toBe(3)
+    })
+
     it("loads array() once in collection.all() while preserving schema, filter, sort, transform, and select", async () => {
       const raw = Array.from({ length: 250 }, (_, i) => ({
         category: i % 2 === 0 ? "guide" : "note",
