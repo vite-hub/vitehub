@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, gt, gte, inArray, isNull, lt, lte, ne, not, or, sql } from "drizzle-orm"
+import { and, asc, desc, eq, gte, inArray, isNull, lt, lte, ne, not, or, sql } from "drizzle-orm"
 import { index, integer, sqliteTable, text, unionAll, uniqueIndex } from "drizzle-orm/sqlite-core"
 
 import { webhooksErrors } from "./errors.ts"
@@ -39,8 +39,11 @@ export const webhookDeliveries = sqliteTable("vitehub_webhook_deliveries", {
   index("vitehub_webhook_deliveries_webhook_created").on(table.webhook, table.createdAt, table.id),
   index("vitehub_webhook_deliveries_webhook").on(table.webhook, table.createdAt),
   index("vitehub_webhook_deliveries_webhook_state_created").on(table.webhook, table.state, table.createdAt),
+  index("vitehub_webhook_deliveries_webhook_state_created_id").on(table.webhook, table.state, table.createdAt, table.id).where(sql`body <> ''`),
   index("vitehub_webhook_deliveries_webhook_key").on(table.webhook, table.key, desc(table.createdAt)).where(sql`key IS NOT NULL`),
   index("vitehub_webhook_deliveries_state").on(table.state, table.dueAt),
+  index("vitehub_webhook_deliveries_pending_due").on(table.state, table.dueAt, table.id).where(sql`state = 'pending'`),
+  index("vitehub_webhook_deliveries_pending_webhook_due").on(table.webhook, table.dueAt, table.id).where(sql`state = 'pending'`),
   index("vitehub_webhook_deliveries_state_updated").on(table.state, table.updatedAt),
   index("vitehub_webhook_deliveries_live_state").on(table.state, table.updatedAt, table.dueAt).where(sql`body <> ''`),
   index("vitehub_webhook_deliveries_state_created").on(table.state, table.createdAt, table.id).where(sql`body <> ''`),
@@ -117,8 +120,11 @@ export const webhooksTables: readonly string[] = [
   "CREATE INDEX IF NOT EXISTS `vitehub_webhook_deliveries_webhook_created` ON `vitehub_webhook_deliveries` (`webhook`,`created_at`,`id`)",
   "CREATE INDEX IF NOT EXISTS `vitehub_webhook_deliveries_webhook` ON `vitehub_webhook_deliveries` (`webhook`,`created_at`)",
   "CREATE INDEX IF NOT EXISTS `vitehub_webhook_deliveries_webhook_state_created` ON `vitehub_webhook_deliveries` (`webhook`,`state`,`created_at`)",
+  "CREATE INDEX IF NOT EXISTS `vitehub_webhook_deliveries_webhook_state_created_id` ON `vitehub_webhook_deliveries` (`webhook`,`state`,`created_at`,`id`) WHERE body <> ''",
   "CREATE INDEX IF NOT EXISTS `vitehub_webhook_deliveries_webhook_key` ON `vitehub_webhook_deliveries` (`webhook`,`key`,`created_at` DESC) WHERE key IS NOT NULL",
   "CREATE INDEX IF NOT EXISTS `vitehub_webhook_deliveries_state` ON `vitehub_webhook_deliveries` (`state`,`due_at`)",
+  "CREATE INDEX IF NOT EXISTS `vitehub_webhook_deliveries_pending_due` ON `vitehub_webhook_deliveries` (`state`,`due_at`,`id`) WHERE state = 'pending'",
+  "CREATE INDEX IF NOT EXISTS `vitehub_webhook_deliveries_pending_webhook_due` ON `vitehub_webhook_deliveries` (`webhook`,`due_at`,`id`) WHERE state = 'pending'",
   "CREATE INDEX IF NOT EXISTS `vitehub_webhook_deliveries_state_updated` ON `vitehub_webhook_deliveries` (`state`,`updated_at`)",
   "CREATE INDEX IF NOT EXISTS `vitehub_webhook_deliveries_live_state` ON `vitehub_webhook_deliveries` (`state`,`updated_at`,`due_at`) WHERE body <> ''",
   "CREATE INDEX IF NOT EXISTS `vitehub_webhook_deliveries_state_created` ON `vitehub_webhook_deliveries` (`state`,`created_at`,`id`) WHERE body <> ''",
@@ -384,7 +390,7 @@ export function createDrizzleWebhookStore(database: WebhooksDatabase | (() => We
     }),
     pending: (options = {}) => guarded("list pending deliveries", async () => {
       const rows = await db().select().from(t)
-        .where(and(eq(t.state, "pending"), options.webhook ? eq(t.webhook, options.webhook) : undefined))
+        .where(and(sql`${t.state} = 'pending'`, options.webhook ? eq(t.webhook, options.webhook) : undefined))
         .orderBy(asc(t.dueAt), asc(t.id))
         .limit(clampLimit(options.limit, 100))
       return rows.map(toDelivery)
@@ -619,12 +625,11 @@ export function createDrizzleWebhookEndpointStore(database: WebhooksDatabase | (
     removeAll: owner => guarded("remove the member endpoints of an owner", async () => await db().delete(t).where(eq(t.owner, owner)).returning()),
     list: (options = {}) => guarded("list the member endpoints", async () => {
       const { after } = options
-      const afterRow = after && or(gt(t.createdAt, after.createdAt), and(eq(t.createdAt, after.createdAt), gt(t.id, after.id)))
       const where = and(
-        afterRow,
         options.owner === undefined ? undefined : eq(t.owner, options.owner),
         options.agent === undefined ? undefined : eq(t.agent, options.agent),
         options.enabledOnly ? isNull(t.disabledAt) : undefined,
+        after ? sql`(${t.createdAt}, ${t.id}) > (${after.createdAt}, ${after.id})` : undefined,
       )
       return await db().select().from(t).where(where).orderBy(asc(t.createdAt), asc(t.id)).limit(clampLimit(options.limit, 500))
     }),
