@@ -522,6 +522,24 @@ describe("@vite-hub/shell workspace inspection", () => {
     expect(started).toEqual(["present.txt", "first-missing.txt", "second-missing.txt"])
   })
 
+  it("returns an earlier missing path without waiting for a later lookup", async () => {
+    const workspace = new MemoryWorkspace({})
+    const fs = createReadonlyWorkspaceFs(workspace)
+    const slow = Promise.withResolvers<boolean>()
+    fs.exists = async path => path === "slow.txt" ? slow.promise : false
+    try {
+      await expect(runWorkspaceInspectionCommand(workspace, "cat missing.txt slow.txt", {
+        fs,
+        timeout: 500,
+      })).resolves.toMatchObject({
+        workspaceGuardrail: { kind: "missing_path", path: "missing.txt" },
+      })
+    }
+    finally {
+      slow.reject(new Error("Lookup failed"))
+    }
+  })
+
   it("keeps broad-search precedence over missing-path across segments without calling fs.exists", async () => {
     const workspace = new MemoryWorkspace({ "models/orders.sql": "select 1\n" })
     const fs = createReadonlyWorkspaceFs(workspace)

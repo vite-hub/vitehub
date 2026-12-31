@@ -303,12 +303,19 @@ async function preflightWorkspaceInspection(
         if (!exists) return missingWorkspacePathFeedback(command, resolvedPaths[0]!)
       }
       else if (resolvedPaths.length > 1) {
-        const checks = await Promise.allSettled(resolvedPaths.map(resolvedPath => fs.exists(resolvedPath)))
-        signal?.throwIfAborted()
+        const checks = resolvedPaths.map(async (path) => {
+          try {
+            return await fs.exists(path)
+          }
+          catch {
+            return undefined
+          }
+        })
         for (let index = 0; index < checks.length; index++) {
-          const check = checks[index]!
-          if (check.status === "rejected") return undefined
-          if (!check.value) return missingWorkspacePathFeedback(command, resolvedPaths[index]!)
+          const exists = await checks[index]
+          signal?.throwIfAborted()
+          if (exists === undefined) return undefined
+          if (!exists) return missingWorkspacePathFeedback(command, resolvedPaths[index]!)
         }
       }
       if (resolutionFailed) return undefined
