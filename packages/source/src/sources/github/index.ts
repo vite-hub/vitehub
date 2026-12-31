@@ -390,6 +390,9 @@ export function github(options: GitHubSourceOptions): GitHubSource {
     async getKeys(ctx) {
       return (await getFiles(await contextAuth(ctx), ctx.signal, ctx.revision?.id)).map(file => file.key)
     },
+    async hasKey(key, ctx) {
+      return indexGitHubFiles(await getFiles(await contextAuth(ctx), ctx.signal, ctx.revision?.id)).has(key)
+    },
     async getItems(ctx) {
       return (await getFiles(await contextAuth(ctx), ctx.signal, ctx.revision?.id)).map(file => toSourceItem(file.key, file))
     },

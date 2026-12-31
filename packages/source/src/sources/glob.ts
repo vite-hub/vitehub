@@ -12,16 +12,19 @@ import type { Stats } from "node:fs"
 import type { FileSource, SourceContext, SourceFile } from "../core/types.ts"
 
 const globFollowSymlinksConcurrency = 32
+const globReadConcurrency = 32
 
+let nodeFs: typeof import("node:fs/promises") | undefined
+let nodePath: typeof import("node:path") | undefined
 let nodeFsPromise: Promise<typeof import("node:fs/promises")> | undefined
 let nodePathPromise: Promise<typeof import("node:path")> | undefined
 
 function loadNodeFs() {
-  return nodeFsPromise ??= import("node:fs/promises")
+  return nodeFsPromise ??= import("node:fs/promises").then(mod => (nodeFs = mod))
 }
 
 function loadNodePath() {
-  return nodePathPromise ??= import("node:path")
+  return nodePathPromise ??= import("node:path").then(mod => (nodePath = mod))
 }
 
 export interface GlobSourceOptions {
@@ -105,6 +108,7 @@ interface GlobKeyCache {
  */
 export function glob(input: GlobInput): FileSource<string> {
   const options = resolveGlobInput(input)
+  const prefix = normalizeSafeSourcePath(options.prefix || "", { allowEmpty: true })
   const caches = new WeakMap<SourceContext, GlobKeyCache>()
 
   function cacheFor(ctx: SourceContext) {
@@ -138,60 +142,90 @@ export function glob(input: GlobInput): FileSource<string> {
     return cache.pendingDirs.dirs
   }
 
-  async function getContextKey(ctx: SourceContext) {
-    const { root, cwd } = await getResolvedPaths(ctx)
-    return `${root}\0${cwd}`
+  function contextKeyFor(paths: ResolvedGlobPaths) {
+    return `${paths.root}\0${paths.cwd}`
   }
 
-  async function refreshListing(ctx: SourceContext) {
+  async function refreshListing(ctx: SourceContext, resolvedPaths?: ResolvedGlobPaths): Promise<{ listing: GlobKeyListing, paths: ResolvedGlobPaths }> {
     const cache = cacheFor(ctx)
-    const paths = await getResolvedPaths(ctx)
-    const key = `${paths.root}\0${paths.cwd}`
+    const paths = resolvedPaths ?? await getResolvedPaths(ctx)
+    const key = contextKeyFor(paths)
     const keys = (await collectGlobFilesWithPaths(paths, options)).keys
     const listing = { keys, keySet: new Set(keys) }
     cache.latest = { key, listing }
-    return listing
+    return { listing, paths }
   }
 
-  async function getCachedListing(ctx: SourceContext) {
-    if (options.keyCache === false) return await refreshListing(ctx)
-    const key = await getContextKey(ctx)
+  async function getCachedListing(ctx: SourceContext, resolvedPaths?: ResolvedGlobPaths): Promise<{ listing: GlobKeyListing, paths: ResolvedGlobPaths }> {
+    if (options.keyCache === false) return await refreshListing(ctx, resolvedPaths)
+    const paths = resolvedPaths ?? await getResolvedPaths(ctx)
+    const key = contextKeyFor(paths)
     const cache = cacheFor(ctx)
     if (!cache.snapshot || cache.snapshot.key !== key) {
-      const listing = refreshListing(ctx)
+      const listing = refreshListing(ctx, paths).then(result => result.listing)
       const entry = { key, listing }
       cache.snapshot = entry
       listing.catch(() => {
         if (cache.snapshot === entry) cache.snapshot = undefined
       })
     }
-    return await cache.snapshot.listing
+    return { listing: await cache.snapshot.listing, paths }
   }
 
-  async function getKnownListing(ctx: SourceContext) {
-    const key = await getContextKey(ctx)
+  async function getKnownListing(ctx: SourceContext): Promise<{ listing: GlobKeyListing, paths: ResolvedGlobPaths }> {
+    const paths = await getResolvedPaths(ctx)
+    const key = contextKeyFor(paths)
     const { latest } = cacheFor(ctx)
-    if (latest?.key === key) return latest.listing
-    return await getCachedListing(ctx)
+    if (latest?.key === key) return { listing: latest.listing, paths }
+    return await getCachedListing(ctx, paths)
   }
 
-  async function assertKey(key: string, ctx: SourceContext) {
-    const listing = await getKnownListing(ctx)
-    if (listing.keySet.has(key)) return
+  async function assertKey(key: string, ctx: SourceContext): Promise<ResolvedGlobPaths> {
+    const { listing, paths } = await getKnownListing(ctx)
+    if (listing.keySet.has(key)) return paths
     if (options.keyCache !== false) {
       throw missingKeyError(key)
     }
-    if ((await refreshListing(ctx)).keySet.has(key)) return
+    if ((await refreshListing(ctx, paths)).listing.keySet.has(key)) return paths
     throw missingKeyError(key)
   }
 
-  async function resolveGlobFile(key: string, ctx: SourceContext): Promise<ResolvedGlobFile> {
-    const paths = await getResolvedPaths(ctx)
+  async function resolveGlobFile(
+    key: string,
+    ctx: SourceContext,
+    paths: ResolvedGlobPaths,
+    safeDirs?: PendingDirChecks,
+  ): Promise<ResolvedGlobFile> {
     const followSymlinks = options.followSymlinks === true
-    const pendingDirs = followSymlinks ? undefined : getPendingDirs(ctx, paths.cwd)
-    const file = await resolveRootedGlobFile(key, paths, followSymlinks, pendingDirs)
+    const dirChecks = followSymlinks
+      ? undefined
+      : safeDirs
+        ? { dirs: safeDirs, retain: true }
+        : { dirs: getPendingDirs(ctx, paths.cwd), retain: false }
+    const file = await resolveRootedGlobFile(key, paths, followSymlinks, dirChecks)
     if (!file) throw missingKeyError(key)
     return file
+  }
+
+  async function readGlobItem(
+    key: string,
+    ctx: SourceContext,
+    paths: ResolvedGlobPaths,
+    safeDirs?: PendingDirChecks,
+  ): Promise<SourceFile<string>> {
+    const { path: filePath, stats } = await resolveGlobFile(key, ctx, paths, safeDirs)
+    const { readFile, stat } = nodeFs ?? await loadNodeFs()
+    const [bytes, info] = stats
+      ? [await readFile(filePath), stats]
+      : await Promise.all([readFile(filePath), stat(filePath)])
+    return {
+      key,
+      path: normalizeSourcePath(prefix ? `${prefix}/${key}` : key),
+      content: bytes.byteOffset === 0 && bytes.byteLength === bytes.buffer.byteLength
+        ? new Uint8Array(bytes.buffer)
+        : new Uint8Array(bytes),
+      metadata: { mtime: info.mtimeMs },
+    }
   }
 
   const source: FileSource<string> = {
@@ -205,32 +239,27 @@ export function glob(input: GlobInput): FileSource<string> {
       await getCachedListing(ctx)
     },
     async getKeys(ctx: SourceContext) {
-      return (await getCachedListing(ctx)).keys.slice()
+      return (await getCachedListing(ctx)).listing.keys.slice()
+    },
+    async hasKey(key: string, ctx: SourceContext) {
+      return (await getCachedListing(ctx)).listing.keySet.has(key)
     },
     async getMeta(key: string, ctx: SourceContext) {
-      await assertKey(key, ctx)
-      const { path, stats } = await resolveGlobFile(key, ctx)
-      const info = stats ?? await (await loadNodeFs()).stat(path)
+      const paths = await assertKey(key, ctx)
+      const { path, stats } = await resolveGlobFile(key, ctx, paths)
+      const info = stats ?? await (nodeFs ?? await loadNodeFs()).stat(path)
       return {
         digest: `${info.size}:${info.mtimeMs}`,
       }
     },
     async getItem(key: string, ctx: SourceContext): Promise<SourceFile<string>> {
-      await assertKey(key, ctx)
-      const { path: filePath, stats } = await resolveGlobFile(key, ctx)
-      const { readFile, stat } = await loadNodeFs()
-      const prefix = normalizeSafeSourcePath(options.prefix || "", { allowEmpty: true })
-      const [bytes, info] = stats
-        ? [await readFile(filePath), stats]
-        : await Promise.all([readFile(filePath), stat(filePath)])
-      return {
-        key,
-        path: normalizeSourcePath(prefix ? `${prefix}/${key}` : key),
-        content: bytes.byteOffset === 0 && bytes.byteLength === bytes.buffer.byteLength
-          ? new Uint8Array(bytes.buffer)
-          : new Uint8Array(bytes),
-        metadata: { mtime: info.mtimeMs },
-      }
+      const paths = await assertKey(key, ctx)
+      return await readGlobItem(key, ctx, paths)
+    },
+    async getItems(ctx: SourceContext): Promise<SourceFile<string>[]> {
+      const { listing, paths } = await getCachedListing(ctx)
+      const safeDirs = options.followSymlinks === true ? undefined : new Map<string, Promise<boolean>>()
+      return await mapWithLimit(listing.keys, globReadConcurrency, key => readGlobItem(key, ctx, paths, safeDirs))
     },
   }
   return markSourceOrigin(source, "glob")
@@ -259,10 +288,8 @@ export interface ResolvedGlobPaths {
 }
 
 async function resolveGlobPaths(rootDir: string, cwd = "."): Promise<ResolvedGlobPaths> {
-  const [{ realpath }, { isAbsolute, relative, resolve, sep }] = await Promise.all([
-    loadNodeFs(),
-    loadNodePath(),
-  ])
+  const { realpath } = nodeFs ?? await loadNodeFs()
+  const { isAbsolute, relative, resolve, sep } = nodePath ?? await loadNodePath()
   const resolvedRoot = await realpath(resolve(rootDir))
   if (cwd === ".") return { root: resolvedRoot, cwd: resolvedRoot }
   const normalizedCwd = isAbsolute(cwd)
@@ -285,21 +312,27 @@ interface ResolvedGlobFile {
   stats?: Stats
 }
 
+interface AncestorDirChecks {
+  dirs: PendingDirChecks
+  retain: boolean
+}
+
 async function isSafeAncestorDir(
   dir: string,
   lstat: typeof import("node:fs/promises").lstat,
-  pendingDirs?: PendingDirChecks,
+  dirChecks?: AncestorDirChecks,
 ): Promise<boolean> {
-  if (!pendingDirs) return !(await lstat(dir)).isSymbolicLink()
-  const cached = pendingDirs.get(dir)
+  if (!dirChecks) return !(await lstat(dir)).isSymbolicLink()
+  const cached = dirChecks.dirs.get(dir)
   if (cached) return await cached
   const check = lstat(dir).then(stats => !stats.isSymbolicLink())
-  pendingDirs.set(dir, check)
+  dirChecks.dirs.set(dir, check)
+  if (dirChecks.retain) return await check
   try {
     return await check
   }
   finally {
-    pendingDirs.delete(dir)
+    dirChecks.dirs.delete(dir)
   }
 }
 
@@ -307,12 +340,10 @@ async function resolveRootedGlobFile(
   key: string,
   paths: ResolvedGlobPaths,
   followSymlinks: boolean,
-  pendingDirs?: PendingDirChecks,
+  dirChecks?: AncestorDirChecks,
 ): Promise<ResolvedGlobFile | undefined> {
-  const [{ lstat, realpath }, { isAbsolute, relative, resolve, sep }] = await Promise.all([
-    loadNodeFs(),
-    loadNodePath(),
-  ])
+  const { lstat, realpath } = nodeFs ?? await loadNodeFs()
+  const { isAbsolute, relative, resolve, sep } = nodePath ?? await loadNodePath()
   const safeKey = normalizeSafeSourcePath(key, { allowReserved: true })
   const path = resolve(paths.cwd, safeKey)
 
@@ -336,7 +367,7 @@ async function resolveRootedGlobFile(
     const part = parts[index]
     if (part === undefined) continue
     current = resolve(current, part)
-    if (!(await isSafeAncestorDir(current, lstat, pendingDirs))) return
+    if (!(await isSafeAncestorDir(current, lstat, dirChecks))) return
   }
   const stats = await lstat(path)
   if (stats.isSymbolicLink()) return

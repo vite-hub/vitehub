@@ -9,6 +9,12 @@ export { CollectionCursorError } from "./collection-cursor.ts"
 export type { CollectionCursorErrorOptions, CollectionCursorErrorReason } from "./collection-cursor.ts"
 
 const untransformedTableRows = Symbol.for("@vite-hub/source/untransformed-table-rows")
+export const collectionLoadAll: symbol = Symbol.for("@vite-hub/source/collection-load-all")
+
+type CollectionLoadAll<TSourceItem, TQuery extends object> = (options: {
+  query: TQuery
+  signal?: AbortSignal
+}) => Promise<readonly TSourceItem[]>
 
 const defaultPageLimit = 50
 const defaultMaxLimit = 100
@@ -477,6 +483,7 @@ export function defineCollection<
   const cursorCodec = cursorDefinition ? createCollectionCursorCodec(cursorDefinition.cursorSchema) : undefined
   const { access, authorize } = assertCollectionAccess(definition)
   const transform = definition.transform
+  const loadAll = "loadAll" in definition ? definition.loadAll : undefined
 
   async function transformItems(sourceItems: readonly TSourceItem[], signal?: AbortSignal): Promise<TItem[]> {
     const transformed = transform ? await Promise.all(sourceItems.map(transform)) : sourceItems
@@ -554,8 +561,16 @@ export function defineCollection<
         },
         async all(options = {}) {
           options.signal?.throwIfAborted()
-          const items: TItem[] = []
           const query = await collection.parseQuery(input as object)
+          if (loadAll) {
+            resolveLimit(options.limit, defaultLimit, maxLimit)
+            options.signal?.throwIfAborted()
+            const sourceItems = await loadAll({ query, signal: options.signal })
+            options.signal?.throwIfAborted()
+            const transformed = await transformItems(sourceItems, options.signal)
+            return keys ? transformed.map(item => project(item, keys)) : transformed
+          }
+          const items: TItem[] = []
           let cursor: string | undefined
           const seen = new Set<string>()
           do {
@@ -609,6 +624,11 @@ function sourceDefinition<TSourceItem, TQuery extends object, TCursorInput exten
   if (source.rawRows === true && access === "public" && route !== false && transform === undefined) {
     throw sourceErrorDiagnostics.SOURCE_COLLECTION_PUBLIC_TRANSFORM_REQUIRED()
   }
+  const rawLoadAll: unknown = Reflect.get(source, collectionLoadAll)
+  const loadAll = typeof rawLoadAll === "function"
+    // SAFETY: Sources opting into collectionLoadAll match the source's TSourceItem and TQuery contract.
+    ? rawLoadAll as CollectionLoadAll<TSourceItem, TQuery>
+    : undefined
   const shared = {
     access,
     authorize,
@@ -616,6 +636,7 @@ function sourceDefinition<TSourceItem, TQuery extends object, TCursorInput exten
     get: source.get,
     defaultLimit: source.defaultLimit,
     maxLimit: source.maxLimit,
+    loadAll,
     querySchema: source.querySchema,
     transform,
   }

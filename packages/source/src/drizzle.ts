@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, getTableColumns, gt, lt, or } from "drizzle-orm"
+import { and, asc, desc, getTableColumns, gt, lt, sql } from "drizzle-orm"
 
 import type { StandardSchemaV1 } from "@standard-schema/spec"
 import type { SQL } from "drizzle-orm"
@@ -144,21 +144,16 @@ function driverValue(column: AnySQLiteColumn, value: unknown): boolean | null | 
 }
 
 function cursorWhere(
-  columns: readonly AnySQLiteColumn[],
+  columns: readonly [AnySQLiteColumn, AnySQLiteColumn],
   cursor: KeysetCursor,
   direction: "asc" | "desc",
-): SQL | undefined {
+): SQL {
+  const [c0, c1] = columns
   const compare = direction === "asc" ? gt : lt
-  return or(
-    ...columns.map((column, index) =>
-      and(
-        ...columns
-          .slice(0, index)
-          .map((previous, previousIndex) => eq(previous, previous.mapFromDriverValue(cursor[previousIndex]))),
-        compare(column, column.mapFromDriverValue(cursor[index])),
-      ),
-    ),
-  )
+  if (c0 === c1) {
+    return compare(c0, c0.mapFromDriverValue(cursor[0]))
+  }
+  return sql`(${c0}, ${c1}) ${sql.raw(direction === "asc" ? ">" : "<")} (${sql.param(c0.mapFromDriverValue(cursor[0]), c0)}, ${sql.param(c1.mapFromDriverValue(cursor[1]), c1)})`
 }
 
 /**
@@ -190,7 +185,7 @@ export function table(input: unknown): CursorCollectionSource<TableShape["$infer
   // SAFETY: TableSourceOptions requires the Drizzle select entry point used below.
   const database = options.db as TableSelectDatabase
   // SAFETY: TableSourceOptions constrains both order columns to this table's column union.
-  const columns = [options.orderBy.column, options.orderBy.tieBreaker] as AnySQLiteColumn[]
+  const columns = [options.orderBy.column, options.orderBy.tieBreaker] as [AnySQLiteColumn, AnySQLiteColumn]
   const keys = columns.map(column => columnKey(databaseTable, column))
 
   for (const column of columns) {
@@ -198,13 +193,15 @@ export function table(input: unknown): CursorCollectionSource<TableShape["$infer
       throw sourceErrorDiagnostics.SOURCE_R0032({ message: "[vitehub] Collection orderBy columns must be non-null." })
     }
   }
-  const tieBreaker = columns[1]!
+  const tieBreaker = columns[1]
   if (!tieBreaker.primary && !tieBreaker.isUnique) {
     throw sourceErrorDiagnostics.SOURCE_R0033({ message: "[vitehub] Collection orderBy tieBreaker must be unique." })
   }
 
   const direction = options.orderBy.direction
-  const order = columns.map(column => (direction === "asc" ? asc(column) : desc(column)))
+  const order = columns[0] === columns[1]
+    ? [direction === "asc" ? asc(columns[0]) : desc(columns[0])]
+    : columns.map(column => (direction === "asc" ? asc(column) : desc(column)))
   // SAFETY: Both the custom and default schemas return object-shaped Collection queries.
   const querySchema = (options.querySchema ?? requestQuerySchema) as StandardSchemaV1<unknown, object>
 

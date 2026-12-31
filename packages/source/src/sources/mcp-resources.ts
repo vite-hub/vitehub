@@ -6,7 +6,7 @@ import { mcpResourcesSourceCapabilities } from "../capabilities.ts"
 import { sourceError } from "../core/errors.ts"
 import { normalizeSafeSourcePath } from "../core/path.ts"
 import { createMcpResourceClient } from "./mcp-resource-client.ts"
-import { createPathMatcher, matchesAny } from "./path.ts"
+import { createPathMatcher } from "./path.ts"
 
 import type { FileSource, SourceCacheOptions, SourceContent, SourceContext } from "../core/types.ts"
 import type { SSEClientTransportOptions } from "@modelcontextprotocol/sdk/client/sse.js"
@@ -351,7 +351,7 @@ function isIgnoredBeforeContentRead(
     return matchesIgnore(candidate)
   }
   const patterns = Array.isArray(options.ignore) ? options.ignore : [options.ignore]
-  return patterns.some(pattern => (pattern === "**" || pattern === "**/*") && matchesAny(candidate, pattern))
+  return candidate.length > 0 && patterns.some(pattern => pattern === "**" || pattern === "**/*")
 }
 
 type McpRecord = Record<PropertyKey, unknown>
@@ -678,6 +678,11 @@ export function mcpResources<const TKey extends string = string>(options: McpRes
     name: "mcpResources",
     capabilities: mcpResourcesSourceCapabilities,
     getKeys: async ctx => [...(await getEntryMap(ctx)).keys()],
+    hasKey: async (key, ctx) => {
+      const entries = await getEntryMap(ctx)
+      // SAFETY: Map.has checks membership for any string key at runtime and returns false for keys outside TKey.
+      return entries.has(key as TKey)
+    },
     getItems: async (ctx) => {
       const cached = isObject(ctx) ? entryMaps.get(ctx) : undefined
       if (!cached) {

@@ -5,6 +5,7 @@ import { CollectionCursorError, createCollectionCursorCodec } from "./collection
 import { parseCollectionSchema } from "./schema.ts"
 import { isRecordOrFunction as isRecord } from "@vite-hub/internal/object"
 
+import { collectionLoadAll } from "./collection.ts"
 import type { CollectionFacets, CollectionFacetValue, ProviderCollectionPage, ProviderCollectionSource } from "./collection.ts"
 
 const defaultMaxLimit = 100
@@ -316,19 +317,99 @@ function compareSortEntries<TItem>(left: SortEntry<TItem>, right: SortEntry<TIte
   return compareProtocolStrings(left.folded, right.folded) || compareProtocolStrings(left.raw, right.raw)
 }
 
-function sortItems<TItem>(items: TItem[], sort: CompiledSort | undefined): TItem[] {
-  if (!sort) return items
+function compareDecorated<TItem>(left: SortEntry<TItem>, right: SortEntry<TItem>, direction: -1 | 1): number {
+  return (compareSortEntries(left, right) * direction) || (left.index - right.index)
+}
+
+function siftSortUp<TItem>(heap: SortEntry<TItem>[], index: number, direction: -1 | 1): void {
+  let current = index
+  while (current > 0) {
+    const parent = (current - 1) >> 1
+    if (compareDecorated(heap[current]!, heap[parent]!, direction) <= 0) break
+    const swap = heap[current]!
+    heap[current] = heap[parent]!
+    heap[parent] = swap
+    current = parent
+  }
+}
+
+function siftSortDown<TItem>(heap: SortEntry<TItem>[], index: number, direction: -1 | 1): void {
+  const length = heap.length
+  let current = index
+  while (true) {
+    let worst = current
+    const left = current * 2 + 1
+    const right = left + 1
+    if (left < length && compareDecorated(heap[left]!, heap[worst]!, direction) > 0) worst = left
+    if (right < length && compareDecorated(heap[right]!, heap[worst]!, direction) > 0) worst = right
+    if (worst === current) break
+    const swap = heap[current]!
+    heap[current] = heap[worst]!
+    heap[worst] = swap
+    current = worst
+  }
+}
+
+function decorateSortEntry<TItem>(item: TItem, index: number, segments: readonly string[]): SortEntry<TItem> {
+  const value = firstScalar(collectionValueAt(item, segments))
+  if (typeof value === "number" && !Number.isNaN(value)) {
+    return { index, item, num: value }
+  }
+  const raw = String(value ?? "")
+  return { folded: foldLatinText(raw), index, item, raw }
+}
+
+function sortItems<TItem>(
+  items: TItem[],
+  sort: CompiledSort | undefined,
+  offset = 0,
+  limit = items.length,
+): TItem[] {
+  const end = Math.min(items.length, offset + limit)
+  if (offset >= end) return []
+  if (!sort) return offset === 0 && end === items.length ? items : items.slice(offset, end)
   const { direction, segments } = sort
-  const decorated: SortEntry<TItem>[] = items.map((item, index) => {
-    const value = firstScalar(collectionValueAt(item, segments))
-    if (typeof value === "number" && !Number.isNaN(value)) {
-      return { index, item, num: value }
+  const k = offset + limit
+  if (k > 0 && k < items.length / 8) {
+    const heap: SortEntry<TItem>[] = []
+    for (let i = 0; i < items.length; i++) {
+      const item = items[i]!
+      if (heap.length < k) {
+        heap.push(decorateSortEntry(item, i, segments))
+        siftSortUp(heap, heap.length - 1, direction)
+        continue
+      }
+      const worst = heap[0]!
+      const value = firstScalar(collectionValueAt(item, segments))
+      if (typeof value === "number" && !Number.isNaN(value)) {
+        const cmp = "num" in worst
+          ? (value < worst.num ? -1 : value > worst.num ? 1 : 0)
+          : -1
+        if (cmp * direction >= 0) continue
+        heap[0] = { index: i, item, num: value }
+        siftSortDown(heap, 0, direction)
+      }
+      else if ("num" in worst) {
+        if (direction > 0) continue
+        const raw = String(value ?? "")
+        heap[0] = { folded: foldLatinText(raw), index: i, item, raw }
+        siftSortDown(heap, 0, direction)
+      }
+      else {
+        const raw = String(value ?? "")
+        const folded = foldLatinText(raw)
+        const cmp = compareProtocolStrings(folded, worst.folded) || compareProtocolStrings(raw, worst.raw)
+        if (cmp * direction >= 0) continue
+        heap[0] = { folded, index: i, item, raw }
+        siftSortDown(heap, 0, direction)
+      }
     }
-    const raw = String(value ?? "")
-    return { folded: foldLatinText(raw), index, item, raw }
-  })
-  decorated.sort((left, right) => (compareSortEntries(left, right) * direction) || (left.index - right.index))
-  return decorated.map(entry => entry.item)
+    heap.sort((left, right) => compareDecorated(left, right, direction))
+    return heap.slice(offset).map(entry => entry.item)
+  }
+  const decorated: SortEntry<TItem>[] = items.map((item, index) => decorateSortEntry(item, index, segments))
+  decorated.sort((left, right) => compareDecorated(left, right, direction))
+  return (offset === 0 && end === decorated.length ? decorated : decorated.slice(offset, end)).map(entry => entry.item)
 }
 
 function buildFacets(items: readonly unknown[], fields: readonly CompiledFacetField[], maxValues: number): CollectionFacets {
@@ -414,7 +495,7 @@ export function array<TItem, const TFilter extends string = never>(
   const maxValues = options.maxLimit ?? defaultMaxLimit
   const signatureFields = JSON.stringify({ search: [...searchFields].sort(), sort: options.sort ? { direction: options.sort.direction ?? "asc", field: options.sort.field, order: "numeric-first-latin-fold-v1" } : null })
 
-  async function snapshot(signal: AbortSignal | undefined, page?: { cursor?: string, limit: number }): Promise<{ digest: string, items: readonly TItem[] }> {
+  async function snapshot(signal: AbortSignal | undefined): Promise<{ digest: string | undefined, items: readonly TItem[], rawItems: readonly unknown[] }> {
     const result = typeof load === "function" ? await load({ signal }) : load
     signal?.throwIfAborted()
     const items: unknown = Array.isArray(result) ? result : Reflect.get(Object(result), "items")
@@ -425,8 +506,7 @@ export function array<TItem, const TFilter extends string = never>(
     if (digest !== undefined && (String(digest) !== digest || !digest)) {
       throw sourceErrorDiagnostics.SOURCE_R0009({ message: "[vitehub] array() digest must be a non-empty string." })
     }
-    const needsCursor = page && (page.cursor !== undefined || items.length > page.limit)
-    const contentDigest = needsCursor ? String(digest ?? await sha256(JSON.stringify(items))) : ""
+    const explicitDigest = digest === undefined ? undefined : String(digest)
     const schema = options.schema
     if (schema) {
       const parsed = await Promise.all(items.map(async (item, index) => {
@@ -437,10 +517,10 @@ export function array<TItem, const TFilter extends string = never>(
           throw sourceErrorDiagnostics.SOURCE_R0006({ cause, message: `[vitehub] array() item ${index} does not match its schema: ${cause instanceof Error ? cause.message : String(cause)}` })
         }
       }))
-      return { digest: contentDigest, items: parsed }
+      return { digest: explicitDigest, items: parsed, rawItems: items }
     }
     // SAFETY: Without a schema, the loader's declared element type is the item contract.
-    return { digest: contentDigest, items: items as readonly TItem[] }
+    return { digest: explicitDigest, items: items as readonly TItem[], rawItems: items }
   }
 
   const querySchema: StandardSchemaV1<ArrayCollectionQueryInput<TFilter>, ArrayCollectionQuery<TFilter>> = {
@@ -485,26 +565,52 @@ export function array<TItem, const TFilter extends string = never>(
     pagination: "provider",
     querySchema,
     async load({ cursor, limit, query, signal }) {
-      const { digest, items } = await snapshot(signal, { cursor, limit })
+      const { digest: explicitDigest, items, rawItems } = await snapshot(signal)
       const normalized = normalizeQuery(query)
       const compiledQuery = compileQuery(normalized, compiledFilterPaths)
-      const matching = sortItems(items.filter(item => matches(item, compiledQuery, compiledSearchFields)), compiledSort)
-      const signature = digest ? await sha256(`${signatureFields}\n${JSON.stringify(normalized)}`) : ""
       const decoded = await cursorCodec.decode(cursor)
-      if (decoded && (decoded.digest !== digest || decoded.query !== signature)) throw new CollectionCursorError(undefined, { reason: "stale" })
+      let digest = ""
+      let signature = ""
+      const ensureCursorState = async () => {
+        if (digest) return
+        const [resolvedDigest, resolvedSignature] = await Promise.all([
+          explicitDigest !== undefined ? explicitDigest : sha256(JSON.stringify(rawItems)),
+          sha256(`${signatureFields}\n${JSON.stringify(normalized)}`),
+        ])
+        digest = resolvedDigest
+        signature = resolvedSignature
+      }
+      if (decoded) {
+        await ensureCursorState()
+        if (decoded.digest !== digest || decoded.query !== signature) throw new CollectionCursorError(undefined, { reason: "stale" })
+      }
       const offset = decoded?.offset ?? 0
+      const matching = items.filter(item => matches(item, compiledQuery, compiledSearchFields))
       if (offset > matching.length) throw new CollectionCursorError()
-      const pageItems = matching.slice(offset, offset + limit)
+      const pageItems = sortItems(matching, compiledSort, offset, limit)
       const nextOffset = offset + pageItems.length
+      let nextCursor: string | null = null
+      if (nextOffset < matching.length) {
+        await ensureCursorState()
+        nextCursor = cursorCodec.encode({ digest, offset: nextOffset, query: signature })
+      }
       const page: ProviderCollectionPage<TItem> = {
         items: pageItems,
-        nextCursor: nextOffset < matching.length ? cursorCodec.encode({ digest, offset: nextOffset, query: signature }) : null,
+        nextCursor,
         total: matching.length,
       }
       if (compiledFacetFields.length) page.facets = buildFacets(matching, compiledFacetFields, maxValues)
       return page
     },
   }
+  Object.defineProperty(source, collectionLoadAll, {
+    value: async ({ query, signal }: { query: ArrayCollectionQuery<TFilter>; signal?: AbortSignal }) => {
+      const { items } = await snapshot(signal)
+      const normalized = normalizeQuery(query)
+      const compiledQuery = compileQuery(normalized, compiledFilterPaths)
+      return sortItems(items.filter(item => matches(item, compiledQuery, compiledSearchFields)), compiledSort)
+    },
+  })
   const key = options.key
   if (key !== undefined) {
     if (String(key) !== key || !key) throw sourceErrorDiagnostics.SOURCE_R0028({ message: "[vitehub] array() key must be a field path." })

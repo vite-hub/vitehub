@@ -187,7 +187,11 @@ export function openSource(load: () => Source | Promise<Source>, name: string, c
       })
     },
     meta: async (key: string) => await unsupported("meta") ?? await attempt(async () => await (await prepared()).getMeta?.(key, ctx)),
-    exists: async (key: string) => await attempt(async () => (await keys()).includes(key)),
+    exists: async (key: string) => await attempt(async () => {
+      const source = await prepared()
+      if (source.hasKey) return await source.hasKey(key, ctx)
+      return (await source.getKeys(ctx)).includes(key)
+    }),
     list: async (prefix = "", options?: SourceListOptions) => await attempt(async () => await list(prefix, options)),
   }
   return reader

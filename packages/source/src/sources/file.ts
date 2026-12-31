@@ -91,6 +91,9 @@ export function file<const TKey extends string = string>(input: FileSourceInput<
     async getKeys() {
       return [key]
     },
+    async hasKey(requestedKey: string) {
+      return requestedKey === key
+    },
     async getMeta(requestedKey: TKey, ctx: SourceContext) {
       if (requestedKey !== key) return
       if (!Object.hasOwn(options, "path") || !options.path) return

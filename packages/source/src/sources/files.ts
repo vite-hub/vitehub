@@ -42,6 +42,9 @@ export function files(entries: Record<string, FilesSourceEntry>, options: FilesS
     async getKeys() {
       return keys.slice()
     },
+    async hasKey(key: string) {
+      return items.has(key)
+    },
     async getItem(key: string) {
       const entry = items.get(key)
       if (entry === undefined) throw sourceError(`[vitehub] files() could not find ${JSON.stringify(key)}.`)
