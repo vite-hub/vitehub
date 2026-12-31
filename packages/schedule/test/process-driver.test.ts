@@ -333,7 +333,7 @@ describe("Process Schedule Runtime", () => {
     expect(idleRun).toHaveBeenCalledWith(expect.objectContaining({ scheduledAt: new Date("2026-11-09T10:00:00.000Z") }))
   })
 
-  it.each(["failed lookup", "missing checkpoint", "failed lookup and missing checkpoint", "stale checkpoint"])("scans the full recovery window after a %s", async (scenario) => {
+  it.each(["failed lookup", "missing checkpoint", "failed lookup and missing checkpoint", "failed lookup and failed retry", "stale checkpoint"])("scans the full recovery window after a %s", async (scenario) => {
     const kv = new Map<string, unknown>()
     const baseStore = createKVScheduleRunStore({ kvStore: {
       delete: async key => { kv.delete(key) },
@@ -358,6 +358,7 @@ describe("Process Schedule Runtime", () => {
         if (key.includes("/newest-run/")) kv.delete(key)
       }
     }
+    const retryFailure = new Error("listRuns unavailable")
     const batchFailure = new Error("listRunsBatch unavailable")
     const onError = vi.fn()
     const run = vi.fn()
@@ -368,6 +369,10 @@ describe("Process Schedule Runtime", () => {
       registry: { alpha: async () => ({ cron: "*/10 * * * *", run }) },
       scheduleRunStore: !failLookup ? baseStore : {
         ...baseStore,
+        async listRuns(options) {
+          if (scenario.includes("failed retry")) throw retryFailure
+          return baseStore.listRuns(options)
+        },
         async listRunsBatch() {
           throw batchFailure
         },
@@ -386,6 +391,7 @@ describe("Process Schedule Runtime", () => {
       await controller.close()
     }
 
+    if (scenario.includes("failed retry")) expect(onError).toHaveBeenCalledWith(retryFailure)
     if (failLookup) expect(onError).toHaveBeenCalledWith(batchFailure)
   })
 

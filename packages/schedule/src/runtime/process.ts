@@ -212,8 +212,14 @@ async function installRuntime(options: ProcessScheduleRuntimeOptions): Promise<S
         startupLatestRuns.delete(scheduleId)
         return run?.scheduledAt ?? recoveredTimes.get(scheduleId)
       }
-      const [run] = await options.scheduleRunStore.listRuns({ scheduleId, idPrefix: "srun_static_", limit: 1 })
-      return run?.scheduledAt ?? recoveredTimes.get(scheduleId)
+      try {
+        const [run] = await options.scheduleRunStore.listRuns({ scheduleId, idPrefix: "srun_static_", limit: 1 })
+        return run?.scheduledAt ?? recoveredTimes.get(scheduleId)
+      }
+      catch (error) {
+        reportError(error)
+        return recoveredTimes.get(scheduleId)
+      }
     },
     ...(options.scheduleRunStore.listRunsBatch && {
       async latestScheduledAtBatch(scheduleIds) {
