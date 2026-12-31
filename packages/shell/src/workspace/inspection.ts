@@ -194,6 +194,7 @@ function staticCommandWord(parts: WordNode["parts"]): string | undefined {
   return word
 }
 
+const maxParallelPathChecks = 16
 const maxCachedDriversPerFs = 16
 const defaultJustBashDrivers = new WeakMap<WorkspaceShellFileSystem, Map<string, ShellDriver>>()
 const networkGrantIds = new WeakMap<ShellNetworkGrantExecutor, number>()
@@ -303,19 +304,22 @@ async function preflightWorkspaceInspection(
         if (!exists) return missingWorkspacePathFeedback(command, resolvedPaths[0]!)
       }
       else if (resolvedPaths.length > 1) {
-        const checks = resolvedPaths.map(async (path) => {
+        const checkPath = async (path: string) => {
           try {
             return await fs.exists(path)
           }
           catch {
             return undefined
           }
-        })
-        for (let index = 0; index < checks.length; index++) {
-          const exists = await checks[index]
+        }
+        const checks = resolvedPaths.slice(0, maxParallelPathChecks).map(checkPath)
+        for (const [index, path] of resolvedPaths.entries()) {
+          const exists = await checks.shift()
           signal?.throwIfAborted()
           if (exists === undefined) return undefined
-          if (!exists) return missingWorkspacePathFeedback(command, resolvedPaths[index]!)
+          if (!exists) return missingWorkspacePathFeedback(command, path)
+          const next = resolvedPaths[index + maxParallelPathChecks]
+          if (next !== undefined) checks.push(checkPath(next))
         }
       }
       if (resolutionFailed) return undefined

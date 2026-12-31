@@ -531,6 +531,18 @@ describe("@vite-hub/shell workspace inspection", () => {
     })
   })
 
+  it("limits lookups and stops scheduling paths at the first missing result", async () => {
+    const workspace = new MemoryWorkspace({})
+    const fs = createReadonlyWorkspaceFs(workspace)
+    const paths = Array.from({ length: 64 }, (_, index) => `file-${index}.txt`)
+    const exists = vi.spyOn(fs, "exists").mockImplementation(async path => path !== "file-1.txt")
+
+    await expect(runWorkspaceInspectionCommand(workspace, `cat ${paths.join(" ")}`, { fs })).resolves.toMatchObject({
+      workspaceGuardrail: { kind: "missing_path", path: "file-1.txt" },
+    })
+    expect(exists).toHaveBeenCalledTimes(17)
+  })
+
   it("returns an earlier missing path without waiting for a later lookup", async () => {
     const workspace = new MemoryWorkspace({})
     const fs = createReadonlyWorkspaceFs(workspace)
