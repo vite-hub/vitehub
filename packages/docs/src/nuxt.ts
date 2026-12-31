@@ -305,6 +305,7 @@ interface DocsViteServer {
 }
 
 interface NitroOptions {
+  viteHubMarkdownPages?: boolean
   devServer?: { runner?: string }
   hooks?: { "prerender:done"?: (result: PrerenderResult) => void | Promise<void> }
   runtimeConfig?: DiscoveryRuntime
@@ -1081,6 +1082,7 @@ const docsNuxtModule: DocsNuxtModule = defineNuxtModule<DocsModuleOptions>({
       }
     }])
     Reflect.apply(nuxt.hook, nuxt, ["nitro:config", (nitro: NitroOptions) => {
+      if (!nuxt.options.dev && !Reflect.get(nuxt.options, "_prepare")) nitro.viteHubMarkdownPages = config.markdownPages
       if (options.linkChecker !== false && !nuxt.options.dev && !Reflect.get(nuxt.options, "_prepare")) {
         const prerenderDone = nitro.hooks?.["prerender:done"]
         nitro.hooks = { ...nitro.hooks, "prerender:done": async (result) => {

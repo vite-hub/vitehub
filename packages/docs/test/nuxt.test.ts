@@ -148,6 +148,13 @@ async function callHook(name: string, ...args: unknown[]) {
 }
 
 describe("docs in an existing app", () => {
+  it.each([true, false])("passes markdownPages=%s to Nitro before initialization", async (markdownPages) => {
+    await setupDocs({ markdownPages })
+    const site = {}
+    await callHook("nitro:config", site)
+    expect(Reflect.get(site, "viteHubMarkdownPages")).toBe(markdownPages)
+  })
+
   it("loads the code of its routes on the first request to them, so a server start does not pay for it", async () => {
     await setupDocs({})
     const nitro = { handlers: [] as typeof handlers }
