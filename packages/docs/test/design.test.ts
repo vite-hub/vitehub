@@ -86,12 +86,16 @@ describe("docs design", () => {
   it("keeps the space around the blocks that Markdown writes, and the markers of its lists", () => {
     const rules = [...design.matchAll(/([^{}]+)\{([^{}]*)\}/g)].map(([, selector, body]) => [selector!.replace(/\/\*[\s\S]*?\*\//g, "").trim(), body!] as const)
     const body = (selector: string) => rules.find(rule => rule[0] === selector)?.[1] ?? ""
-    const blocks = ".comark-content > :is(p, ul, ol, blockquote, div:has(> table))"
-    const list = ".comark-content > :is(ul, ol):not([class])"
+    const prose = ":is(.docs-content :where(.comark-content), .vh-docs-home-prose) >"
+    const blocks = ":is(p, ul, ol, blockquote, div:has(> table))"
+    const list = ":is(ul, ol):not([class])"
 
-    expect(body(`.docs-content :where(${blocks})`)).toMatch(/margin-block:\s*1\.25rem;/)
-    expect(body(`.docs-content :where(${blocks}:is(:first-child, :is(.cl-heading, h2, h3, h4) + *))`)).toMatch(/margin-top:\s*0;/)
-    expect(body(`.docs-content :where(${list}, ${list} :is(ul, ol):not([class]))`)).toMatch(/list-style:\s*disc;/)
-    expect(body(`.docs-content :where(.comark-content > ol:not([class]), ${list} ol:not([class]))`)).toMatch(/list-style:\s*decimal;/)
+    expect(body(`${prose} :where(${blocks})`)).toMatch(/margin-block:\s*1\.25rem;/)
+    expect(body(`${prose} :where(${blocks}:is(:first-child, :is(.cl-heading, h2, h3, h4) + *))`)).toMatch(/margin-top:\s*0;/)
+    for (const heading of ["h2", "h3"]) expect(token(`.docs-content ${heading} + p`, "margin-top")).toBe("")
+    const markers = body(`${prose} :where(${list}),\n${prose} :where(${list}) :where(${list})`)
+    expect(markers).toContain("padding-inline-start: 1.5rem;")
+    expect(markers).toContain("list-style: disc;")
+    expect(body(`${prose} :where(ol:not([class])),\n${prose} :where(${list}) :where(ol:not([class]))`)).toMatch(/list-style:\s*decimal;/)
   })
 })

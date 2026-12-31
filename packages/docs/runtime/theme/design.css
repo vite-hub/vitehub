@@ -123,11 +123,6 @@ html:where(.vh-docs).dark .shiki span {
   padding-top: 0;
 }
 
-.docs-content h2 + p,
-.docs-content h3 + p {
-  margin-top: 0.75rem;
-}
-
 /* comark-ui's code blocks bring their bar and leave the frame to the page: the soft surface in a hairline ring. */
 .docs-content .ck {
   margin-block: 1.25rem;
@@ -162,21 +157,23 @@ html:where(.vh-docs).dark .shiki span {
  * Tailwind's reset removes the space between blocks and the markers of lists. The blocks that Markdown writes get them
  * back. The first block of a page and a block below a heading keep the space of the page and of the heading.
  */
-.docs-content :where(.comark-content > :is(p, ul, ol, blockquote, div:has(> table))) {
+:is(.docs-content :where(.comark-content), .vh-docs-home-prose) > :where(:is(p, ul, ol, blockquote, div:has(> table))) {
   margin-block: 1.25rem;
 }
 
-.docs-content :where(.comark-content > :is(p, ul, ol, blockquote, div:has(> table)):is(:first-child, :is(.cl-heading, h2, h3, h4) + *)) {
+:is(.docs-content :where(.comark-content), .vh-docs-home-prose) > :where(:is(p, ul, ol, blockquote, div:has(> table)):is(:first-child, :is(.cl-heading, h2, h3, h4) + *)) {
   margin-top: 0;
 }
 
 /* A Markdown list has no class. The lists of components bring their own markers. */
-.docs-content :where(.comark-content > :is(ul, ol):not([class]), .comark-content > :is(ul, ol):not([class]) :is(ul, ol):not([class])) {
+:is(.docs-content :where(.comark-content), .vh-docs-home-prose) > :where(:is(ul, ol):not([class])),
+:is(.docs-content :where(.comark-content), .vh-docs-home-prose) > :where(:is(ul, ol):not([class])) :where(:is(ul, ol):not([class])) {
   padding-inline-start: 1.5rem;
   list-style: disc;
 }
 
-.docs-content :where(.comark-content > ol:not([class]), .comark-content > :is(ul, ol):not([class]) ol:not([class])) {
+:is(.docs-content :where(.comark-content), .vh-docs-home-prose) > :where(ol:not([class])),
+:is(.docs-content :where(.comark-content), .vh-docs-home-prose) > :where(:is(ul, ol):not([class])) :where(ol:not([class])) {
   list-style: decimal;
 }
 
