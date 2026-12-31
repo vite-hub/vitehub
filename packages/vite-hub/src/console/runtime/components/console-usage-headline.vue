@@ -98,7 +98,7 @@ const metric = defineModel<T>();
 
 .usage-headline__note {
   color: var(--ui-text-dimmed);
-  font-size: 0.6875rem;
+  font-size: 0.75rem;
   grid-area: note;
   line-height: 1rem;
   min-height: 1rem;

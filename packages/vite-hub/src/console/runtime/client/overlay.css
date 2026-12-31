@@ -162,6 +162,6 @@
   }
 
   .console-menu__kbds kbd {
-    @apply inline-flex h-5 min-w-5 items-center justify-center rounded-sm bg-default px-1 font-sans text-[11px] font-medium text-default ring ring-accented ring-inset;
+    @apply inline-flex h-5 min-w-5 items-center justify-center rounded-sm bg-default px-1 font-sans text-xs font-medium text-default ring ring-accented ring-inset;
   }
 }

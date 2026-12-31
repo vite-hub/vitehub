@@ -248,7 +248,7 @@
   border: 1px solid color-mix(in oklab, currentColor 25%, transparent);
   border-radius: 9999px;
   flex: none;
-  font-size: 0.6875rem;
+  font-size: 0.75rem;
   line-height: 1;
   padding: 0.125rem 0.5rem;
 }
@@ -451,7 +451,7 @@
 }
 
 .vh-invocation-message__body {
-  font-size: 0.9375rem;
+  font-size: 0.875rem;
   line-height: 1.65;
 }
 
@@ -1454,7 +1454,7 @@ details.vh-invocation-event > .vh-invocation-event__summary:hover {
 .vh-invocation-payload__key,
 .vh-invocation-payload__value,
 .vh-invocation-payload__matches code {
-  font: 0.71875rem/1.45 ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font: 0.75rem/1.45 ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 }
 
 .vh-invocation-payload__key {
@@ -1954,7 +1954,7 @@ details.vh-invocation-event > .vh-invocation-event__summary:hover {
 .vh-invocation-timeline__detail {
   color: var(--vh-dimmed);
   flex: 1 1 0;
-  font: 0.6875rem/1.4 ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font: 0.75rem/1.4 ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1964,7 +1964,7 @@ details.vh-invocation-event > .vh-invocation-event__summary:hover {
 .vh-invocation-timeline__time {
   color: var(--vh-dimmed);
   flex: none;
-  font: 0.6875rem/1.4 ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font: 0.75rem/1.4 ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
@@ -2095,7 +2095,7 @@ a.vh-invocation-inspector__badge:hover {
 
 .vh-invocation-tool-list__count {
   color: var(--vh-dimmed);
-  font: 0.6875rem/1.3 ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font: 0.75rem/1.3 ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   font-variant-numeric: tabular-nums;
   min-width: 1.5rem;
   text-align: end;

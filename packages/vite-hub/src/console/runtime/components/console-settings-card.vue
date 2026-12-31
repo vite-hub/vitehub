@@ -60,7 +60,7 @@ const id = props.headingId ?? generated;
 .vitehub-settings-card__footer code {
   color: var(--foreground);
   font-family: var(--font-mono);
-  font-size: 0.78125rem;
+  font-size: 0.8125rem;
 }
 
 @media (max-width: 40rem) {

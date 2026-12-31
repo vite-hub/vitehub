@@ -1013,7 +1013,7 @@ onBeforeUnmount(() => { request?.abort(); clearTimeout(searchTimer); });
 .usage-ranked li.usage-ranked__head {
   border-block-start: 0;
   color: var(--ui-text-dimmed);
-  font-size: 0.6875rem;
+  font-size: 0.75rem;
   min-height: 1.5rem;
   padding-block: 0;
 }
@@ -1045,7 +1045,7 @@ onBeforeUnmount(() => { request?.abort(); clearTimeout(searchTimer); });
 
 .usage-ranked__name small {
   color: var(--ui-text-dimmed);
-  font-size: 0.6875rem;
+  font-size: 0.75rem;
 }
 
 .usage-ranked__bar {
@@ -1078,7 +1078,7 @@ onBeforeUnmount(() => { request?.abort(); clearTimeout(searchTimer); });
 
 .usage-filters h2 small {
   color: var(--ui-text-dimmed);
-  font-size: 0.6875rem;
+  font-size: 0.75rem;
   font-variant-numeric: tabular-nums;
   font-weight: 400;
 }
@@ -1143,7 +1143,7 @@ onBeforeUnmount(() => { request?.abort(); clearTimeout(searchTimer); });
 
 .usage-filters__note {
   color: var(--ui-text-dimmed);
-  font-size: 0.6875rem;
+  font-size: 0.75rem;
   line-height: 1.5;
 }
 

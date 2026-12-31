@@ -4,7 +4,7 @@
   border: 0;
   border-radius: calc(var(--vh-radius) * 0.5);
   box-decoration-break: clone;
-  font-size: 0.85em;
+  font-size: max(0.85em, 0.75rem);
 }
 [data-slot="agent-session"] .vh-typeset :where(h1, h2, h3, h4) {
   font-size: 1em;
@@ -177,7 +177,7 @@
   }
   [data-slot="agent-session-section-heading"] h3 {
     color: var(--vh-muted);
-    font-size: 0.6875rem;
+    font-size: 0.75rem;
     font-weight: 500;
     margin: 0;
     overflow: hidden;
@@ -405,7 +405,7 @@
     color: var(--vh-muted);
     display: inline-flex;
     font-family: inherit;
-    font-size: 0.6875rem;
+    font-size: 0.75rem;
     font-weight: 500;
     height: 1.25rem;
     justify-content: center;

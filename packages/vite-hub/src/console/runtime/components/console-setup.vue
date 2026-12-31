@@ -310,7 +310,7 @@ onBeforeUnmount(() => events?.abort());
           <div v-for="index in 10" :key="index" data-slot="skeleton" aria-hidden="true" class="mx-2 my-1 h-8 rounded-md" />
         </template>
         <section v-for="group in groups" :key="group.id" class="px-2 py-2" :aria-labelledby="`setup-group-${group.id}`">
-          <h2 :id="`setup-group-${group.id}`" class="px-2 pb-1 text-[11px] font-medium text-muted">{{ group.label }}</h2>
+          <h2 :id="`setup-group-${group.id}`" class="px-2 pb-1 text-xs font-medium text-muted">{{ group.label }}</h2>
           <button
             v-for="feature in group.features"
             :key="feature.id"

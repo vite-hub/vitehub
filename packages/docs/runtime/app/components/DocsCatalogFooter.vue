@@ -60,7 +60,7 @@ function isCurrent(section: DocsSection<DocsAppPage>) {
 .vh-product-footer-title {
   margin: 0 0 1.25rem;
   color: var(--ui-text-dimmed);
-  font-size: 0.6875rem;
+  font-size: 0.75rem;
   font-weight: 600;
   letter-spacing: 0.06em;
   text-transform: uppercase;
@@ -76,7 +76,7 @@ function isCurrent(section: DocsSection<DocsAppPage>) {
 .vh-product-footer-category {
   margin: 0 0 0.5rem;
   color: var(--ui-text-dimmed);
-  font-size: 0.6875rem;
+  font-size: 0.75rem;
   font-weight: 600;
   letter-spacing: 0.06em;
   text-transform: uppercase;

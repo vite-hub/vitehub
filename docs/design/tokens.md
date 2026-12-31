@@ -115,7 +115,7 @@ A list that scrolls, such as a sidebar or an outline, clips a ring that sits out
 
 ## Type
 
-Geist for text, Geist Mono for code, paths, package names, environment variables, and numbers that line up. Sizes: 12px meta, 13px dense tables, 14px UI and body, 16px reading prose and fields on touch screens. Never below 12px. Headings are `font-semibold` with `tracking-[-0.015em]` at 24px and up. Numbers that change use `tabular-nums`.
+Geist for text, Geist Mono for code, paths, package names, environment variables, and numbers that line up. Sizes: 12px meta, 13px dense tables, 14px UI and body, 16px reading prose and fields on touch screens. Never below 12px, except initials in an avatar or logo of 24px or less. No other sizes under 16px, and the design test finds them. Counters, keyboard keys, and badges are 12px too: make the box fit the text. Headings are `font-semibold` with `tracking-[-0.015em]` at 24px and up. Numbers that change use `tabular-nums`.
 
 ## Motion
 

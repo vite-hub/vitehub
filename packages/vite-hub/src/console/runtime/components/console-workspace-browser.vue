@@ -442,7 +442,7 @@ onBeforeUnmount(() => {
   align-items: baseline;
   color: var(--ui-text-dimmed);
   display: flex;
-  font-size: 0.6875rem;
+  font-size: 0.75rem;
   gap: 0.5rem;
   justify-content: space-between;
 }
