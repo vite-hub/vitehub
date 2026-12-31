@@ -296,8 +296,16 @@
   }
 
   @media (hover: none) {
-    [data-slot="workbench-tab-close"] {
+    [data-slot="workbench-tab"]:not([data-active]) [data-slot="workbench-tab-close"] {
       pointer-events: none;
+    }
+
+    [data-slot="workbench-tab"][data-active] [data-slot="workbench-tab-close"] {
+      opacity: 1;
+    }
+
+    [data-slot="workbench-tab"][data-active][data-closable] [data-slot="workbench-tab-icon"] {
+      visibility: hidden;
     }
   }
 

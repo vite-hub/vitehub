@@ -25,6 +25,35 @@ export function nameSearchTerms(query: string): string[] {
 
 /** Match a complete mention token, excluding email addresses and prefixes of longer usernames. */
 export function hasMention(body: string, name: string): boolean {
-  const escaped = name.replaceAll(/[.*+?^${}()|[\]\\]/g, "\\$&")
-  return new RegExp(`(^|[^\\p{L}\\p{N}\\p{M}_])@${escaped}(?![\\p{L}\\p{N}\\p{M}_-]|\\.[\\p{L}\\p{N}_])`, "iu").test(body)
+  return mentionPattern([name]).test(body)
+}
+
+function mentionPattern(names: string[]) {
+  const escaped = names.map(name => name.replaceAll(/[.*+?^${}()|[\]\\]/g, "\\$&"))
+  return new RegExp(`(?<![\\p{L}\\p{N}\\p{M}_])@(${escaped.join("|")})(?![\\p{L}\\p{N}\\p{M}_-]|\\.[\\p{L}\\p{N}_])`, "giu")
+}
+
+/** Read the longest name at each @, then assign each written label to at most one recipient. */
+export function matchMentionNames(body: string, candidates: readonly { id: string, names: readonly (string | undefined)[] }[]): Map<string, string> {
+  const choices = new Map(candidates.map(({ id, names }) => [id, names.filter((name): name is string => !!name)]))
+  const labels = [...new Set([...choices.values()].flat())].sort((a, b) => b.length - a.length)
+  const result = new Map<string, string>()
+  if (!labels.length) return result
+  const written = new Set(Array.from(body.matchAll(mentionPattern(labels)), match => match[1]!.toLowerCase()))
+  const owners = new Map<string, string>()
+  function assign(id: string, tried: Set<string>): boolean {
+    for (const name of choices.get(id) ?? []) {
+      const key = name.toLowerCase()
+      if (!written.has(key) || tried.has(key)) continue
+      tried.add(key)
+      const owner = owners.get(key)
+      if (owner !== undefined && !assign(owner, tried)) continue
+      owners.set(key, id)
+      result.set(id, name)
+      return true
+    }
+    return false
+  }
+  for (const id of choices.keys()) assign(id, new Set())
+  return result
 }

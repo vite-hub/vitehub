@@ -5,10 +5,9 @@
  * each keeps its own state.
  */
 import { isRecord } from "@vite-hub/internal/object";
-import { hasMention, type CommentMessage, type CommentThread, type CommentUser } from "@vite-hub/comments/client";
+import { matchMentionNames, type CommentMessage, type CommentThread, type CommentUser } from "@vite-hub/comments/client";
 import { displayName } from "../../registry/comments/person.ts";
 import type { CommentAttachmentUrl, CommentThreadMenuItem } from "../../registry/comments/types.ts";
-import { mentionedAs } from "./comment-mentions.ts";
 import { consumedPointerEvents, pathOf, shakeDirtyComposers, swallowNextClick } from "./comments-core.ts";
 
 const imageExtensions = new Set(["apng", "avif", "bmp", "gif", "heic", "jpeg", "jpg", "png", "svg", "webp"]);
@@ -79,9 +78,13 @@ export function commentMentionedNames(message: CommentMessage, known: readonly C
   if (message.mentions.length === 0) return [];
   const byId = new Map<string, CommentUser>();
   for (const person of known) byId.set(person.id, person);
+  const matched = matchMentionNames(message.body, message.mentions.map((id) => {
+    const person = byId.get(id);
+    return { id, names: [message.mentionNames?.[id], person && displayName(person), person?.username] };
+  }));
   return message.mentions.flatMap((id) => {
     const person = byId.get(id);
-    const name = message.mentionNames?.[id] ?? mentionedAs(message.body, person) ?? (person ? displayName(person) : undefined);
+    const name = message.mentionNames?.[id] ?? matched.get(id) ?? (person ? displayName(person) : undefined);
     return name ? [{ id, name }] : [];
   });
 }
@@ -90,8 +93,10 @@ export function commentMentionedNames(message: CommentMessage, known: readonly C
  * The ids that an edit of `message` saves. A body that did not change keeps the mentions of the message. A changed one
  * keeps the mentions whose `@name` is still in the text, and adds the ones that the composer picked.
  */
-export function commentSavedMentions(message: CommentMessage, submit: { body: string; mentions: readonly string[] }, names: readonly CommentMentionedName[]): string[] {
-  const kept = submit.body === message.body ? message.mentions : names.flatMap(({ id, name }) => (hasMention(submit.body, name) ? [id] : []));
+export function commentSavedMentions(message: CommentMessage, submit: { body: string; mentions: readonly string[]; mentionNames?: Record<string, string> }, names: readonly CommentMentionedName[]): string[] {
+  const candidates = names.map(({ id, name }) => ({ id, names: [name] }));
+  for (const [id, name] of Object.entries(submit.mentionNames ?? {})) candidates.push({ id, names: [name] });
+  const kept = submit.body === message.body ? message.mentions : matchMentionNames(submit.body, candidates).keys();
   return [...new Set([...kept, ...submit.mentions])];
 }
 

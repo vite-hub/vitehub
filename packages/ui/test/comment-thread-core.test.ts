@@ -132,6 +132,12 @@ describe("mentions", () => {
     expect(commentMentionedNames(message({ mentions: ["ben"] }), [ben, { id: "ben", name: "Benito" }])).toEqual([{ id: "ben", name: "Benito" }]);
   });
 
+  it("does not restore a removed name from the start of a new mention", () => {
+    const original = message({ body: "Hi @Ana", mentions: ["short"] });
+    const edit = { body: "Hi @Ana Ruiz", mentions: ["long"], mentionNames: { long: "Ana Ruiz" } };
+    expect(commentSavedMentions(original, edit, [{ id: "short", name: "Ana" }])).toEqual(["long"]);
+  });
+
   it("keeps the mentions of an unchanged body, and checks the names of a changed one", () => {
     const original = message({ body: "Hi @Ben Soto", mentions: ["ben"] });
     const names = [{ id: "ben", name: "Ben Soto" }, { id: "ana", name: "Ana Ruiz" }];

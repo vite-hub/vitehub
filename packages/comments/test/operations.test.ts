@@ -623,6 +623,20 @@ it("suggests the right agent by username even when two names match", async () =>
   expect(await call("comments.users", { query: "review-2" })).toEqual({ ok: true, output: [agent] })
 })
 
+it("assigns distinct labels to namesakes and does not count a prefix as a second mention", async () => {
+  const people = [
+    { id: "one", name: "Reviewer", username: "review" },
+    { id: "two", name: "Reviewer", username: "review-2" },
+    { id: "three", name: "Reviewer Team", username: "team" },
+  ]
+  setup(defineComments({ authorize: () => true, people: { byIds: ids => people.filter(user => ids.includes(user.id)), search: () => people } }))
+  for (const mentions of [["one", "two"], ["two", "one"]]) {
+    const thread = await create(member, { ...input, body: "@Reviewer @review", mentions })
+    expect(thread.messages[0]?.mentionNames).toEqual({ one: "review", two: "Reviewer" })
+  }
+  expect(await call("comments.create", { ...input, body: "@Reviewer Team", mentions: ["one", "three"] })).toMatchObject({ ok: false, failure: { code: "COMMENTS_R0007" } })
+})
+
 it("binds a username to its recipient on create, reply, list and edit across renames", async () => {
   const agent = { id: "session", kind: "agent" as const, name: "Reviewer", username: "review-2" }
   const person = { id: "person", name: "Reviewer", username: "review" }

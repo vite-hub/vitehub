@@ -9,7 +9,7 @@ import { reportAction, type CommentActionEvent, type CommentWriter } from "./act
 import { builtinCommentSubjects, commentRolesAllow, commentsRoleAllows, defaultPolicy, deniedForMissingPolicy } from "./define.ts"
 import { commentsErrorDiagnostics } from "./errors.ts"
 import { isPagePath } from "./path.ts"
-import { foldName, hasMention } from "../fold-name.ts"
+import { foldName, matchMentionNames } from "../fold-name.ts"
 import { isGuestId, personOf } from "../identity.ts"
 import { replyMessageId } from "../reply-id.ts"
 
@@ -227,26 +227,25 @@ async function checkMentions(runtime: CommentsRuntime, input: { body: string, pr
   if (unique.length > maximumMentions) throw fail(commentsErrorDiagnostics.COMMENTS_R0007({ message: `A message mentions at most ${maximumMentions} people.` }), 400)
   const found = new Map((await peopleOf(runtime, input.user, input.gate, input.console).byIds(unique)).map(person => [person.id, person]))
   const people: CommentUser[] = []
-  const names = new Map<string, string>()
   for (const mentioned of unique) {
     const person = found.get(mentioned)
     if (!person || isGuestId(person.id)) throw fail(commentsErrorDiagnostics.COMMENTS_R0007({ message: `The mentioned user ${JSON.stringify(mentioned)} does not exist.` }), 400)
     if (!await mayMention(runtime, input.user, person, input)) {
       throw fail(commentsErrorDiagnostics.COMMENTS_R0007({ message: `${person.name ?? person.id} may not be mentioned here.` }), 400)
     }
-    const display = person.name ?? person.id
-    const previous = input.previous?.mentions.includes(person.id) ? input.previous.mentionNames?.[person.id] ?? display : undefined
-    const name = [previous, display, person.username].find(written => written && hasMention(input.body, written))
-    if (!name) {
-      throw fail(commentsErrorDiagnostics.COMMENTS_R0007({ message: `The text does not name @${person.username ?? display}. Select the recipient again.` }), 400)
-    }
-    names.set(person.id, name)
     people.push(personOf(person))
   }
-  if (!input.previous?.mentionNames && !people.some(person => person.username)) return { people, mentions: unique }
-  if (new Set([...names.values()].map(name => name.toLowerCase())).size !== names.size) {
-    throw fail(commentsErrorDiagnostics.COMMENTS_R0007({ message: "A mention names two recipients. Select one recipient." }), 400)
+  const names = matchMentionNames(input.body, people.map(person => {
+    const display = person.name ?? person.id
+    const previous = input.previous?.mentions.includes(person.id) ? input.previous.mentionNames?.[person.id] ?? display : undefined
+    return { id: person.id, names: [previous, display, person.username] }
+  }))
+  for (const person of people) {
+    if (!names.has(person.id)) {
+      throw fail(commentsErrorDiagnostics.COMMENTS_R0007({ message: `The text does not name @${person.username ?? person.name ?? person.id}. Select the recipient again.` }), 400)
+    }
   }
+  if (!input.previous?.mentionNames && !people.some(person => person.username)) return { people, mentions: unique }
   return { people, mentions: unique, mentionNames: Object.fromEntries(names) }
 }
 

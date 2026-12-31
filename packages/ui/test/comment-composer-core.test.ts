@@ -211,6 +211,13 @@ describe("composer core: mention names", () => {
     expect(both.state.value).toBe("@marta ");
   });
 
+  it("drops a removed mention even if another name starts with it", () => {
+    const { core, sent, state } = setup({ personOf: (id) => ({ id, name: id === "short" ? "Ana" : "Ana Ruiz" }) });
+    state.mentions = ["short", "long"];
+    core.submit({ text: "Hi @Ana Ruiz" });
+    expect(sent[0]?.mentions).toEqual(["long"]);
+  });
+
   it("sends the mention of a restored draft that holds the name or the username", () => {
     for (const text of ["Hi @Marta Ruiz", "Hi @marta"]) {
       const { core, sent, state } = setup({ personOf: () => ({ id: "marta", name: "Marta Ruiz", username: "marta" }) });

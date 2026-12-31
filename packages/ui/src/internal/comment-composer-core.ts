@@ -13,11 +13,11 @@
  * the page has it, and `busy` to the busy state. They do nothing while the core is not connected. The functions under
  * `on` are the listeners of the root element.
  */
-import type { CommentUser } from "@vite-hub/comments/client";
+import { matchMentionNames, type CommentUser } from "@vite-hub/comments/client";
 import type { FileUIPart } from "ai";
 import { commentPasteBody, commentPasteText } from "../headless/comment-card.ts";
 import { shake as shakeBox } from "../motion/helpers/shake.ts";
-import { mentionedAs, mentionName, mentionQuery, rankPeople, splitMentions } from "./comment-mentions.ts";
+import { mentionName, mentionQuery, rankPeople, splitMentions } from "./comment-mentions.ts";
 import { consumedPointerEvents, pathOf, shakeEventName, swallowNextClick } from "./comments-core.ts";
 import { matchesAccept } from "./prompt-files.ts";
 
@@ -27,6 +27,7 @@ export type CommentComposerVariant = "comment" | "reply" | "edit";
 export interface CommentComposerSubmit {
   body: string;
   mentions: string[];
+  mentionNames?: Record<string, string>;
   files: File[];
 }
 
@@ -217,13 +218,18 @@ export function createCommentComposerCore(host: CommentComposerHost) {
     void setMultiline(text > line * 1.5);
   }
 
+  function matchedNames(body: string) {
+    return matchMentionNames(body, host.mentions().map((id) => {
+      const person = host.personOf(id);
+      const chosen = picked.get(id);
+      return { id, names: chosen ? [chosen] : [person && (person.name ?? person.id), person?.username] };
+    }));
+  }
+
   /** Colors the mentions of the field. A textarea has one color, so its text is drawn over it while it holds a mention. */
   function paintMentions() {
     const field = textarea();
-    const people = host.mentions().flatMap((id) => {
-      const name = field && mentionedAs(field.value, host.personOf(id), [picked.get(id)]);
-      return name ? [{ id, name }] : [];
-    });
+    const people = field ? Array.from(matchedNames(field.value), ([id, name]) => ({ id, name })) : [];
     const pieces = field ? splitMentions(field.value, people) : [];
     if (!field || !pieces.some((piece) => typeof piece !== "string")) {
       mirror?.remove();
@@ -406,8 +412,10 @@ export function createCommentComposerCore(host: CommentComposerHost) {
       if (sent.length > 0) view.hint = "Write a comment to send with the files.";
       return;
     }
-    const mentions = host.mentions().filter((id) => mentionedAs(payload.text, host.personOf(id), [picked.get(id)]));
-    host.submit({ body: payload.text, files: sent, mentions: [...mentions] });
+    const names = matchedNames(payload.text);
+    const mentions = host.mentions().filter((id) => names.has(id));
+    const edit = host.variant() === "edit" && names.size ? { mentionNames: Object.fromEntries(names) } : {};
+    host.submit({ body: payload.text, files: sent, mentions, ...edit });
   }
 
   function keydown(event: KeyboardEvent) {

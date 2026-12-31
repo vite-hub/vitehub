@@ -1,5 +1,5 @@
 import type { ComarkPlugin } from "comark";
-import { foldName, hasMention, rankMentionName, type CommentUser } from "@vite-hub/comments/client";
+import { foldName, rankMentionName, type CommentUser } from "@vite-hub/comments/client";
 import type MarkdownIt from "markdown-it";
 import { displayName } from "../../registry/comments/person.ts";
 
@@ -35,11 +35,6 @@ export function mentionName(person: CommentUser, people: readonly CommentUser[])
   if (!person.username) return name;
   const shared = !person.name || people.some((other) => other.id !== person.id && foldName(displayName(other)) === foldName(name));
   return shared ? person.username : name;
-}
-
-/** The name of `person` that `body` mentions: any of `written`, then the name, then the username, which can be the first word of the name. */
-export function mentionedAs(body: string, person: CommentUser | undefined, written: readonly (string | undefined)[] = []): string | undefined {
-  return [...written, person && displayName(person), person?.username].find((name) => name && hasMention(body, name));
 }
 
 /**
