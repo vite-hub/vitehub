@@ -280,6 +280,31 @@ describe.each(databases)("events on %s", (_, make) => {
     expect(await outbox.list({ namespace: "vitehub-event-keys" })).toEqual([])
   })
 
+  it("recovers markers left by a stopped worker within 60 prune cycles", async () => {
+    const { db, outbox } = await open(make)
+    const worker = createEvents(db, outbox)
+    const survivor = createEvents(db, outbox)
+    installEventListeners({ audit: on("note.saved", () => {}) })
+    await worker.emit("note.saved", { note: "n1" }, { key: "k1" })
+    const now = Date.now()
+    await worker.sweep({ now })
+    await survivor.sweep({ now })
+
+    const prune = outbox.pruneSweep!
+    outbox.pruneSweep = async (options) => {
+      expect(await prune(options)).toBe(1)
+      throw new Error("worker stopped")
+    }
+    const expired = now + 8 * 86_400_000
+    await expect(worker.sweep({ now: expired })).rejects.toThrow("worker stopped")
+    outbox.pruneSweep = prune
+    expect(await outbox.list({ namespace: "vitehub-event-keys" })).toHaveLength(1)
+    for (let cycle = 1; cycle <= 60; cycle++) {
+      await survivor.sweep({ now: expired + cycle * 60_000 })
+    }
+    expect(await outbox.list({ namespace: "vitehub-event-keys" })).toEqual([])
+  })
+
   it("cleans orphan markers on startup, skips idle pruneGroups cycles, and prunes targeted markers on active cycles", async () => {
     const { db, outbox } = await open(make)
     const calls: Array<readonly string[] | undefined> = []
