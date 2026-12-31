@@ -1,4 +1,4 @@
-import { mkdir, open, opendir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises"
+import { lstat, mkdir, open, opendir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 
 import { afterEach, expect, it, vi } from "vitest"
@@ -8,16 +8,17 @@ import { fsDriver, fsStorage, sha256 } from "./support/storage.ts"
 
 vi.mock("node:fs/promises", async (importOriginal) => {
   const fs = await importOriginal<typeof import("node:fs/promises")>()
-  return { ...fs, open: vi.fn(fs.open), opendir: vi.fn(fs.opendir), readdir: vi.fn(fs.readdir), readFile: vi.fn(fs.readFile), stat: vi.fn(fs.stat) }
+  return { ...fs, lstat: vi.fn(fs.lstat), open: vi.fn(fs.open), opendir: vi.fn(fs.opendir), readdir: vi.fn(fs.readdir), readFile: vi.fn(fs.readFile), stat: vi.fn(fs.stat) }
 })
 
 const fs = await vi.importActual<typeof import("node:fs/promises")>("node:fs/promises")
 
 afterEach(() => {
-  vi.mocked(opendir).mockReset()
+  vi.mocked(opendir).mockReset().mockImplementation(fs.opendir)
+  vi.mocked(lstat).mockReset().mockImplementation(fs.lstat)
   vi.mocked(readdir).mockClear()
   vi.mocked(readFile).mockClear()
-  vi.mocked(open).mockClear()
+  vi.mocked(open).mockReset().mockImplementation(fs.open)
   vi.mocked(stat).mockReset().mockImplementation(fs.stat)
 })
 
@@ -259,4 +260,77 @@ it("streams a range through blob.stream", async () => {
   expect(result?.object.size).toBe(20)
   expect(Buffer.from(await new Response(result?.body).arrayBuffer()).toString()).toBe("ij")
   expect(vi.mocked(readFile).mock.calls.some(([path]) => String(path).endsWith("video.bin"))).toBe(false)
+})
+
+it("deduplicates intermediate directory lstat checks and skips regular-file stat for folder objects", async () => {
+  const { base, driver } = await fsDriver("vitehub-blob-fs-dedupe-")
+  const totalFiles = 60
+  for (let i = 0; i < totalFiles; i++) {
+    await driver.put(`a/b/c/file-${String(i).padStart(2, "0")}.txt`, `body-${i}`, {
+      contentType: "text/plain",
+      metadata: { index: String(i) },
+    })
+  }
+  await driver.put("a/b/c", "folder-object-body", { contentType: "text/plain", metadata: { kind: "folder" } })
+
+  vi.mocked(lstat).mockClear()
+  vi.mocked(stat).mockClear()
+
+  const page = await driver.list({ limit: 100 })
+
+  expect(page.items).toHaveLength(totalFiles + 1)
+  expect(page.items[0]).toMatchObject({
+    contentType: "text/plain",
+    metadata: { kind: "folder" },
+    pathname: "a/b/c",
+    size: "folder-object-body".length,
+  })
+  expect(page.items[1]).toMatchObject({
+    contentType: "text/plain",
+    metadata: { index: "0" },
+    pathname: "a/b/c/file-00.txt",
+  })
+
+  const lstatCounts = new Map<string, number>()
+  for (const [target] of vi.mocked(lstat).mock.calls) {
+    const key = String(target)
+    lstatCounts.set(key, (lstatCounts.get(key) ?? 0) + 1)
+  }
+
+  expect(lstatCounts.get(join(base, "a")) ?? 0).toBeLessThanOrEqual(3)
+  expect(lstatCounts.get(join(base, "a", "b")) ?? 0).toBeLessThanOrEqual(3)
+  expect(lstatCounts.get(join(base, ".vitehub")) ?? 0).toBeLessThanOrEqual(2)
+  expect(lstatCounts.get(join(base, ".vitehub", "blob-meta")) ?? 0).toBeLessThanOrEqual(2)
+
+  const statCalls = vi.mocked(stat).mock.calls.map(([target]) => String(target))
+  expect(statCalls).not.toContain(join(base, "a", "b", "c"))
+})
+
+it("bounds concurrent entry reads in fs list() to at most 32", async () => {
+  const { driver } = await fsDriver("vitehub-blob-fs-bound-")
+  const total = 80
+  for (let i = 0; i < total; i++) {
+    await driver.put(`batch/item-${String(i).padStart(3, "0")}.txt`, `payload-${i}`)
+  }
+
+  let activeHashOpens = 0
+  let peakHashOpens = 0
+  vi.mocked(open).mockImplementation(async (path, ...rest) => {
+    const isHash = String(path).endsWith("/hash.json")
+    if (isHash) {
+      activeHashOpens++
+      if (activeHashOpens > peakHashOpens) peakHashOpens = activeHashOpens
+      await new Promise<void>(resolve => setTimeout(resolve, 2))
+    }
+    try {
+      return await fs.open(path, ...rest)
+    }
+    finally {
+      if (isHash) activeHashOpens--
+    }
+  })
+
+  const page = await driver.list({ limit: total })
+  expect(page.items).toHaveLength(total)
+  expect(peakHashOpens).toBe(32)
 })
