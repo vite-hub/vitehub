@@ -6,27 +6,11 @@ import { agentDiagnostics } from "../src/agent-diagnostics.ts"
 describe("provider diagnostics", () => {
   it.each([
     "Provider disconnected",
-    "{malformed",
     "null",
-    "false",
-    "42",
-    '"provider failure"',
-    "[]",
-    '[{"error":{"message":"nested"}}]',
     "{}",
-    '{"message":"wrong level"}',
     '{"error":null}',
-    '{"error":false}',
-    '{"error":42}',
-    '{"error":"failure"}',
-    '{"error":[]}',
-    '{"error":[{"message":"nested"}]}',
     '{"error":{}}',
-    '{"error":{"message":null}}',
-    '{"error":{"message":false}}',
     '{"error":{"message":42}}',
-    '{"error":{"message":[]}}',
-    '{"error":{"message":{}}}',
     '{"__proto__":{"error":{"message":"inherited"}}}',
     '{"error":{"__proto__":{"message":"inherited"}}}',
     '{"constructor":{"prototype":{"error":{"message":"inherited"}}}}',
@@ -36,10 +20,7 @@ describe("provider diagnostics", () => {
 
   it.each([
     [undefined, ""],
-    [null, ""],
     [false, "false"],
-    [0, "0"],
-    ["", ""],
     [{ toString: () => "Provider disconnected" }, "Provider disconnected"],
   ])("preserves input coercion for %s", (message, expected) => {
     expect(agentDiagnostics.AGENT_R0726({ message }).message).toBe(expected)

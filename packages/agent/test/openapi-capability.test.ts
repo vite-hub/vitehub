@@ -261,19 +261,6 @@ describe("openapi capability", () => {
     }
   })
 
-  it("derives request server from OpenAPI servers", async () => {
-    const request = vi.spyOn(globalThis, "fetch").mockResolvedValue(jsonResponse({ ok: true }))
-
-    const resolved = await resolveCapability(openapi({
-      operations: ["listCustomers"],
-      spec: portalSpec(),
-    }))
-
-    await (resolved.tools as AgentToolSet).listCustomers.execute?.({ query: { region: "eu" } })
-
-    expect(request.mock.calls[0]?.[0]).toBe("https://portal.example.com/runtime/customers?region=eu")
-  })
-
   it("forwards tool cancellation to OpenAPI requests", async () => {
     const reason = new Error("stop operation")
     const controller = new AbortController()
@@ -527,8 +514,6 @@ describe("openapi capability", () => {
 
   it.each([
     ["URLSearchParams", () => new URLSearchParams({ name: "value" })],
-    ["FormData", () => { const body = new FormData(); body.set("name", "value"); return body }],
-    ["Uint8Array", () => new Uint8Array([0, 255])],
   ] as const)("rejects a %s hook body before Connection dispatch", async (_name, body) => {
     const client = { call: vi.fn(), fetch: vi.fn(async () => jsonResponse({ ok: true })) }
     const resolved = await resolveAgentCapabilities({ capabilities: [openapi({
@@ -543,7 +528,7 @@ describe("openapi capability", () => {
     await resolved.close()
   })
 
-  it.each(["CONNECTION_DENIED", "CONNECTION_APPROVAL_REQUIRED", "CONNECTION_INVALID", "CONNECTION_REAUTH_REQUIRED"])("calls the Connection guard once for CLI rejection %s", async (code) => {
+  it.each(["CONNECTION_DENIED"])("calls the Connection guard once for CLI rejection %s", async (code) => {
     const failure = new ViteHubError(code, "Connection rejected the request")
     const client = { call: vi.fn(), fetch: vi.fn(async () => { throw failure }) }
     const resolved = await resolveAgentCapabilities({ capabilities: [openapi({

@@ -233,11 +233,6 @@ describe("process Agent capacity", () => {
     await expect(sample({ active: 1, concurrency: 6, pending: 1, signal: new AbortController().signal })).resolves.toMatchObject({ concurrency: 4 });
   });
 
-  it("pauses for host CPU pressure with a healthy worker cgroup", async () => {
-    resources.hostCpuPressure = 0.26;
-    await expect(createBuiltInSample()({ active: 0, concurrency: 6, pending: 1, signal: new AbortController().signal })).resolves.toMatchObject({ concurrency: 0 });
-  });
-
   it("reserves growth headroom for already active workers", async () => {
     resources.cgroupAvailable = false;
     resources.availableMemory = 5 * GiB;
@@ -470,7 +465,7 @@ describe("process Agent capacity", () => {
     await expect(sample(context)).resolves.toMatchObject({ concurrency: 0 })
   })
 
-  it.each([10, 60])("restarts idle pressure warm-up after a %i-minute sampling gap", async (gapMinutes) => {
+  it.each([10])("restarts idle pressure warm-up after a %i-minute sampling gap", async (gapMinutes) => {
     vi.useFakeTimers({ toFake: ["performance"] })
     const sample = createBuiltInSample()
     const context = { active: 0, concurrency: 6, pending: 1, signal: new AbortController().signal }

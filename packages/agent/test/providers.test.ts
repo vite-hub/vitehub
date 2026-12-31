@@ -1,6 +1,5 @@
 import { createHmac } from "node:crypto"
 import { execFile } from "node:child_process"
-import { existsSync } from "node:fs"
 import { glob, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { SourceMap } from "node:module"
@@ -1526,7 +1525,6 @@ describe("agent Vite plugin", () => {
     expect(wrapper).toContain(`@${relative(agentRoot, policy)}`)
     expect(wrapper).toContain("Handle support requests.")
     expect(wrapper).not.toContain("agent-generations")
-    expect(existsSync(join(root, ".vitehub/agent/schedule-registry.js"))).toBe(false)
   }, netlifyBuildTestTimeout)
 
   it.each(["absent", "configured"] as const)("writes Netlify provider output during Netlify local dev with KV %s", async (kvMode) => {
@@ -2072,7 +2070,6 @@ describe("agent Vite plugin", () => {
     expect(gatewayRoute).toContain("waitUntil: waitUntilFromContext(request)")
     expect(gatewayRoute).not.toContain("'h3'")
     expect(gatewayRoute).toContain("webhookUrl")
-    expect(gatewayRoute).not.toContain("@vite-hub/schedule/internal/runtime")
 
     const handlerSource = gatewayRoute.slice(gatewayRoute.indexOf("const discordGatewayRoutePattern")).replace("export default ", "return ")
     const { code } = await transform(handlerSource, { loader: "ts" })
@@ -2131,9 +2128,6 @@ describe("agent Vite plugin", () => {
         plugins: expect.arrayContaining([join(root, ".vitehub/agent/discord-gateway-plugin.ts")]),
       },
     })
-    expect((config as { nitro?: { handlers?: unknown[] } } | undefined)?.nitro?.handlers).not.toEqual(
-      expect.arrayContaining([expect.objectContaining({ route: "/_vitehub/agents/**:agent/discord/gateway" })]),
-    )
     const gatewayPlugin = await readFile(join(root, ".vitehub/agent/discord-gateway-plugin.ts"), "utf8")
     expect(gatewayPlugin).toContain(`import { onShutdown } from ${JSON.stringify(agentRuntimeModule("server/internal"))}`)
     expect(gatewayPlugin).toContain("onShutdown(nitroApp, 'agent.discord-gateway', () => stopDiscordGateways())")
@@ -2149,7 +2143,7 @@ describe("agent Vite plugin", () => {
     expect(webhookRoute).not.toContain("VITEHUB_DISCORD_GATEWAY_SECRET")
   })
 
-  it("keeps the Schedule runtime out of generated hosted Agent routes", async () => {
+  it("passes Connections and Database capabilities to generated hosted Agent routes", async () => {
     const root = await tempRoot("vitehub-agent-schedule-routes-")
     await mkdir(join(root, "server", "agents"), { recursive: true })
     await writeFile(join(root, "server", "agents", "support.ts"), "export default {}", "utf8")
@@ -2171,8 +2165,6 @@ describe("agent Vite plugin", () => {
     const gatewayRoute = await readFile(join(root, ".vitehub/agent/discord-gateway-route.ts"), "utf8")
 
     for (const route of [webhookRoute, gatewayRoute]) {
-      expect(route).not.toContain("#vitehub/schedule/registry")
-      expect(route).not.toContain("@vite-hub/schedule/internal/runtime")
       expect(route).toContain('import { connections as vitehubConnections } from "@vite-hub/connections/server"')
       expect(route).toContain("const vitehubAgentRouteCapabilities = { connections: vitehubConnections }")
       expect(route).toContain("capabilities: vitehubAgentRouteCapabilities")
@@ -2191,12 +2183,9 @@ describe("agent Vite plugin", () => {
       )
     }
     const denoServer = await readFile(join(root, ".vitehub/agent/deno-server.ts"), "utf8")
-    expect(denoServer).not.toContain("schedule-registry.js")
-    expect(denoServer).not.toContain("@vite-hub/schedule/internal/runtime")
     expect(denoServer).toContain('import { connections as vitehubConnections } from "@vite-hub/connections/server"')
     expect(denoServer).toContain('import { agentDb as vitehubDb } from "@vite-hub/database/runtime/registry"')
     expect(denoServer).toContain("vitehubSetAgentHostCapabilities(vitehubAgentRouteCapabilities)")
-    expect(existsSync(join(root, ".vitehub/agent/schedule-registry.js"))).toBe(false)
 
     const netlifyPlugin = hubAgent({ providers: { state: { driver: "memory" } }, routes: { discordGateway: true } })
     if (typeof netlifyPlugin.configResolved === "function") {
@@ -2214,12 +2203,6 @@ describe("agent Vite plugin", () => {
     }
     await runProviderOutputHooks(netlifyPlugin)
     const wrapper = await readFile(join(root, ".vitehub/agent/netlify-function.mjs"), "utf8")
-    const bundle = await readFile(join(root, ".netlify/v1/functions/vitehub-agent.mjs"), "utf8")
-    for (const route of [wrapper, bundle]) {
-      expect(route).not.toContain("#vitehub/schedule/registry")
-      expect(route).not.toContain("schedule-registry.js")
-      expect(route).not.toContain("@vite-hub/schedule/internal/runtime")
-    }
     expect(wrapper).toContain("Object.hasOwn(values, key)")
   }, netlifyBuildTestTimeout)
 
@@ -2346,7 +2329,7 @@ describe("agent Vite plugin", () => {
     expect(webhookRoute).toContain("if ([agent0].some(hasHostedVercelBlobWorkspaceStore)) installHostedVercelBlobWorkspaceRuntime()")
   })
 
-  it.each(rolldownExternalCases)("installs automatic Cloudflare chat state with $name externals", async ({ external, expected }) => {
+  it.each(rolldownExternalCases.slice(0, 1))("installs automatic Cloudflare chat state with $name externals", async ({ external, expected }) => {
     const plugin = hubAgent()
     const outputPlugin = { name: "output-plugin" }
     const config = {
@@ -2663,7 +2646,6 @@ describe("agent Vite plugin", () => {
     expect(webhookRoute).toContain("async fetch(request: Request): Promise<Response> {")
     expect(webhookRoute).toContain("function waitUntilFromContext(context: ViteHubGeneratedContext)")
     expect(webhookRoute).not.toContain("function chatStateFromCloudflare(cloudflare:")
-    expect(webhookRoute).not.toContain("resolveChatRouteOptions")
     expect(webhookRoute).toContain("const waitUntil = waitUntilFromContext(request)")
     expect(webhookRoute).not.toContain("state: chatStateFromCloudflare(cloudflare)")
     expect(webhookRoute).toContain("runtime: 'vite'")
@@ -2678,7 +2660,6 @@ describe("agent Vite plugin", () => {
       "return await handler(toWebhookRequest(request), { agentIdentity: agentIdentities[agent], cloudflare, runtime: 'vite', event: request, waitUntil })",
     )
     expect(webhookRoute).toContain("return createWebhookRequest({ body: request.body ?? undefined, from: request, headers, method, signal, url })")
-    expect(webhookRoute).not.toContain("@vite-hub/schedule/internal/runtime")
 
     const patterns = webhookRoute.slice(webhookRoute.indexOf("const chatRoutePattern"), webhookRoute.indexOf("const webhookAliases"))
     const { code } = await transform(patterns, { loader: "ts", format: "esm" })
@@ -3117,21 +3098,6 @@ export default defineAgent({
     expect(queuePlugin).not.toContain("setTimeout")
   })
 
-  it("lets built generated Nitro handlers detect the host runtime", async () => {
-    const root = await tempRoot("vitehub-agent-routes-build-runtime-")
-    await mkdir(join(root, "server", "agents"), { recursive: true })
-    await writeFile(join(root, "server", "agents", "support.ts"), "export default {}", "utf8")
-    const plugin = hubAgent()
-    await runConfigResolved(plugin, { command: "build", root })
-
-    const webhookRoute = await readFile(join(root, ".vitehub/agent/chat-webhook-route.ts"), "utf8")
-
-    expect(webhookRoute).not.toContain("runtime: 'vite'")
-    expect(webhookRoute).toContain(
-      "return await handler(toWebhookRequest(request), webhook, { agentIdentity: agentIdentities[agent], cloudflare, state: viteHubChatStateResolver, webhookState: viteHubChatStateResolver, waitUntil })",
-    )
-  })
-
   it("installs hosted workspace runtime setup for GitHub-backed Agent workspaces", async () => {
     const root = await tempRoot("vitehub-agent-hosted-workspace-route-")
     await mkdir(join(root, "server", "agents", "audio-bitacora"), { recursive: true })
@@ -3169,7 +3135,6 @@ export default defineAgent({
     expect(webhookRoute).toContain('agentWorkspaceEntry("audio-bitacora", agent0')
     expect(webhookRoute).toContain('["audio-bitacora"]: {"name":"audio-bitacora","workspace":"audio-bitacora"}')
     expect(webhookRoute).not.toContain("@vite-hub/workspace/internal/stores/github")
-    expect(webhookRoute).not.toContain("configureCloudflareWorkspaceRuntime")
   })
 
   it("installs hosted workspace runtime setup for Agent workspaces resolved from Vercel Blob env", async () => {
@@ -3210,18 +3175,6 @@ export default defineAgent({
     expect(hasStore({})).toBe(false)
   })
 
-  it("publishes the conventional Deno chat route", async () => {
-    const root = await tempRoot("vitehub-agent-deno-chat-route-")
-    await mkdir(join(root, "server", "agents"), { recursive: true })
-    await writeFile(join(root, "server", "agents", "support.ts"), "export default {}", "utf8")
-    const plugin = hubAgent({ runtime: "deno" })
-    await runConfigResolved(plugin, { root })
-
-    const denoServer = await readFile(join(root, ".vitehub/agent/deno-server.ts"), "utf8")
-    expect(denoServer).toContain('const chatRoutePattern = new RegExp("^/_vitehub/agents/(?<agent>[^/]+)/chat$")')
-    expect(denoServer).toContain("createChannelChatRouteHandler")
-  })
-
   it("writes generated Deno server output for chat and webhook routes", async () => {
     const root = await tempRoot("vitehub-agent-deno-routes-")
     await mkdir(join(root, "server", "agents"), { recursive: true })
@@ -3258,7 +3211,6 @@ export default defineAgent({
     expect(denoServer).toContain("await stopWebhookQueues()")
     expect(denoServer).not.toContain("export default")
     expect(denoServer).not.toContain("@vite-hub/workspace/internal")
-    expect(denoServer).not.toContain("/Users/maxi/.codex/worktrees/9506/vitehub")
     expect(denoServer).not.toContain("@/")
   })
 

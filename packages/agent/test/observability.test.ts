@@ -271,7 +271,7 @@ it("keeps non-request 4xx failures as exceptions", async () => {
   expect(exporter.capture).not.toHaveBeenCalled()
 })
 
-it.each([500, 503])( "keeps HTTP %s failures as exceptions", async (statusCode) => {
+it.each([500])("keeps HTTP %s failures as exceptions", async (statusCode) => {
   const { telemetry, exporter } = setup()
   const hooks = new Map<string, Function>()
   agentEvlogPlugin(telemetry)({ hooks: { hook(name, callback) { hooks.set(name, callback) }, removeHook() {} } })

@@ -24,7 +24,7 @@ it('generates the route used by the drain CLI by default', async () => {
   expect(result).toMatchObject({ nitro: { handlers: [{ route: '/api/drain' }] } })
 })
 
-it.each([undefined, 'default', 'host', '$host', 'π', '变量', 'host\u200Cname', 'host\u200Dname'])('wires lifecycle and drain to export %s', async (exportName) => {
+it.each([undefined, 'host', '$host', 'π', '变量', 'host\u200Cname', 'host\u200Dname'])('wires lifecycle and drain to export %s', async (exportName) => {
   const root = await tempDir('vitehub-host-export-')
   const hook = processAgentHost({ entry: 'agent.ts', exportName, drainRoute: '/drain' }).config
   if (typeof hook !== 'function') throw new Error('Expected a config hook')

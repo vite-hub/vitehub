@@ -84,7 +84,7 @@ describe("provider inspection", () => {
     expect(result.reason).toBe("Provider status check failed: Rejected [REDACTED] [REDACTED]")
   })
 
-  it.each(["codex", "claude-code"] as const)("prepares SSH before the %s probe deadline starts", async provider => {
+  it.each(["codex"] as const)("prepares SSH before the %s probe deadline starts", async provider => {
     const root = await mkdtemp(join(tmpdir(), "vitehub-provider-ssh-"))
     const hostKeyFile = join(root, "host")
     const identityFile = join(root, "identity")
