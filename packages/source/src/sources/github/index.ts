@@ -390,6 +390,10 @@ export function github(options: GitHubSourceOptions): GitHubSource {
     async getKeys(ctx) {
       return (await getFiles(await contextAuth(ctx), ctx.signal, ctx.revision?.id)).map(file => file.key)
     },
+    async hasKey(key, ctx) {
+      if (this && this.getKeys !== originalGetKeys) return (await this.getKeys(ctx)).some(candidate => candidate === key)
+      return indexGitHubFiles(await getFiles(await contextAuth(ctx), ctx.signal, ctx.revision?.id)).has(key)
+    },
     async getItems(ctx) {
       return (await getFiles(await contextAuth(ctx), ctx.signal, ctx.revision?.id)).map(file => toSourceItem(file.key, file))
     },
@@ -406,5 +410,6 @@ export function github(options: GitHubSourceOptions): GitHubSource {
       return toSourceItem(key, await getFile(key, ctx, await contextAuth(ctx)))
     },
   }
+  const originalGetKeys = source.getKeys
   return markSourceOrigin(source, "github", configuredRef)
 }

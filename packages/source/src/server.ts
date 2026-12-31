@@ -67,7 +67,7 @@ function isJSONContainer(value: unknown): value is object {
   return Object(value) === value && !(value instanceof Function)
 }
 
-function serializeCollectionPage(value: unknown): unknown {
+function serializeCollectionPage(value: unknown): string {
   const serialized = JSON.stringify(value, (_key, entry: unknown) => {
     if (!isJSONContainer(entry) || Array.isArray(entry)) return entry
     const prototype = Object.getPrototypeOf(entry)
@@ -79,7 +79,7 @@ function serializeCollectionPage(value: unknown): unknown {
   if (serialized === undefined) {
     throw sourceErrorDiagnostics.SOURCE_R0015({ message: "[vitehub] Collection page is not JSON-serializable." })
   }
-  return JSON.parse(serialized)
+  return serialized
 }
 
 function isCallable(value: unknown): value is (...args: never[]) => unknown {
@@ -136,7 +136,10 @@ export function defineCollectionHandler<TItem, TQuery extends object, TQueryInpu
     }
 
     try {
-      return Response.json(serializeCollectionPage(await collection.page({ cursor, limit, query, signal: request.signal })))
+      return new Response(
+        serializeCollectionPage(await collection.page({ cursor, limit, query, signal: request.signal })),
+        { headers: { "content-type": "application/json" } },
+      )
     } catch (cause) {
       if (cause instanceof CollectionCursorError) {
         return cause.reason === "stale" ? errorResponse(409, cause.message) : invalidRequest(cause)
