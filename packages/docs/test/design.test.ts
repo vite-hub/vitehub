@@ -89,13 +89,14 @@ describe("docs design", () => {
     const prose = ":is(.docs-content :where(.comark-content), .vh-docs-home-prose) >"
     const blocks = ":is(p, ul, ol, blockquote, div:has(> table))"
     const list = ":is(ul, ol):not([class])"
+    const parent = ":is(ul, ol, blockquote):not([class])"
 
     expect(body(`${prose} :where(${blocks})`)).toMatch(/margin-block:\s*1\.25rem;/)
     expect(body(`${prose} :where(${blocks}:is(:first-child, :is(.cl-heading, h2, h3, h4) + *))`)).toMatch(/margin-top:\s*0;/)
     for (const heading of ["h2", "h3"]) expect(token(`.docs-content ${heading} + p`, "margin-top")).toBe("")
-    const markers = body(`${prose} :where(${list}),\n${prose} :where(${list}) :where(${list})`)
+    const markers = body(`${prose} :where(${list}),\n${prose} :where(${parent}) :where(${list})`)
     expect(markers).toContain("padding-inline-start: 1.5rem;")
     expect(markers).toContain("list-style: disc;")
-    expect(body(`${prose} :where(ol:not([class])),\n${prose} :where(${list}) :where(ol:not([class]))`)).toMatch(/list-style:\s*decimal;/)
+    expect(body(`${prose} :where(ol:not([class])),\n${prose} :where(${parent}) :where(ol:not([class]))`)).toMatch(/list-style:\s*decimal;/)
   })
 })

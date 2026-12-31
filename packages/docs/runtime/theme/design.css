@@ -167,13 +167,13 @@ html:where(.vh-docs).dark .shiki span {
 
 /* A Markdown list has no class. The lists of components bring their own markers. */
 :is(.docs-content :where(.comark-content), .vh-docs-home-prose) > :where(:is(ul, ol):not([class])),
-:is(.docs-content :where(.comark-content), .vh-docs-home-prose) > :where(:is(ul, ol):not([class])) :where(:is(ul, ol):not([class])) {
+:is(.docs-content :where(.comark-content), .vh-docs-home-prose) > :where(:is(ul, ol, blockquote):not([class])) :where(:is(ul, ol):not([class])) {
   padding-inline-start: 1.5rem;
   list-style: disc;
 }
 
 :is(.docs-content :where(.comark-content), .vh-docs-home-prose) > :where(ol:not([class])),
-:is(.docs-content :where(.comark-content), .vh-docs-home-prose) > :where(:is(ul, ol):not([class])) :where(ol:not([class])) {
+:is(.docs-content :where(.comark-content), .vh-docs-home-prose) > :where(:is(ul, ol, blockquote):not([class])) :where(ol:not([class])) {
   list-style: decimal;
 }
 
