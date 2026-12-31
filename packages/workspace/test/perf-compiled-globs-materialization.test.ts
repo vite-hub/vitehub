@@ -326,6 +326,16 @@ describe("batched materialization incremental listing, concurrency, conflicts, a
       source: "repo",
       workspace: "multi-batch",
     })
+
+    const refreshed = await materializeWorkspaceSources({
+      name: "multi-batch",
+      sources: {
+        repo: custom({ files: files.slice(0, 550), materialize: "startup", mount: "repo" }),
+      },
+    }, tracked.store)
+    expect(refreshed.sources[0]).toMatchObject({ files: 550, status: "ready" })
+    expect(tracked.maxActiveStats).toBeLessThanOrEqual(16)
+    await expect(tracked.store.readFile("repo/dir-3/file-599.md")).resolves.toBeUndefined()
   })
 
   it("routes pre-existing directory and file-as-ancestor conflicts in flush() through writeOne", async () => {

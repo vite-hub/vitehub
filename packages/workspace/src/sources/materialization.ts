@@ -443,7 +443,8 @@ async function removeStaleMaterializedSourceFiles(
 ) {
   const sourceStore = sourceMaterializationGrants.store(grant, store)
   const previousPaths = new Set(Object.keys(previousSnapshot?.items || {}))
-  const scopedPreviousPaths = [...previousPaths].filter(path => materializationPathMatches(path, scope))
+  const stalePaths = [...previousPaths].filter(path => !nextPaths.has(path) && materializationPathMatches(path, scope))
+  const statStalePaths = () => mapWithLimit(stalePaths, materializationConcurrency, async path => await store.stat(path))
   const nextDirectories = new Set([...nextPaths].flatMap(path => parentDirectoryPaths(path)))
   const staleDirectories = new Set((previousSnapshot?.ownedDirectories || []).filter(path =>
     sourceMountOwnsPath(source, path) && materializationPathMatches(path, scope),
@@ -464,11 +465,11 @@ async function removeStaleMaterializedSourceFiles(
   const hasStartupIndex = source.materialize === "startup" && store.getMeta && store.setMeta
     && previousSnapshot?.mountPath !== undefined
   const entries = hasStartupIndex
-    ? await Promise.all(scopedPreviousPaths.map(async path => await store.stat(path)))
+    ? await statStalePaths()
     : source.mountPath
       ? await store.list(source.mountPath, { recursive: true })
       : previousPaths.size || (store.getMeta && store.setMeta && (!previousSnapshot || previousSnapshot.items))
-        ? await Promise.all(scopedPreviousPaths.map(async path => await store.stat(path)))
+        ? await statStalePaths()
         : await store.list("", { recursive: true })
   for (const path of previousPaths) {
     if (source.mountPath && !sourceMountContainsPath(source, path)) {
