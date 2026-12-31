@@ -196,6 +196,7 @@ export const CommentReply = defineComponent({
                   busy: busy.value,
                   error: error.value,
                   layout: "row",
+                  initialMentionNames: message.mentionNames,
                   mentions: mentions.value,
                   modelValue: draft.value,
                   onCancel: () => {

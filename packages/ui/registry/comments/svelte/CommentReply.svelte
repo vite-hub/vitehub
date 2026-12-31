@@ -100,6 +100,7 @@
         layout="row"
         mention-empty={mentionEmpty}
         mention-item={mentionItem}
+        initialMentionNames={message.mentionNames}
         bind:mentions={() => picked, (next) => (picked = next)}
         onCancel={() => {
           if (!task.busy) editing = false;

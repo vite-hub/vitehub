@@ -359,13 +359,16 @@ export function createCommentComposerCore(host: CommentComposerHost) {
       before = rewrite(before);
       after = rewrite(after);
       picked.set(conflict.id, replacement);
+      if (earlier) selected.set(conflict.id, earlier);
     }
     const insert = `@${name} `;
     const next = before + insert + after;
     selected.set(person.id, person);
     picked.set(person.id, name);
     host.setValue(next);
-    if (!host.mentions().includes(person.id)) host.setMentions([...host.mentions(), person.id]);
+    const remaining = taken.map((item) => item.id);
+    if (!remaining.includes(person.id)) remaining.push(person.id);
+    host.setMentions(remaining);
     const position = before.length + insert.length;
     setMenu(null);
     void host.settled().then(() => {
@@ -439,7 +442,8 @@ export function createCommentComposerCore(host: CommentComposerHost) {
     }
     const names = matchedNames(payload.text);
     const mentions = host.mentions().filter((id) => names.has(id));
-    const edit = host.variant() === "edit" && names.size ? { mentionNames: Object.fromEntries(names) } : {};
+    const changes = [...names].filter(([id]) => selected.has(id));
+    const edit = host.variant() === "edit" && changes.length ? { mentionNames: Object.fromEntries(changes) } : {};
     host.submit({ body: payload.text, files: sent, mentions, ...edit });
   }
 

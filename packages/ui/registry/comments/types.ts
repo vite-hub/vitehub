@@ -113,6 +113,7 @@ export type CommentComposerSlots<Children = unknown> = {
 export interface CommentComposerProps {
   modelValue?: string;
   mentions?: string[];
+  initialMentionNames?: Record<string, string>;
   files?: File[];
   user?: CommentUser;
   variant?: CommentComposerVariant;

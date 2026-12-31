@@ -50,6 +50,8 @@ export const CommentComposer = defineComponent({
   name: "CommentComposer",
   props: {
     modelValue: { default: "", type: String },
+    /** The labels saved with the message at the start of an edit. */
+    initialMentionNames: { type: Object as PropType<Record<string, string>> },
     /** The ids of the people mentioned so far. */
     mentions: { default: () => [], type: Array as PropType<string[]> },
     /** The attached files. Use `v-model:files` to clear them after a send. Without it the composer keeps its own list. */
@@ -116,7 +118,7 @@ export const CommentComposer = defineComponent({
   setup(props, { emit, expose, slots }) {
     const comments = injectComments();
     const root = ref<HTMLElement | null>(null);
-    const picked = new Map<string, string>();
+    const picked = new Map(Object.entries(props.initialMentionNames ?? {}));
     const menuId = useId();
     const view = proxyRefs({
       dragging: ref(false),

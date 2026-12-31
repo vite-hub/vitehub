@@ -25,7 +25,7 @@
   const none: never[] = [];
 
   let {
-    value = $bindable(), mentions = $bindable(), files = $bindable(), user, variant = "comment", placeholder, label, maxlength, attachLabel, submitLabel, submitTitle,
+    value = $bindable(), initialMentionNames, mentions = $bindable(), files = $bindable(), user, variant = "comment", placeholder, label, maxlength, attachLabel, submitLabel, submitTitle,
     bubbleEscape = false, busy = false, error, autofocus = true, guard = true, people = none, participants = none, users, attachments = true, accept, allowEmpty,
     layout = "box", size = "md", frame = "field", extra, actions, previewImage, "mention-item": mentionItem, "mention-empty": mentionEmpty, onValueChange, onMentionsChange, onFilesChange, onSubmit, onCancel,
   }: CommentComposerProps = $props();
@@ -35,7 +35,7 @@
   let root: HTMLElement | null = null;
   const text = $derived(value ?? "");
   const ids = $derived(mentions ?? (none as string[]));
-  const picked = new Map<string, string>();
+  const picked = new Map(Object.entries(untrack(() => initialMentionNames) ?? {}));
   const view = $state<CommentComposerView>({ dragging: false, escaped: false, hint: undefined, localFiles: [], menu: null, multiline: false, pastedReply: undefined, shaking: null });
 
   const core = createCommentComposerCore({

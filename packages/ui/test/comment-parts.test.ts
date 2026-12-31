@@ -671,6 +671,22 @@ describe("posted messages", () => {
     await vi.waitFor(() => expect(wrapper.findAll("[data-slot=comment-mention]").map(chip => chip.text())).toEqual(["@ana-review"]));
   });
 
+  it("keeps the surviving username when an edit removes a namesake", async () => {
+    const onEdit = vi.fn();
+    const wrapper = mountReply({
+      editable: true,
+      message: message("m1", { body: "@review-2 @river", mentions: ["bot", "person"], mentionNames: { bot: "review-2", person: "river" } }),
+      onEdit,
+      people: [{ id: "bot", name: "River", username: "review-2" }, { id: "person", name: "River", username: "river" }],
+    }, { attachTo: document.body });
+    await wrapper.get("[aria-label=Edit]").trigger("click");
+    const editor = wrapper.get("textarea");
+    await editor.setValue("@river!");
+    await editor.trigger("keydown", { key: "Enter" });
+    await flushPromises();
+    expect(onEdit).toHaveBeenCalledWith("m1", "@river!", ["person"]);
+  });
+
   it("keeps the original recipient through a rename and ignores longer handles with the same prefix", async () => {
     const onEdit = vi.fn();
     const wrapper = mountReply({

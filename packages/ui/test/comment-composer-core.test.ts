@@ -211,6 +211,19 @@ describe("composer core: mention names", () => {
     expect(both.state.value).toBe("@marta ");
   });
 
+  it("gives a reused label to the newly selected recipient", async () => {
+    const people = [{ id: "agent", name: "River", username: "review" }, { id: "user", name: "River", username: "person" }];
+    const { core, type, key, state, sent } = setup({ search: () => async () => people });
+    await type("@rev");
+    key("Enter");
+    await Promise.resolve();
+    await type("@per");
+    key("Enter");
+    expect(state.value).toBe("@River ");
+    core.submit({ text: state.value });
+    expect(sent[0]?.mentions).toEqual(["user"]);
+  });
+
   it("rewrites an earlier display name when the next username is the same label", async () => {
     const people = [{ id: "agent", name: "River", username: "review-2" }, { id: "user", name: "River", username: "river" }];
     const { core, type, key, state, sent } = setup({ search: () => async () => people });

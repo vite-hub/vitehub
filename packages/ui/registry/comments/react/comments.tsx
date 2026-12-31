@@ -85,7 +85,7 @@ export function CommentComposer(props: CommentComposerProps) {
   const waiting = useRef<Array<() => void>>([]);
 
   const [machine] = useState(() => {
-    const picked = new Map<string, string>();
+    const picked = new Map(Object.entries(props.initialMentionNames ?? {}));
     const view = observe<CommentComposerView>({ dragging: false, escaped: false, hint: undefined, localFiles: [], menu: null, multiline: false, pastedReply: undefined, shaking: null }, rerender);
     const now = () => latest.current;
     const core = createCommentComposerCore({
@@ -417,6 +417,7 @@ export const CommentReply = memo(function CommentReply(props: CommentReplyProps)
             layout="row"
             mention-empty={props["mention-empty"]}
             mention-item={props["mention-item"]}
+            initialMentionNames={message.mentionNames}
             mentions={picked}
             onCancel={() => {
               if (!task.busy) setEditing(false);
