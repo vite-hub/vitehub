@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 
 
 import { defineCommentSubject } from "../src/operations-core/define.ts"
 import { readCommentsGuest, saveCommentsGuest } from "../src/client.ts"
+import { commentText } from "../src/text.ts"
 import { api } from "../src/overlay/api.ts"
 import { barActions, clickPage, commentsButton, menuItem, menuItems, openList, pageTools, press, serveComments, startOverlay, tool, type, wholePage } from "./overlay-harness.ts"
 
@@ -865,5 +866,51 @@ describe("the Comments segment, as in Drop", () => {
     expect(tool(bar, "Comment on the page (C)")).toBeNull()
     expect(menuItem(bar, "Highlight")).toBeNull()
     expect(commentsButton(bar)!.getAttribute("aria-expanded")).toBe("false")
+  })
+
+  it("updates active text highlights on hover and open without re-resolving DOM ranges, and skips disconnected ranges", async () => {
+    class FakeHighlight {
+      ranges: Range[]
+      constructor(...ranges: Range[]) {
+        this.ranges = ranges
+      }
+      get size() {
+        return this.ranges.length
+      }
+    }
+    const highlightsMap = new Map<string, FakeHighlight>()
+    const origCSS = globalThis.CSS
+    vi.stubGlobal("Highlight", FakeHighlight)
+    vi.stubGlobal("CSS", { escape: origCSS?.escape?.bind(origCSS) ?? ((value: string) => value), highlights: highlightsMap })
+
+    document.body.innerHTML = '<main><p id="p1">First pricing paragraph</p><p id="p2">Second plans paragraph</p></main>'
+    const { shadow } = await site(ada, {}, async (comments) => {
+      await comments.create({ page: "/pricing", anchor: { kind: "text", selector: "#p1", exact: "pricing", prefix: "First ", suffix: " paragraph" }, body: "One", author: ada })
+      await comments.create({ page: "/pricing", anchor: { kind: "text", selector: "#p2", exact: "plans", prefix: "Second ", suffix: " paragraph" }, body: "Two", author: ada })
+    })
+
+    await vi.waitFor(() => expect(highlightsMap.get("vh-comment")?.size).toBe(2))
+    const pins = [...shadow.querySelectorAll<HTMLButtonElement>('[data-slot="comment-pin"]')]
+    expect(pins).toHaveLength(2)
+
+    const locatorSpy = vi.spyOn(commentText, "locator")
+    pins[0]!.dispatchEvent(new MouseEvent("pointerenter", { bubbles: true }))
+    await vi.waitFor(() => expect(highlightsMap.get("vh-comment-active")?.size).toBe(1))
+    expect(highlightsMap.get("vh-comment")?.size).toBe(1)
+
+    pins[0]!.dispatchEvent(new MouseEvent("pointerleave", { bubbles: true }))
+    await vi.waitFor(() => expect(highlightsMap.get("vh-comment-active")?.size).toBe(0))
+    expect(highlightsMap.get("vh-comment")?.size).toBe(2)
+    expect(locatorSpy).not.toHaveBeenCalled()
+
+    pins[0]!.click()
+    await vi.waitFor(() => expect(highlightsMap.get("vh-comment-active")?.size).toBe(1))
+    expect(highlightsMap.get("vh-comment")?.size).toBe(1)
+
+    document.getElementById("p1")!.remove()
+    pins[1]!.dispatchEvent(new MouseEvent("pointerenter", { bubbles: true }))
+    await vi.waitFor(() => expect(highlightsMap.get("vh-comment-active")?.ranges.every(range => range.startContainer.isConnected)).toBe(true))
+    expect(highlightsMap.get("vh-comment-active")?.size).toBe(1)
+    expect(highlightsMap.get("vh-comment")?.size).toBe(0)
   })
 })
