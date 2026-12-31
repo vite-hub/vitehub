@@ -6055,9 +6055,10 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
     }
     await mkdir(resolve(root, "docs"));
     const override = stage !== "project";
+    const nitroRoot = stage === "init" ? resolve(root, "worker") : root;
     const assets = { run_worker_first: ["/", "/docs/*", "!/_nuxt/*", "!/docs/private/*"] };
-    await writeFile(
-      resolve(root, "wrangler.jsonc"),
+    await writeSource(
+      resolve(nitroRoot, "wrangler.jsonc"),
       JSON.stringify({ name: "fixture", assets: override ? { run_worker_first: ["/*"] } : assets }),
     );
     const fixture = createNuxt();
@@ -6075,7 +6076,7 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
         runtimeConfig: { agentDiscovery: {} },
         handlers: [{ handler: "application.mjs", route: "/**", middleware: true }],
         output: { serverDir: resolve(root, "docs/dist/server") },
-        rootDir: resolve(root, "docs"),
+        rootDir: stage === "init" ? nitroRoot : resolve(root, "docs"),
       },
       hooks: {
         hook: (name: string, callback: () => Promise<void>) => {

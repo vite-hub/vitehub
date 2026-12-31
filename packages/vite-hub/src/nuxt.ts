@@ -947,7 +947,7 @@ const viteHubNuxtModule: ViteHubNuxtModule = async function viteHubNuxtModule(in
           })
           instance.hooks.hook("compiled", async () => {
             if (instance.options.dev) return
-            await finalizeCloudflareDeployment(rootDir, instance.options.output.serverDir, workerRulesOverride)
+            await finalizeCloudflareDeployment(instance.options.rootDir ?? rootDir, instance.options.output.serverDir, workerRulesOverride)
           })
         }])
       }
