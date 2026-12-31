@@ -395,11 +395,11 @@ export function createDatabaseConnectionStore(options: { activityRetention?: Con
   const stateConflictUpdate = sql`ON CONFLICT (${ownerColumn}name) DO UPDATE SET status = excluded.status, account_id = excluded.account_id, account_email = excluded.account_email, scopes = excluded.scopes, connected_at = excluded.connected_at, refreshed_at = excluded.refreshed_at, updated_at = excluded.updated_at, chatgpt = excluded.chatgpt`
   const stateValues = (state: ConnectionState) => sql`${state.name}, ${state.status}, ${state.accountId ?? null}, ${state.accountEmail ?? null}, ${JSON.stringify(state.scopes)}, ${state.connectedAt ?? null}, ${state.refreshedAt ?? null}, ${state.updatedAt}, ${state.chatgpt ? JSON.stringify(state.chatgpt) : null}`
   const authorizationColumns = sql`state, name, actor, verifier, redirect_uri, expires_at, chatgpt, client, url`
-  function pruneApprovals(before: string, includeFinished: boolean): EnvSqlBatchStatement[] {
+  function pruneApprovals(before: string): EnvSqlBatchStatement[] {
     const statements: EnvSqlBatchStatement[] = [
       { kind: "run", query: sql`DELETE FROM ${approvalTable} WHERE ${scope}status = 'pending' AND execution_expires_at IS NOT NULL AND execution_expires_at <= ${before}` },
     ]
-    if (!includeFinished || !retention) return statements
+    if (!retention) return statements
     const finished = sql`status IN ('executed', 'failed', 'denied')`
     const cutoff = new Date(Date.parse(before) - retention.maxAgeMs).toISOString()
     statements.push(
@@ -879,7 +879,7 @@ export function createDatabaseConnectionStore(options: { activityRetention?: Con
         await pruneLegacy(before, legacyTool)
         await db.batch([
           { kind: "run", query: sql`UPDATE ${approvalTable} SET status = 'failed', error = 'CONNECTIONS_EXECUTION_UNKNOWN' WHERE ${scope}status = 'approved' AND (execution_expires_at <= ${before} OR (execution_expires_at IS NULL AND (decided_at IS NULL OR decided_at <= ${new Date(Date.parse(before) - 5 * 60_000).toISOString()})))` },
-          ...pruneApprovals(before, true),
+          ...pruneApprovals(before),
         ])
       },
       async renew(id, expiresAt) {
@@ -897,7 +897,7 @@ export function createDatabaseConnectionStore(options: { activityRetention?: Con
           ? new Date(approval.createdAt.getTime() + TOOL_APPROVAL_TTL_MS).toISOString()
           : legacyTool && approval.action === "fetch" && approval.status === "pending" ? noPendingDeadline : null
         const results = await db.batch([
-          ...pruneApprovals(createdAt, approval.status !== "pending"),
+          ...pruneApprovals(createdAt),
           { kind: "all", query: sql`INSERT INTO ${approvalTable} (${ownerColumn}id, name, actor, action, input, status, trace_id, invocation_id, created_at, execution_expires_at) SELECT ${ownerValue}${approval.id}, ${approval.name}, ${approval.actor}, ${approval.action}, ${await seal(approvalData(approval, createdAt), JSON.stringify(approval.input ?? null))}, ${approval.status}, ${approval.traceId ?? null}, ${approval.invocationId ?? null}, ${createdAt}, ${expiresAt} WHERE (SELECT COUNT(*) FROM ${approvalTable} WHERE ${scope}status = 'pending' AND name = ${approval.name} AND actor = ${approval.actor}) < ${WAITING_APPROVALS_LIMIT} RETURNING id` },
         ])
         const created = results.at(-1)
