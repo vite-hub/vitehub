@@ -27,7 +27,7 @@ import { connectionsErrorDiagnostics } from "./error-diagnostics.ts"
 import { isConnectionDefinition, isConnectionInstances } from "./definition.ts"
 import { codeChallenge, randomToken } from "./internal/oauth-crypto.ts"
 import { FORGOTTEN, isForgotten, wasForgotten } from "./internal/forgotten.ts"
-import { lookupConnectedUse } from "./internal/store-fast-path.ts"
+import { hasCustomSecretsRead, lookupConnectedUse, registerRuntimeApprovalSummaries } from "./internal/store-fast-path.ts"
 import { authorizationServerFor, clientRegistrations, storedServerKey } from "./internal/oauth-discovery.ts"
 import type { AuthorizationServer } from "./internal/oauth-discovery.ts"
 import {
@@ -1281,18 +1281,19 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
     }
 
     try {
-      const ownership = await removal?.reconcile(input.name, now(), async name => await storedServerKey(name === input.name ? provider : (await currentDefinition(name)).provider))
+      const ownership = everything ? undefined : await removal?.reconcile(input.name, now(), async name => await storedServerKey(name === input.name ? provider : (await currentDefinition(name)).provider))
       const stored = await connections.secrets.inspect(key)
       if (!owner && (stored?.revision ?? null) !== claimed) throw connectionsErrorDiagnostics.CONNECTIONS_STATE_CONFLICT({ problem: "revocation" })
       const keepRevoked = !everything && !!provider && isApiKeyProvider(provider) && !!provider.fallback
       async function remove(revision: string | null) {
         if (!removal) return
-        if (owner) await removal.forget(input.name, revision, keepRevoked, ownership?.preserveDiscovery ?? true, owner)
-        else await removal.forgetUnresolved?.(input.name, revision, keepRevoked, ownership?.preserveDiscovery ?? true)
+        if (owner) await removal.forget(input.name, revision, keepRevoked, ownership?.preserveDiscovery ?? true, owner, Boolean(everything))
+        else await removal.forgetUnresolved?.(input.name, revision, keepRevoked, ownership?.preserveDiscovery ?? true, Boolean(everything))
         releaseLease = true
       }
       let revision: string | null = null
       if (stored) {
+        if (everything && hasCustomSecretsRead(connections)) await connections.secrets.read(key)
         revision = await connections.bridge.use(envContext(connections, input.name, "use", actor), key, action, async (secret, metadata) => {
           if (!metadata?.revision) throw connectionsErrorDiagnostics.CONNECTIONS_NOT_CONFIGURED({ missing: "bridge-revision" })
           if (owner) await connections.removal?.assertLease?.(input.name, owner, metadata.revision)
@@ -1306,7 +1307,7 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
             // Unparseable stored token still allows deleting the local connection record.
           }
           if (owner && token) {
-            if (token.client) await connections.removal?.retain(input.name, token.client.key)
+            if (!everything && token.client) await connections.removal?.retain(input.name, token.client.key)
             try {
               await revokeProvider(token)
               if (!confirmed && token.tokenType !== "api-key") providerFailure = connectionsErrorDiagnostics.CONNECTIONS_PROVIDER_FAILED({ problem: "revocation-address" })
@@ -1694,5 +1695,6 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
   }
   registerChatGPTCredentialUse(runtime, useChatGPT)
   registerChatGPTTransfers(runtime, { export: exportChatGPT, import: importChatGPT, models: chatgptModels })
+  registerRuntimeApprovalSummaries(runtime, { approvals: runtime.approvals, getStore, isoNow, legacyTool })
   return runtime
 }

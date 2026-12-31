@@ -49,6 +49,15 @@
 }
 
 @layer ui-sdk {
+  /* The checkbox mark is too small for the 1.5px stroke of the other icons. */
+  [data-slot="checkbox-indicator"] {
+    --ui-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='3' stroke-linecap='square'%3E%3Cpath d='M20 6 9 17l-5-5'/%3E%3C/svg%3E");
+
+    &[data-indeterminate] {
+      --ui-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='3' stroke-linecap='square'%3E%3Cpath d='M5 12h14'/%3E%3C/svg%3E");
+    }
+  }
+
   /* Timeline and Waterfall: web.css has no rules for them yet. */
   [data-slot="timeline"] {
     display: flex;

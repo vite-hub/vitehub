@@ -144,7 +144,7 @@ export function dockViteHubPageWindows(next: ViteHubPageToolsDock): void {
 
 function icon(data: string): SVGSVGElement {
   const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg")
-  for (const [name, value] of Object.entries({ width: "16", height: "16", viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", "stroke-width": "1.75", "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": "true" })) svg.setAttribute(name, value)
+  for (const [name, value] of Object.entries({ width: "16", height: "16", viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", "stroke-width": "1.5", "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": "true" })) svg.setAttribute(name, value)
   const path = document.createElementNS("http://www.w3.org/2000/svg", "path")
   path.setAttribute("d", data)
   svg.append(path)

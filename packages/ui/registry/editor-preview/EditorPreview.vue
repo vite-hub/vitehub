@@ -100,7 +100,7 @@ defineExpose<EditorPreviewExposed>({ revealInPreview, focusInEditor });
               type="button"
               @click="revealInPreview(activePath)"
             >
-              <ScanEye aria-hidden="true" :stroke-width="1.75" />
+              <ScanEye aria-hidden="true" :stroke-width="1.5" />
             </button>
           </div>
           <div v-if="$slots.status" data-slot="editor-preview-status"><slot name="status" /></div>
@@ -112,7 +112,7 @@ defineExpose<EditorPreviewExposed>({ revealInPreview, focusInEditor });
             </BrowserFrame>
           </slot>
           <button v-if="editor && edit?.path" data-slot="editor-preview-edit" :style="{ '--vh-editor-preview-top': edit.top, '--vh-editor-preview-left': edit.left }" type="button" @click="focusInEditor(edit.path)">
-            <PencilLine aria-hidden="true" :stroke-width="1.75" />
+            <PencilLine aria-hidden="true" :stroke-width="1.5" />
             <span>{{ editLabel }}</span>
           </button>
         </section>

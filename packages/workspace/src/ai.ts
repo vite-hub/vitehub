@@ -436,7 +436,10 @@ function describeShellCommands(commands: string[], options: { sourceRequests?: b
   ].filter(Boolean).join(" ")
 }
 
+type ShellToolState = { fs?: ReturnType<WorkspaceShellModule["createReadonlyWorkspaceFs"]> }
+
 async function runShellCommand(
+  state: ShellToolState,
   input: Workspace | WorkspaceAssets,
   command: string,
   options: { broadSearchPaths: string[], budget?: ExecutionBudget, budgetCharged?: boolean, commands: string[], cwd: string, shellDriver?: WorkspaceToolOptions["shellDriver"], maxOutputLength: number, signal?: AbortSignal, timeout?: number },
@@ -444,13 +447,14 @@ async function runShellCommand(
   const networkGrants = getWorkspaceSourceRequestExecution(input)
   // SAFETY: The loader imports @vite-hub/shell/workspace, which WorkspaceShellModule describes.
   const { createReadonlyWorkspaceFs, runWorkspaceInspectionCommand, sandboxShell } = await loadWorkspaceShellModule() as WorkspaceShellModule
+  state.fs ??= createReadonlyWorkspaceFs(input)
   const inspectionOptions = {
     budget: options.budget,
     budgetCharged: options.budgetCharged,
     broadSearchPaths: options.broadSearchPaths,
     commands: options.commands,
     cwd: options.cwd,
-    fs: createReadonlyWorkspaceFs(input),
+    fs: state.fs,
     maxOutputLength: options.maxOutputLength,
     networkGrants,
     signal: options.budget
@@ -702,6 +706,7 @@ export function createWorkspaceTools<Operations extends WorkspaceToolOperations 
   const result: Record<string, Tool<any, any>> = {}
 
   if (resolved.commands.length) {
+    const state: ShellToolState = {}
     result.shell = Object.assign(tool({
       description: describeShellCommands(resolved.commands, {
         sourceRequests: resolved.commands.includes("curl"),
@@ -741,7 +746,7 @@ export function createWorkspaceTools<Operations extends WorkspaceToolOperations 
             throw error
           }
         }
-        return await runShellCommand(input, command, { ...resolved, budget: executionBudget, budgetCharged: Boolean(executionBudget), signal: abortSignal })
+        return await runShellCommand(state, input, command, { ...resolved, budget: executionBudget, budgetCharged: Boolean(executionBudget), signal: abortSignal })
       },
     }), { pluginProfile: shellPluginProfile })
     if (resolved.budget) markExecutionBudgetHandled(result.shell, resolved.budget)

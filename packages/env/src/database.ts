@@ -227,16 +227,33 @@ const namespaceRow = v.object({ namespace: v.string() });
 /** `CREATE ... IF NOT EXISTS` statements for the Env store tables and indexes. */
 export function envTableStatements(db: Pick<EnvSqlRunner, "postgres">): SQL[] {
   const sequence = db.postgres ? "BIGSERIAL PRIMARY KEY" : "INTEGER PRIMARY KEY";
-  return [
+  const statements: SQL[] = [
     sql`CREATE TABLE IF NOT EXISTS vitehub_env_secrets (namespace TEXT NOT NULL, key TEXT NOT NULL, payload TEXT NOT NULL, revision TEXT NOT NULL, updated_at TEXT NOT NULL, preview TEXT, PRIMARY KEY (namespace, key))`,
     sql`CREATE TABLE IF NOT EXISTS vitehub_env_activity (sequence ${sql.raw(sequence)}, namespace TEXT NOT NULL, key TEXT NOT NULL, id TEXT NOT NULL UNIQUE, payload TEXT NOT NULL)`,
     sql`CREATE INDEX IF NOT EXISTS vitehub_env_activity_key ON vitehub_env_activity (namespace, key, sequence)`,
     sql`CREATE TABLE IF NOT EXISTS vitehub_env_grants (namespace TEXT NOT NULL, key TEXT NOT NULL, actor_kind TEXT NOT NULL, actor_id TEXT NOT NULL, payload TEXT NOT NULL, PRIMARY KEY (namespace, key, actor_kind, actor_id))`,
   ];
+  if (db.postgres) {
+    statements.push(
+      sql`CREATE INDEX IF NOT EXISTS vitehub_env_secrets_namespace_c ON vitehub_env_secrets (namespace COLLATE "C")`,
+    );
+  }
+  return statements;
 }
 
-async function createEnvTables(db: EnvSqlRunner): Promise<void> {
-  await db.define(...envTableStatements(db));
+const envTablesReady = new WeakMap<EnvStoreDatabase, Promise<void>>();
+
+function createEnvTables(database: EnvStoreDatabase, db: EnvSqlRunner): Promise<void> {
+  const existing = envTablesReady.get(database);
+  if (existing) return existing;
+  const pending = (async () => {
+    await db.define(...envTableStatements(db));
+  })().catch((error: unknown) => {
+    if (envTablesReady.get(database) === pending) envTablesReady.delete(database);
+    throw error;
+  });
+  envTablesReady.set(database, pending);
+  return pending;
 }
 
 function prefixUpperBound(
@@ -275,10 +292,25 @@ function prefixUpperBound(
  */
 export async function listDatabaseEnvNamespaces(database: EnvStoreDatabase, prefix: string): Promise<string[]> {
   const db = envSqlRunner(database);
-  await createEnvTables(db);
-  const bound = db.postgres ? { kind: "fallback" as const } : prefixUpperBound(prefix);
-  const rows =
-    bound.kind === "all"
+  await createEnvTables(database, db);
+  const bound = prefixUpperBound(prefix);
+  const rows = db.postgres
+    ? bound.kind === "all"
+      ? await db.all(
+          sql`SELECT DISTINCT namespace COLLATE "C" AS namespace FROM vitehub_env_secrets ORDER BY namespace COLLATE "C"`,
+        )
+      : bound.kind === "range"
+        ? await db.all(
+            sql`SELECT DISTINCT namespace COLLATE "C" AS namespace FROM vitehub_env_secrets WHERE namespace COLLATE "C" >= ${prefix} AND namespace COLLATE "C" < ${bound.upper} ORDER BY namespace COLLATE "C"`,
+          )
+        : bound.kind === "ge"
+          ? await db.all(
+              sql`SELECT DISTINCT namespace COLLATE "C" AS namespace FROM vitehub_env_secrets WHERE namespace COLLATE "C" >= ${prefix} ORDER BY namespace COLLATE "C"`,
+            )
+          : await db.all(
+              sql`SELECT DISTINCT namespace COLLATE "C" AS namespace FROM vitehub_env_secrets WHERE substr(namespace, 1, ${prefix.length}) = ${prefix} ORDER BY namespace COLLATE "C"`,
+            )
+    : bound.kind === "all"
       ? await db.all(sql`SELECT DISTINCT namespace FROM vitehub_env_secrets ORDER BY namespace`)
       : bound.kind === "range"
         ? await db.all(
@@ -336,6 +368,7 @@ const POSTGRES_MAX_ACTIVITY_ROWS = 250;
 const CACHED_SECRET_PARAMS_PER_KEY = 4;
 const ROTATE_CRYPTO_CONCURRENCY = 16;
 const ROTATE_BATCH_MAX_STATEMENTS = 50;
+const ROTATE_POSTGRES_BATCH_MAX_ROWS = 500;
 const ROTATE_BATCH_MAX_BYTES = 512 * 1024;
 
 interface CachedSecret {
@@ -403,12 +436,7 @@ export function createDatabaseEnvStore(options: {
     }
     throw failure;
   }
-  let ready: Promise<void> | undefined;
-  const initialize = options.initialize ?? (() =>
-    (ready ??= createEnvTables(db).catch((error: unknown) => {
-      ready = undefined;
-      throw error;
-    })));
+  const initialize = options.initialize ?? (() => createEnvTables(options.db, db));
   async function row(key: string): Promise<v.InferOutput<typeof secretRow> | undefined> {
     await initialize();
     const stored = (
@@ -852,33 +880,73 @@ export function createDatabaseEnvStore(options: {
             }
           }),
         );
-        let batchStatements: EnvSqlBatchStatement[] = [];
-        let batchBytes = 0;
-        const flushBatch = async () => {
-          if (!batchStatements.length) return;
-          const results = await db.batch(batchStatements);
-          for (const written of results) {
-            if (written.length) rotated++;
-            else skipped++;
+        if (db.postgres) {
+          let chunk: Array<{
+            key: string;
+            revision: string;
+            previous_payload: string;
+            next_payload: string;
+          }> = [];
+          let chunkBytes = 0;
+          const flushPostgresChunk = async () => {
+            if (!chunk.length) return;
+            const payloadJson = JSON.stringify(chunk);
+            const written = await db.all(
+              sql`UPDATE vitehub_env_secrets AS t SET payload = v.next_payload FROM jsonb_to_recordset(${payloadJson}::text::jsonb) AS v(key text, revision text, previous_payload text, next_payload text) WHERE t.namespace = ${namespace} AND t.key = v.key AND t.revision = v.revision AND t.payload = v.previous_payload RETURNING t.key`,
+            );
+            const updated = written.length;
+            rotated += updated;
+            skipped += chunk.length - updated;
+            chunk = [];
+            chunkBytes = 0;
+          };
+          for (const item of reencrypted) {
+            const itemBytes =
+              item.payload.length + item.stored.payload.length + item.stored.key.length + item.stored.revision.length;
+            if (
+              chunk.length >= ROTATE_POSTGRES_BATCH_MAX_ROWS ||
+              (chunk.length > 0 && chunkBytes + itemBytes > ROTATE_BATCH_MAX_BYTES)
+            ) {
+              await flushPostgresChunk();
+            }
+            chunk.push({
+              key: item.stored.key,
+              revision: item.stored.revision,
+              previous_payload: item.stored.payload,
+              next_payload: item.payload,
+            });
+            chunkBytes += itemBytes;
           }
-          batchStatements = [];
-          batchBytes = 0;
-        };
-        for (const item of reencrypted) {
-          const itemBytes = item.payload.length + item.stored.payload.length;
-          if (
-            batchStatements.length >= ROTATE_BATCH_MAX_STATEMENTS ||
-            (batchStatements.length > 0 && batchBytes + itemBytes > ROTATE_BATCH_MAX_BYTES)
-          ) {
-            await flushBatch();
+          await flushPostgresChunk();
+        } else {
+          let batchStatements: EnvSqlBatchStatement[] = [];
+          let batchBytes = 0;
+          const flushBatch = async () => {
+            if (!batchStatements.length) return;
+            const results = await db.batch(batchStatements);
+            for (const written of results) {
+              if (written.length) rotated++;
+              else skipped++;
+            }
+            batchStatements = [];
+            batchBytes = 0;
+          };
+          for (const item of reencrypted) {
+            const itemBytes = item.payload.length + item.stored.payload.length;
+            if (
+              batchStatements.length >= ROTATE_BATCH_MAX_STATEMENTS ||
+              (batchStatements.length > 0 && batchBytes + itemBytes > ROTATE_BATCH_MAX_BYTES)
+            ) {
+              await flushBatch();
+            }
+            batchStatements.push({
+              kind: "all",
+              query: sql`UPDATE vitehub_env_secrets SET payload = ${item.payload} WHERE namespace = ${namespace} AND key = ${item.stored.key} AND revision = ${item.stored.revision} AND payload = ${item.stored.payload} RETURNING key`,
+            });
+            batchBytes += itemBytes;
           }
-          batchStatements.push({
-            kind: "all",
-            query: sql`UPDATE vitehub_env_secrets SET payload = ${item.payload} WHERE namespace = ${namespace} AND key = ${item.stored.key} AND revision = ${item.stored.revision} AND payload = ${item.stored.payload} RETURNING key`,
-          });
-          batchBytes += itemBytes;
+          await flushBatch();
         }
-        await flushBatch();
       }
       secretCache.clear();
       return { rotated, skipped };

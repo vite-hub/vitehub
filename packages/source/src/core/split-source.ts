@@ -1,3 +1,4 @@
+import { mapWithLimit } from "@vite-hub/internal/concurrency"
 import { defineDriverCapabilities } from "@vite-hub/runtime/capabilities"
 
 import { sourceError } from "./errors.ts"
@@ -92,8 +93,10 @@ export function splitSource<const TSource extends Source, TPart extends SplitSou
   }
 
   async function getItems(ctx: SourceContext): Promise<Item[]> {
-    const parents = parent.getItems ? await parent.getItems(ctx) : await parent.getKeys(ctx)
-    const groups = await Promise.all(parents.map(item => cachedPartsOf(item, ctx)))
+    const globReader = parent.getItems && Reflect.get(parent.getItems, Symbol.for("vitehub.source.glob.getItems"))
+    const groups = globReader
+      ? await mapWithLimit(await parent.getKeys(ctx), 32, key => cachedPartsOf(key, ctx))
+      : await Promise.all((parent.getItems ? await parent.getItems(ctx) : await parent.getKeys(ctx)).map(item => cachedPartsOf(item, ctx)))
     const items: Item[] = []
     for (const group of groups) {
       for (const part of group.values()) items.push(part)

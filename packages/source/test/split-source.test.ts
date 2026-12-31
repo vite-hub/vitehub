@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest"
 
-import { useSource, defineSource, splitSource, file } from "../src/index.ts"
+import { useSource, defineSource, splitSource, file, glob } from "../src/index.ts"
 
 import type { SourceContext } from "../src/index.ts"
 
@@ -26,6 +26,16 @@ function sections(content: string) {
 }
 
 describe("splitSource()", () => {
+  it("reuses cached glob parents when enumerating parts again", async () => {
+    const getItem = vi.fn(async (key: string) => ({ key, content: "docs" }))
+    const source = { ...glob("*.md"), async getKeys() { return ["a.md"] }, getItem }
+    const parts = splitSource({ source, split: () => [{ key: "intro", content: "docs" }] })
+    const ctx = { rootDir: "/" }
+    expect(await parts.getKeys(ctx)).toEqual(["a.md#intro"])
+    expect(await parts.getItems(ctx)).toHaveLength(1)
+    expect(getItem).toHaveBeenCalledTimes(1)
+  })
+
   it("keeps split parts and metadata checks within each reader's revision", async () => {
     let revision = "old"
     const source = defineSource({

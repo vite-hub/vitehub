@@ -12,7 +12,12 @@ const encryptionKeys = [new Uint8Array(32).fill(6)]
 const state = { name: "mail", scopes: ["mail.read"], status: "connected" as const, updatedAt: "2026-09-30T00:00:00Z" }
 const connectionSchema = [
   "vitehub_connection_approvals",
+  "vitehub_connection_approvals_finished_created",
+  "vitehub_connection_approvals_finished_sequence",
+  "vitehub_connection_approvals_legacy_fetch",
   "vitehub_connection_approvals_name",
+  "vitehub_connection_approvals_pending_actor",
+  "vitehub_connection_approvals_pending_expires",
   "vitehub_connection_approvals_status",
   "vitehub_connection_approvals_status_name",
   "vitehub_connection_authorizations",
@@ -65,7 +70,7 @@ describe("Connection store schema on D1", () => {
   it("creates the Connection tables, Env tables, and activity indexes in one round trip", async () => {
     const { store, trips } = open()
     await store.state.put(state)
-    expect(trips).toEqual(["batch 15", "INSERT INTO"])
+    expect(trips).toEqual(["batch 20", "INSERT INTO"])
     expect(await names()).toEqual(fullSchema)
     expect(await store.secrets.inspect("connection/mail")).toBeUndefined()
     expect(trips.slice(2)).toEqual(["SELECT payload,"])
@@ -76,7 +81,7 @@ describe("Connection store schema on D1", () => {
   it("omits the activity indexes when activity retention is false", async () => {
     const { store, trips } = open(false)
     await store.state.put(state)
-    expect(trips).toEqual(["batch 13", "INSERT INTO"])
+    expect(trips).toEqual(["batch 18", "INSERT INTO"])
     expect(await names()).toEqual([...connectionSchema, ...envSchema])
   })
 
@@ -84,7 +89,7 @@ describe("Connection store schema on D1", () => {
     await open().store.state.put(state)
     const { store, trips } = open()
     expect(await store.state.get("mail")).toEqual(state)
-    expect(trips).toEqual(["batch 15", "SELECT name,"])
+    expect(trips).toEqual(["batch 20", "SELECT name,"])
   })
 
   it("adds the table and the index that an old database misses", async () => {
@@ -115,7 +120,7 @@ describe("Connection store schema on D1", () => {
     expect(await names()).toEqual(["vitehub_connection_approvals_status"])
     await d1.exec("DROP TABLE vitehub_connection_approvals_status")
     await store.state.put(state)
-    expect(trips).toEqual(["batch 15", "batch 13", "batch 15", "INSERT INTO"])
+    expect(trips).toEqual(["batch 20", "batch 18", "batch 20", "INSERT INTO"])
     expect(await store.state.get("mail")).toEqual(state)
   })
 
@@ -124,7 +129,7 @@ describe("Connection store schema on D1", () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
     const { store, trips } = open()
     await store.access.append(activityEvent({ id: "first" }))
-    expect(trips).toEqual(["batch 15", "batch 13", "INSERT INTO", "batch 2"])
+    expect(trips).toEqual(["batch 20", "batch 18", "INSERT INTO", "batch 2"])
     expect(warn).toHaveBeenCalledOnce()
     await d1.exec("DROP TABLE vitehub_connections_activity_time")
     await store.access.append(activityEvent({ id: "second" }))
