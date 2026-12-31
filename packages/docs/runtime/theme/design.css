@@ -158,6 +158,28 @@ html:where(.vh-docs).dark .shiki span {
   border-radius: 0 0 var(--comark-radius) var(--comark-radius);
 }
 
+/*
+ * Tailwind's reset removes the space between blocks and the markers of lists. The blocks that Markdown writes get them
+ * back. The first block of a page and a block below a heading keep the space of the page and of the heading.
+ */
+.docs-content :where(.comark-content > :is(p, ul, ol, blockquote, div:has(> table))) {
+  margin-block: 1.25rem;
+}
+
+.docs-content :where(.comark-content > :is(p, ul, ol, blockquote, div:has(> table)):is(:first-child, :is(.cl-heading, h2, h3, h4) + *)) {
+  margin-top: 0;
+}
+
+/* A Markdown list has no class. The lists of components bring their own markers. */
+.docs-content :where(.comark-content > :is(ul, ol):not([class]), .comark-content > :is(ul, ol):not([class]) :is(ul, ol):not([class])) {
+  padding-inline-start: 1.5rem;
+  list-style: disc;
+}
+
+.docs-content :where(.comark-content > ol:not([class]), .comark-content > :is(ul, ol):not([class]) ol:not([class])) {
+  list-style: decimal;
+}
+
 .docs-content blockquote {
   border-left: 2px solid var(--ui-border);
   padding-left: 1rem;
