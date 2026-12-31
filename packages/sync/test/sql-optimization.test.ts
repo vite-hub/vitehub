@@ -1,9 +1,11 @@
+import { DatabaseSync } from "node:sqlite"
 import { createClient } from "@libsql/client"
 import { eq } from "drizzle-orm"
 import { drizzle } from "drizzle-orm/libsql"
 import { getTableConfig, integer, numeric, sqliteTable, text } from "drizzle-orm/sqlite-core"
 import { describe, expect, it, vi } from "vitest"
 
+import { captureChanges } from "../src/capture.ts"
 import { syncChanges, syncState, syncTables } from "../src/database.ts"
 import { defineSync } from "../src/define.ts"
 import { handleSyncRequest } from "../src/handler.ts"
@@ -428,5 +430,138 @@ describe("compact partial index optimization", () => {
     url.searchParams.set("version", start.version)
     const body = await (await handleSyncRequest("issues", definition, new Request(url), services)).json() as SyncPullResponse
     expect(body.rows.map(row => row.id)).toEqual(["b", "a"])
+  })
+})
+
+describe("multi-unique replace trigger optimization", () => {
+  async function generateTriggers(ddl: readonly string[], table: string, key: string, scope: readonly string[]) {
+    const client = createClient({ url: ":memory:" })
+    await client.executeMultiple(`${[...syncTables, ...ddl].join(";\n")};`)
+    const db: SyncDatabase = drizzle({ client })
+    await captureChanges({}, db, table, key, scope)
+    const { rows } = await client.execute(`SELECT name, sql FROM sqlite_master WHERE type = 'trigger' AND tbl_name = '${table}' ORDER BY name`)
+    return { client, triggers: rows.map(row => ({ name: String(row.name), sql: String(row.sql) })) }
+  }
+
+  function triggerSelectPlan(ddl: readonly string[], triggerSql: string, params: Record<string, string | number | undefined>): string[] {
+    const sqlite = new DatabaseSync(":memory:")
+    for (const statement of [...syncTables, ...ddl]) sqlite.exec(statement)
+    const start = triggerSql.indexOf("SELECT ")
+    const end = triggerSql.lastIndexOf("; END")
+    const args: (string | number)[] = []
+    const query = triggerSql.slice(start, end).replace(/(?:NEW|OLD)\."([^"]+)"/g, (_match, col: string) => {
+      args.push(params[col] ?? "x")
+      return "?"
+    })
+    return sqlite.prepare(`EXPLAIN QUERY PLAN ${query}`).all(...args).map(row => String((row as { detail: unknown }).detail))
+  }
+
+  it.each([
+    {
+      label: "TEXT PRIMARY KEY + secondary UNIQUE",
+      ddl: ["CREATE TABLE `users` (`id` text PRIMARY KEY NOT NULL, `team_id` text NOT NULL, `email` text NOT NULL UNIQUE)"],
+      table: "users",
+      params: { id: "u1", email: "u1@example.com" },
+    },
+    {
+      label: "WITHOUT ROWID + secondary UNIQUE",
+      ddl: ["CREATE TABLE `users_wr` (`id` text PRIMARY KEY NOT NULL, `team_id` text NOT NULL, `email` text NOT NULL UNIQUE) WITHOUT ROWID"],
+      table: "users_wr",
+      params: { id: "u1", email: "u1@example.com" },
+    },
+    {
+      label: "COLLATE NOCASE unique index",
+      ddl: [
+        "CREATE TABLE `people` (`id` text PRIMARY KEY NOT NULL, `team_id` text NOT NULL, `email` text NOT NULL)",
+        "CREATE UNIQUE INDEX `people_email` ON `people` (`email` COLLATE NOCASE)",
+      ],
+      table: "people",
+      params: { id: "p1", email: "ADA@example.com" },
+    },
+    {
+      label: "composite unique index",
+      ddl: [
+        "CREATE TABLE `docs` (`id` text PRIMARY KEY NOT NULL, `team_id` text NOT NULL, `slug` text NOT NULL)",
+        "CREATE UNIQUE INDEX `docs_team_slug` ON `docs` (`team_id`, `slug`)",
+      ],
+      table: "docs",
+      params: { id: "d1", team_id: "t1", slug: "readme" },
+    },
+    {
+      label: "INTEGER PRIMARY KEY + two secondary UNIQUE indexes",
+      ddl: ["CREATE TABLE `accounts` (`id` integer PRIMARY KEY NOT NULL, `team_id` text NOT NULL, `email` text NOT NULL UNIQUE, `handle` text NOT NULL UNIQUE)"],
+      table: "accounts",
+      params: { id: 1, email: "a@example.com", handle: "ada" },
+    },
+  ])("avoids full-table scans in BEFORE INSERT and BEFORE UPDATE replace triggers for $label", async ({ ddl, table, params }) => {
+    const { triggers } = await generateTriggers(ddl, table, "id", ["team_id"])
+    const replaceInsert = triggers.find(item => item.name === `vitehub_sync_${table}_replace_insert`)!
+    const replaceUpdate = triggers.find(item => item.name === `vitehub_sync_${table}_replace_update`)!
+
+    expect(replaceInsert.sql).toContain(`"t"."id" IN (SELECT "id" FROM "${table}" WHERE `)
+    expect(replaceInsert.sql).toContain(" UNION ")
+    expect(replaceUpdate.sql).toContain(`"t"."id" IS NOT OLD."id" AND "t"."id" IN (`)
+
+    for (const sqlText of [replaceInsert.sql, replaceUpdate.sql]) {
+      const plan = triggerSelectPlan(ddl, sqlText, params)
+      expect(plan.some(line => line.includes("SCAN "))).toBe(false)
+      expect(plan.some(line => line.includes("SEARCH "))).toBe(true)
+    }
+  })
+
+  it("keeps single-predicate form for 1 unique index and (0) for 0 unique indexes", async () => {
+    const single = await generateTriggers(
+      ["CREATE TABLE `solo` (`id` text PRIMARY KEY NOT NULL, `team_id` text NOT NULL)"],
+      "solo",
+      "id",
+      ["team_id"],
+    )
+    const soloReplace = single.triggers.find(item => item.name === "vitehub_sync_solo_replace_insert")!
+    expect(soloReplace.sql).not.toContain(" UNION ")
+    expect(soloReplace.sql).toContain(`WHERE 1 AND (("t"."id" = NEW."id" COLLATE "BINARY"));`)
+
+    const none = await generateTriggers(
+      ["CREATE TABLE `int_only` (`id` integer PRIMARY KEY NOT NULL, `team_id` text NOT NULL)"],
+      "int_only",
+      "id",
+      ["team_id"],
+    )
+    const intOnlyReplace = none.triggers.find(item => item.name === "vitehub_sync_int_only_replace_insert")!
+    expect(intOnlyReplace.sql).toContain("WHERE 1 AND (0);")
+  })
+
+  it("emits exact move records when INSERT OR REPLACE or UPDATE OR REPLACE collides across multiple unique constraints", async () => {
+    const ddl = [
+      "CREATE TABLE `members` (`id` text PRIMARY KEY NOT NULL, `team_id` text NOT NULL, `email` text NOT NULL)",
+      "CREATE UNIQUE INDEX `members_email` ON `members` (`email` COLLATE NOCASE)",
+    ]
+    const { client } = await generateTriggers(ddl, "members", "id", ["team_id"])
+    await client.executeMultiple([
+      "INSERT INTO `members` (`id`, `team_id`, `email`) VALUES ('m1', 'a', 'one@example.com')",
+      "INSERT INTO `members` (`id`, `team_id`, `email`) VALUES ('m2', 'b', 'two@example.com')",
+      "INSERT INTO `members` (`id`, `team_id`, `email`) VALUES ('m3', 'c', 'three@example.com')",
+      "DELETE FROM `vitehub_sync_changes`",
+    ].join(";\n"))
+
+    await client.execute("INSERT OR REPLACE INTO `members` (`id`, `team_id`, `email`) VALUES ('m1', 'z', 'TWO@example.com')")
+    const dualMoves = (await client.execute("SELECT key, op, row FROM vitehub_sync_changes WHERE op = 'move' ORDER BY key")).rows
+    expect(dualMoves).toEqual([
+      { key: "m1", op: "move", row: JSON.stringify({ id: "m1", team_id: "a" }) },
+      { key: "m2", op: "move", row: JSON.stringify({ id: "m2", team_id: "b" }) },
+    ])
+
+    await client.execute("DELETE FROM `vitehub_sync_changes`")
+    await client.execute("INSERT OR REPLACE INTO `members` (`id`, `team_id`, `email`) VALUES ('m1', 'y', 'two@example.com')")
+    const selfMoves = (await client.execute("SELECT key, op, row FROM vitehub_sync_changes WHERE op = 'move' ORDER BY key")).rows
+    expect(selfMoves).toEqual([
+      { key: "m1", op: "move", row: JSON.stringify({ id: "m1", team_id: "z" }) },
+    ])
+
+    await client.execute("DELETE FROM `vitehub_sync_changes`")
+    await client.execute("UPDATE OR REPLACE `members` SET `email` = 'THREE@example.com' WHERE `id` = 'm1'")
+    const updateMoves = (await client.execute("SELECT key, op, row FROM vitehub_sync_changes WHERE op = 'move' ORDER BY key")).rows
+    expect(updateMoves).toEqual([
+      { key: "m3", op: "move", row: JSON.stringify({ id: "m3", team_id: "c" }) },
+    ])
   })
 })

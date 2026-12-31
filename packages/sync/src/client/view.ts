@@ -164,12 +164,130 @@ function inSubset(value: SyncRow, where: SyncValues): boolean {
   return Object.entries(where).every(([column, wanted]) => value[column] === wanted)
 }
 
+const DELETED = Symbol("sync.deleted")
+
+type SyncOverlayEntry = SyncRow | typeof DELETED
+
+/**
+ * A sparse overlay on top of a base `ReadonlyMap<SyncKey, SyncRow>`, so optimistic writes avoid cloning the entire
+ * confirmed map on every change. Iteration preserves `Map` insertion order, including delete-then-reinsert of a base key.
+ */
+class SyncRowView implements ReadonlyMap<SyncKey, SyncRow> {
+  readonly base: ReadonlyMap<SyncKey, SyncRow>
+  readonly overlay: Map<SyncKey, SyncOverlayEntry>
+  reordered: Set<SyncKey> | undefined
+
+  constructor(base: ReadonlyMap<SyncKey, SyncRow>, overlay: Map<SyncKey, SyncOverlayEntry> = new Map(), reordered?: Set<SyncKey>) {
+    this.base = base
+    this.overlay = overlay
+    this.reordered = reordered
+  }
+
+  get(key: SyncKey): SyncRow | undefined {
+    const entry = this.overlay.get(key)
+    if (entry !== undefined) return entry === DELETED ? undefined : entry
+    return this.base.get(key)
+  }
+
+  has(key: SyncKey): boolean {
+    const entry = this.overlay.get(key)
+    if (entry !== undefined) return entry !== DELETED
+    return this.base.has(key)
+  }
+
+  set(key: SyncKey, row: SyncRow): this {
+    const previous = this.overlay.get(key)
+    if (previous === DELETED && this.base.has(key)) {
+      this.overlay.delete(key)
+      ;(this.reordered ??= new Set()).add(key)
+    }
+    this.overlay.set(key, row)
+    return this
+  }
+
+  delete(key: SyncKey): boolean {
+    if (!this.has(key)) return false
+    if (this.base.has(key)) {
+      this.overlay.set(key, DELETED)
+      this.reordered?.delete(key)
+    }
+    else {
+      this.overlay.delete(key)
+    }
+    return true
+  }
+
+  get size(): number {
+    let count = this.base.size
+    for (const [key, entry] of this.overlay) {
+      if (entry === DELETED) {
+        if (this.base.has(key)) count--
+      }
+      else if (!this.base.has(key)) {
+        count++
+      }
+    }
+    return count
+  }
+
+  toArray(): SyncRow[] {
+    const rows: SyncRow[] = []
+    const { base, overlay, reordered } = this
+    for (const [key, row] of base) {
+      if (reordered?.has(key)) continue
+      const entry = overlay.get(key)
+      if (entry === undefined) rows.push(row)
+      else if (entry !== DELETED) rows.push(entry)
+    }
+    for (const [key, entry] of overlay) {
+      if (entry !== DELETED && (!base.has(key) || reordered?.has(key))) rows.push(entry)
+    }
+    return rows
+  }
+
+  *entries(): MapIterator<[SyncKey, SyncRow]> {
+    const { base, overlay, reordered } = this
+    for (const [key, row] of base) {
+      if (reordered?.has(key)) continue
+      const entry = overlay.get(key)
+      if (entry === undefined) yield [key, row]
+      else if (entry !== DELETED) yield [key, entry]
+    }
+    for (const [key, entry] of overlay) {
+      if (entry !== DELETED && (!base.has(key) || reordered?.has(key))) yield [key, entry]
+    }
+  }
+
+  *keys(): MapIterator<SyncKey> {
+    for (const [key] of this.entries()) yield key
+  }
+
+  *values(): MapIterator<SyncRow> {
+    for (const [, row] of this.entries()) yield row
+  }
+
+  [Symbol.iterator](): MapIterator<[SyncKey, SyncRow]> {
+    return this.entries()
+  }
+
+  forEach(callbackfn: (value: SyncRow, key: SyncKey, map: ReadonlyMap<SyncKey, SyncRow>) => void, thisArg?: unknown): void {
+    for (const [key, row] of this.entries()) callbackfn.call(thisArg, row, key, this)
+  }
+}
+
+function cloneRowView(rows: ReadonlyMap<SyncKey, SyncRow>): SyncRowView {
+  if (rows instanceof SyncRowView) {
+    return new SyncRowView(rows.base, new Map(rows.overlay), rows.reordered ? new Set(rows.reordered) : undefined)
+  }
+  return new SyncRowView(rows)
+}
+
 /**
  * Applies a write that an action makes in a store with `local.sync()`, as the store shows it: an inserted or updated row
  * shows when it is in the subset of the store, and an updated row that leaves the subset goes away. Returns `true` when
  * the rows changed.
  */
-function linkWrite(rows: Map<SyncKey, SyncRow>, write: SyncLocalWrite, where: SyncValues, meta: SyncMeta | undefined): boolean {
+function linkWrite(rows: { get: (key: SyncKey) => SyncRow | undefined, set: (key: SyncKey, row: SyncRow) => unknown, delete: (key: SyncKey) => boolean }, write: SyncLocalWrite, where: SyncValues, meta: SyncMeta | undefined): boolean {
   if (write.op === "delete") return rows.delete(write.key)
   if (write.op === "insert") {
     if (!inSubset(write.value, where)) return false
@@ -194,8 +312,8 @@ function buildView(confirmed: ReadonlyMap<SyncKey, SyncRow>, writes: readonly Sy
   const account = meta?.account
   const pending = new Set<SyncKey>()
   const outgoing = new Map<string, SyncLinkedWrite[]>()
-  let view: Map<SyncKey, SyncRow> | undefined
-  const rows = () => view ??= new Map(confirmed)
+  let view: SyncRowView | undefined
+  const rows = () => view ??= new SyncRowView(confirmed)
   const apply = (write: SyncLocalWrite) => {
     pending.add(write.key)
     if (write.op === "insert") rows().set(write.key, insertedRow(write.value, write.key, meta, context.where))
@@ -293,7 +411,7 @@ function buildView(confirmed: ReadonlyMap<SyncKey, SyncRow>, writes: readonly Sy
 /** The view with the writes that the actions that wait make in this store with `local.sync()`. They show as pending. */
 function linkWrites(view: SyncView, writes: readonly SyncLinkedWrite[], where: SyncValues, meta: SyncMeta | undefined): SyncView {
   if (!writes.length) return view
-  const rows = new Map(view.rows)
+  const rows = cloneRowView(view.rows)
   const pending = new Set(view.pending)
   for (const write of writes) {
     if (linkWrite(rows, write, where, meta)) pending.add(write.key)
@@ -351,6 +469,100 @@ function pushChange(sent: readonly SyncQueuedWrite[], results: readonly SyncMuta
     else if (result?.status === "rejected") update.push({ ...write, error: result.error })
   }
   return { remove, update, results: values }
+}
+
+function sameRow(a: SyncRow, b: SyncRow): boolean {
+  const keys = Object.keys(a)
+  return keys.length === Object.keys(b).length && keys.every(key => Object.is(a[key], b[key]) && Object.hasOwn(b, key))
+}
+
+function freezeRow(row: SyncRow): SyncRow {
+  return Object.isFrozen(row) ? row : Object.freeze(row)
+}
+
+function stabilizeView(next: SyncView, previous: SyncView, put: readonly SyncKey[]): void {
+  const rows = next.rows
+  for (const keys of [next.pending, previous.pending, put]) {
+    for (const key of keys) {
+      const row = rows.get(key)
+      const old = previous.rows.get(key)
+      if (row && old && row !== old && sameRow(row, old)) {
+        if (rows instanceof SyncRowView) {
+          if (rows.overlay.has(key)) {
+            rows.overlay.set(key, old)
+          }
+          else {
+            // SAFETY: `buildView` only wraps the store's own mutable `confirmed` map as `rows.base`.
+            ;(rows.base as Map<SyncKey, SyncRow>).set(key, old)
+          }
+        }
+        else {
+          // SAFETY: `buildView` returns either a `SyncRowView` or the store's own `confirmed` map.
+          ;(rows as Map<SyncKey, SyncRow>).set(key, old)
+        }
+      }
+    }
+  }
+}
+
+function materializeRows(rows: ReadonlyMap<SyncKey, SyncRow>, previousRows: readonly SyncRow[] | undefined): readonly SyncRow[] {
+  const next = rows instanceof SyncRowView ? rows.toArray() : [...rows.values()]
+  if (previousRows?.length === next.length && next.every((row, index) => row === previousRows[index])) return previousRows
+  for (let index = 0; index < next.length; index++) freezeRow(next[index]!)
+  return Object.freeze(next)
+}
+
+/** O(1) index of the latest mergeable same-tick update per key in `local`, matching `mergeTarget()`. */
+class LocalMergeIndex {
+  private byKey: Map<SyncKey, Extract<SyncNewWrite, { op: "update" }>> | undefined = new Map()
+  private account: string | null | undefined
+
+  reset(length: number): void {
+    if (length === 0) {
+      this.byKey = new Map()
+      this.account = undefined
+    }
+    else {
+      this.byKey = undefined
+    }
+  }
+
+  track(write: SyncNewWrite, priorLength: number): void {
+    if (!this.byKey) return
+    if (priorLength === 0) this.account = write.account
+    else if (write.account !== this.account) {
+      this.byKey = undefined
+      return
+    }
+    if (write.error) return
+    if (write.op === "action") this.byKey.clear()
+    else if (write.op === "update") this.byKey.set(write.key, write)
+    else this.byKey.delete(write.key)
+  }
+
+  find(local: readonly SyncNewWrite[], key: SyncKey, account: string | null | undefined, storing: ReadonlySet<string>): Extract<SyncNewWrite, { op: "update" }> | undefined {
+    if (this.byKey && (local.length === 0 || this.account === account)) {
+      const candidate = this.byKey.get(key)
+      return candidate && !storing.has(candidate.id) ? candidate : undefined
+    }
+    return mergeTarget(local, key, account, storing)
+  }
+
+  forget(key: SyncKey): void {
+    this.byKey?.delete(key)
+  }
+}
+
+function prepareFlushBatch(local: readonly SyncNewWrite[], storing: ReadonlySet<string>, meta: SyncMeta | undefined, keeping: boolean): { batch: SyncNewWrite[], rekeyed: boolean } {
+  let rekeyed = false
+  const batch: SyncNewWrite[] = []
+  for (const write of local) {
+    if (storing.has(write.id) || (keeping && write.account === null && !meta)) continue
+    const next = keyedWrite(write.account === null && meta ? { ...write, account: meta.account } : write, meta?.key)
+    if (next !== write) rekeyed = true
+    batch.push(next)
+  }
+  return { batch, rekeyed }
 }
 
 /**
@@ -445,5 +657,5 @@ function toWireError(error: SyncError): SyncWireError {
   return { code, message: error.message, ...(error.issues ? { issues: error.issues } : {}) }
 }
 
-export { buildView, cleanWhere, clientError, generationOf, insertedRow, isActive, isOwnFailure, isPull, isPullDelta, keyColumnOf, keyedWrite, keySourceOf, linkWrite, linkWrites, mergeTarget, pullChange, pushChange, readAnswerError, readError, resolvedKey, retryAfterOf, singleValues, toMutation, toWireError, whereKey }
+export { buildView, cleanWhere, clientError, cloneRowView, freezeRow, generationOf, insertedRow, isActive, isOwnFailure, isPull, isPullDelta, keyColumnOf, keyedWrite, keySourceOf, linkWrite, linkWrites, LocalMergeIndex, materializeRows, mergeTarget, prepareFlushBatch, pullChange, pushChange, readAnswerError, readError, resolvedKey, retryAfterOf, sameRow, singleValues, stabilizeView, SyncRowView, toMutation, toWireError, whereKey }
 export type { SyncLinkedWrite, SyncView, SyncViewContext, SyncViewPage }
