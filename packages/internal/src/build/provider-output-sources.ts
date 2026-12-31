@@ -413,7 +413,10 @@ async function traceImportedSources(paths: string[], root: string, configuredRoo
   const readCachedFile = (path: string): Promise<string | undefined> => {
     let pending = readFileCache.get(path)
     if (!pending) {
-      pending = readFile(path, "utf8").catch(() => undefined)
+      pending = readFile(path, "utf8").catch(() => {
+        readFileCache.delete(path)
+        return undefined
+      })
       readFileCache.set(path, pending)
     }
     return pending
