@@ -17,6 +17,7 @@ import { tempRoot } from "./support/temp-root.ts";
 import { createCloudflareRuntime, type CloudflareSandboxStub } from "../src/cloudflare.ts";
 import { resolveSandbox } from "../src/internal/resolve.ts";
 import { createVercelRuntime, type VercelSandboxCommand, type VercelSandboxCreateOptions, type VercelSandboxNetworkPolicy, type VercelSandboxInstance } from "../src/vercel.ts";
+import { useSandbox } from "../src/index.ts";
 
 afterEach(() => vi.useRealTimers());
 
@@ -1019,6 +1020,110 @@ describe("remote Sandbox providers", () => {
     expect(lstatCalls).not.toContain("/workspace/excluded");
     expect(listed).toHaveLength(34);
     expect(listed.map(entry => entry.path)).toContain("/workspace/sub/child.txt");
+  });
+
+  it("stats a single Vercel file in 1 RPC without listing sibling entries", async () => {
+    const readdir = vi.fn(async () => Array.from({ length: 100 }, (_, i) => `file-${i}.ts`));
+    const lstat = vi.fn(async (path: string) => {
+      if (path === "/workspace/target.ts")
+        return { isDirectory: () => false, isFile: () => true, isSymbolicLink: () => false, size: 42 };
+      if (path === "/workspace/dir")
+        return { isDirectory: () => true, isFile: () => false, isSymbolicLink: () => false, size: 4096 };
+      if (path === "/workspace/link")
+        return { isDirectory: () => false, isFile: () => false, isSymbolicLink: () => true, size: 16 };
+      if (path === "/workspace/target.ts/child")
+        throw Object.assign(new Error("not a directory"), { code: "ENOTDIR" });
+      if (path === "/workspace/denied.ts")
+        throw Object.assign(new Error("permission denied"), { code: "EACCES" });
+      throw Object.assign(new Error("missing"), { code: "ENOENT" });
+    });
+    const instance = vercelInstance();
+    instance.fs = {
+      lstat,
+      async mkdir() {},
+      async readFile() { return new Uint8Array(); },
+      readdir,
+      async rename() {},
+      async rm() {},
+      async stat(path) { return await lstat(path); },
+      async writeFile() {},
+    };
+    const sandbox = useSandbox(undefined, {
+      driver: { kind: "vercel", create: async () => instance },
+    });
+    onTestFinished(() => sandbox.close());
+
+    expect(await sandbox.fs.stat("/workspace/target.ts")).toEqual([undefined, { path: "/workspace/target.ts", size: 42, type: "file" }]);
+    expect(readdir).not.toHaveBeenCalled();
+    expect(lstat).toHaveBeenCalledTimes(1);
+    expect(lstat).toHaveBeenCalledWith("/workspace/target.ts", { signal: undefined });
+
+    expect(await sandbox.fs.stat("/workspace/dir")).toEqual([undefined, { path: "/workspace/dir", size: 0, type: "directory" }]);
+    expect(await sandbox.fs.stat("/workspace/link")).toEqual([undefined, { path: "/workspace/link", size: 0, type: "symlink" }]);
+    expect((await sandbox.fs.stat("/workspace/missing.ts"))[0]?.code).toBe("SANDBOX_FILE_NOT_FOUND");
+    expect((await sandbox.fs.stat("/workspace/target.ts/child"))[0]?.code).toBe("SANDBOX_FILE_NOT_FOUND");
+    expect((await sandbox.fs.stat("/workspace/denied.ts"))[0]?.code).toBe("SANDBOX_FILE_FAILED");
+    expect(readdir).not.toHaveBeenCalled();
+  });
+
+  it("recognizes cross-realm ENOENT and ENOTDIR in Vercel statFile and falls back to command stat without fs", async () => {
+    const missing = runInNewContext("Object.assign(new Error('missing'), { code: 'ENOENT' })") as Error & { code: string };
+    const notDir = runInNewContext("Object.assign(new Error('not dir'), { code: 'ENOTDIR' })") as Error & { code: string };
+    const instance = vercelInstance();
+    instance.fs = {
+      async lstat(path) { throw path.includes("notdir") ? notDir : missing; },
+      async mkdir() {},
+      async readFile() { throw missing; },
+      async readdir() { return []; },
+      async rename() {},
+      async rm() {},
+      async stat() { throw missing; },
+      async writeFile() {},
+    };
+    const session = await openVercelSession(instance);
+    await expect(session.fs.stat!("/workspace/missing.txt")).resolves.toBeNull();
+    await expect(session.fs.stat!("/workspace/notdir/child")).resolves.toBeNull();
+
+    const commands: string[] = [];
+    const shellOnly = vercelInstance({
+      async runCommand(options) {
+        const command = options.args?.[1] ?? "";
+        commands.push(command);
+        if (command.includes("/workspace/hello.txt")) {
+          return vercelCommand("f\t5\t/workspace/hello.txt\0");
+        }
+        return vercelCommand("", { async wait() { return { exitCode: 3 }; } });
+      },
+    });
+    const shellSession = await openVercelSession(shellOnly);
+    await expect(shellSession.fs.stat!("/workspace/hello.txt")).resolves.toEqual({
+      path: "/workspace/hello.txt",
+      size: 5,
+      type: "file",
+    });
+    await expect(shellSession.fs.stat!("/workspace/absent.txt")).resolves.toBeNull();
+    expect(commands.some(command => command.includes("find -P '/workspace/hello.txt' -maxdepth 0"))).toBe(true);
+  });
+
+  it("stats a single Cloudflare file directly via command without listing the parent", async () => {
+    const commands: string[] = [];
+    const listFiles = vi.fn(async () => ({ files: [] }));
+    const stub = cloudflareStub(async (command) => {
+      commands.push(command);
+      if (command.includes("/workspace/file.ts")) {
+        return { exitCode: 0, stderr: "", stdout: "f\t18\t/workspace/file.ts\0", success: true };
+      }
+      return { exitCode: 3, stderr: "", stdout: "", success: false };
+    }, { listFiles });
+    const session = await openCloudflareSession(stub);
+    await expect(session.fs.stat!("/workspace/file.ts")).resolves.toEqual({
+      path: "/workspace/file.ts",
+      size: 18,
+      type: "file",
+    });
+    await expect(session.fs.stat!("/workspace/missing.ts")).resolves.toBeNull();
+    expect(listFiles).not.toHaveBeenCalled();
+    expect(commands.some(command => command.includes("find -P '/workspace/file.ts' -maxdepth 0"))).toBe(true);
   });
 });
 

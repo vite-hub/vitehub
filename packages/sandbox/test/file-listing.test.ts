@@ -7,7 +7,7 @@ import { describe, expect, it } from "vitest";
 
 import { writeFiles } from "./support/fs.ts";
 import { tempRoot } from "./support/temp-root.ts";
-import { isExcludedSandboxPath, listCommandFiles, normalizeExcludedSandboxPaths } from "../src/internal/file-listing.ts";
+import { isExcludedSandboxPath, listCommandFiles, normalizeExcludedSandboxPaths, statCommandFile } from "../src/internal/file-listing.ts";
 
 const execFileAsync = promisify(execFile);
 
@@ -166,5 +166,90 @@ describe("command-backed Sandbox file listing", () => {
       recursive: true,
     }, listingFailure)).resolves.toEqual([]);
     expect(calls).toBe(0);
+  });
+
+  it("stats a single file, directory, symlink, dangling symlink, root, and missing path without following symlinks", async () => {
+    const root = await tempRoot("vitehub-stat-");
+    const directory = join(root, "with 'quote");
+    const file = join(directory, "with\ttab\nand newline");
+    await writeFiles(directory, {
+      "with\ttab\nand newline": "payload",
+      "-dash.txt": "123",
+      "nested/child": "child",
+    });
+    const link = join(directory, "link");
+    const dangling = join(directory, "dangling");
+    await symlink(file, link);
+    await symlink(join(directory, "missing-target"), dangling);
+
+    const run = async (options: { abortSignal?: AbortSignal; command: string; workingDirectory?: string }) => {
+      try {
+        const result = await execFileAsync("sh", ["-c", options.command], {
+          cwd: options.workingDirectory,
+          signal: options.abortSignal,
+        });
+        return { ...result, exitCode: 0 };
+      } catch (error) {
+        const failed = error as { code?: number; stderr?: string; stdout?: string };
+        return { exitCode: failed.code ?? 1, stderr: failed.stderr ?? "", stdout: failed.stdout ?? "" };
+      }
+    };
+
+    await expect(statCommandFile(run, { path: file }, listingFailure)).resolves.toEqual({
+      path: file,
+      size: 7,
+      type: "file",
+    });
+    await expect(statCommandFile(run, { path: join(directory, "nested") }, listingFailure)).resolves.toEqual({
+      path: join(directory, "nested"),
+      size: undefined,
+      type: "directory",
+    });
+    await expect(statCommandFile(run, { path: link }, listingFailure)).resolves.toEqual({
+      path: link,
+      size: undefined,
+      type: "symlink",
+    });
+    await expect(statCommandFile(run, { path: dangling }, listingFailure)).resolves.toEqual({
+      path: dangling,
+      size: undefined,
+      type: "symlink",
+    });
+    await expect(statCommandFile(run, { path: "/" }, listingFailure)).resolves.toEqual({
+      path: "/",
+      size: undefined,
+      type: "directory",
+    });
+    await expect(statCommandFile(
+      options => run({ ...options, workingDirectory: directory }),
+      { path: "-dash.txt" },
+      listingFailure,
+    )).resolves.toEqual({
+      path: "-dash.txt",
+      size: 3,
+      type: "file",
+    });
+    await expect(statCommandFile(run, { path: join(directory, "missing") }, listingFailure)).resolves.toBeNull();
+    await expect(statCommandFile(run, { path: join(file, "not-a-dir") }, listingFailure)).resolves.toBeNull();
+
+    const failure = new Error("provider stat failure");
+    await expect(statCommandFile(
+      async () => ({ exitCode: 1, stderr: "denied", stdout: "" }),
+      { path: "/workspace/a.txt" },
+      () => failure,
+    )).rejects.toBe(failure);
+
+    const reason = new Error("cancel stat");
+    await expect(statCommandFile(
+      async () => { throw new Error("must not execute"); },
+      { abortSignal: AbortSignal.abort(reason), path: "/workspace/a.txt" },
+      listingFailure,
+    )).rejects.toBe(reason);
+
+    await expect(statCommandFile(
+      async () => ({ exitCode: 0, stderr: "", stdout: "invalid\0" }),
+      { path: "/workspace/a.txt" },
+      listingFailure,
+    )).rejects.toThrow("invalid file entry");
   });
 });

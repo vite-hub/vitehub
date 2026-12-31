@@ -16,7 +16,8 @@ import type {
   ResolvedSandboxPlan,
   ResolvedSandboxRequirementInput,
 } from "../index.ts"
-import { listCommandFiles } from "./file-listing.ts"
+import { listCommandFiles, statCommandFile } from "./file-listing.ts"
+import { mapWithLimit } from "@vite-hub/internal/concurrency"
 import { materializeGitCheckout } from "./git-checkout.ts"
 import {
   sandboxRequirementError,
@@ -915,6 +916,14 @@ function createCrabboxSession(state: CrabboxSessionState, sessionId: string | un
     async spawn(runOptions: CrabboxRunOptions) {
       return spawnCrabboxRun(state, runOptions)
     },
+    async statFile({ abortSignal, path }: { abortSignal?: AbortSignal, path: string }) {
+      const target = resolveSessionPath(state.root, path)
+      return await statCommandFile(
+        options => this.run(options),
+        { abortSignal: stateAbortSignal(state, abortSignal), path: target },
+        result => crabboxError(`stat ${path}`, result),
+      )
+    },
     async stop() {
       for (const { child } of state.tunnels.values()) child.kill()
       for (const child of state.processes) child.kill()
@@ -1377,17 +1386,25 @@ export async function rejectSymlinkedArchiveParents(workspace: string, archivePa
   await rejectSymlinkedParents(workspace, (await listArchiveEntries(archivePath)).map(entry => entry.path))
 }
 
+const parentCheckConcurrency = 32
+
 async function rejectSymlinkedParents(workspace: string, entries: readonly string[]) {
-  const checked = new Set<string>()
+  const parents = new Set<string>()
   for (const entry of entries) {
     const parts = entry.split("/")
     for (let length = 1; length < parts.length; length++) {
-      const path = parts.slice(0, length).join("/")
-      if (checked.has(path)) continue
-      checked.add(path)
-      const item = await lstat(join(workspace, path)).catch(() => undefined)
-      if (item?.isSymbolicLink()) throw sandboxErrorDiagnostics.SANDBOX_R0115({ message: `[vitehub] Crabbox workspace archive conflicts with local symlink: ${path}` })
+      parents.add(parts.slice(0, length).join("/"))
     }
+  }
+  if (!parents.size) return
+  const paths = [...parents]
+  const symlinkFlags = await mapWithLimit(paths, parentCheckConcurrency, async (path) => {
+    const item = await lstat(join(workspace, path)).catch(() => undefined)
+    return item?.isSymbolicLink() ?? false
+  })
+  const conflictIndex = symlinkFlags.indexOf(true)
+  if (conflictIndex !== -1) {
+    throw sandboxErrorDiagnostics.SANDBOX_R0115({ message: `[vitehub] Crabbox workspace archive conflicts with local symlink: ${paths[conflictIndex]}` })
   }
 }
 

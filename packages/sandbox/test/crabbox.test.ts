@@ -812,6 +812,26 @@ if [ "$3" = "${lock}.stale-token-dead" ]; then kill -TERM "$(cat "${holder}")" "
     await expect(rejectSymlinkedArchiveParents(workspace, archive)).rejects.toThrow("conflicts with local symlink: linked")
   })
 
+  it("reports the first conflicting symlink deterministically when checking many parent directories in parallel", async () => {
+    const root = await temporaryRoot()
+    const workspace = join(root, "workspace")
+    const source = join(root, "source")
+    const archive = join(root, "workspace.tar")
+    await Promise.all([mkdir(workspace), mkdir(source)])
+    const entries: string[] = []
+    for (let index = 0; index < 48; index++) {
+      const name = `dir-${String(index).padStart(2, "0")}`
+      await mkdir(join(source, name), { recursive: true })
+      await writeFile(join(source, name, "file.txt"), "remote")
+      entries.push(`${name}/file.txt`)
+    }
+    await execFileAsync("tar", ["-cf", archive, "-C", source, ...entries])
+    await symlink(root, join(workspace, "dir-10"))
+    await symlink(root, join(workspace, "dir-40"))
+
+    await expect(rejectSymlinkedArchiveParents(workspace, archive)).rejects.toThrow("conflicts with local symlink: dir-10")
+  })
+
   it("rejects unsafe workspace archive paths", async () => {
     const root = await temporaryRoot()
     const workspace = join(root, "workspace")
