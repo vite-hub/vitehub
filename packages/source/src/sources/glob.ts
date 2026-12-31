@@ -155,6 +155,8 @@ export function glob(input: GlobInput): FileSource<string> {
     const paths = resolvedPaths ?? await getResolvedPaths(ctx)
     const key = contextKeyFor(paths)
     const keys = (await collectGlobFilesWithPaths(paths, options)).keys
+    const current = await getResolvedPaths(ctx)
+    if (contextKeyFor(current) !== key) throw sourceError("[vitehub] glob cwd changed during listing.")
     const listing = { keys, keySet: new Set(keys) }
     cache.latest = { key, listing }
     return { listing, paths }
@@ -240,7 +242,7 @@ export function glob(input: GlobInput): FileSource<string> {
       return (await getCachedListing(ctx)).listing.keys.slice()
     },
     async hasKey(key: string, ctx: SourceContext) {
-      if (this && this.getKeys !== source.getKeys) return (await this.getKeys(ctx)).includes(key)
+      if (this && this.getKeys !== originalGetKeys) return (await this.getKeys(ctx)).includes(key)
       return (await getCachedListing(ctx)).listing.keySet.has(key)
     },
     async getMeta(key: string, ctx: SourceContext) {
@@ -260,6 +262,8 @@ export function glob(input: GlobInput): FileSource<string> {
       return await mapWithLimit(await readers.getKeys(ctx), globReadConcurrency, key => readers.getItem(key, ctx))
     },
   }
+  const originalGetKeys = source.getKeys
+  Object.defineProperty(source.getItems, Symbol.for("vitehub.source.glob.getItems"), { value: true })
   return markSourceOrigin(source, "glob")
 }
 

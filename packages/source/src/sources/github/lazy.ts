@@ -39,7 +39,7 @@ export function github(input: GitHubSourceOptions): GitHubSource {
     resolveRevision: async ctx => await (await load()).resolveRevision(ctx),
     getKeys: async ctx => await (await load()).getKeys(ctx),
     async hasKey(key, ctx) {
-      if (this && this.getKeys !== source.getKeys) return (await this.getKeys(ctx)).some(candidate => candidate === key)
+      if (this && this.getKeys !== originalGetKeys) return (await this.getKeys(ctx)).some(candidate => candidate === key)
       const target = await load()
       return target.hasKey ? await target.hasKey(key, ctx) : (await target.getKeys(ctx)).includes(key)
     },
@@ -47,5 +47,6 @@ export function github(input: GitHubSourceOptions): GitHubSource {
     getMeta: async (key, ctx) => await (await load()).getMeta(key, ctx),
     getItem: async (key, ctx) => await (await load()).getItem(key, ctx),
   }
+  const originalGetKeys = source.getKeys
   return markSourceOrigin(source, "github", options.ref)
 }

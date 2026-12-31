@@ -616,13 +616,15 @@ export function array<TItem, const TFilter extends string = never>(
       return page
     },
   }
+  const originalLoad = source.load
+  const loadAll = async ({ query, signal }: { query: ArrayCollectionQuery<TFilter>; signal?: AbortSignal }) => {
+    const { items } = await snapshot(signal)
+    const normalized = normalizeQuery(query)
+    const compiledQuery = compileQuery(normalized, compiledFilterPaths)
+    return sortItems(items.filter(item => matches(item, compiledQuery, compiledSearchFields)), compiledSort)
+  }
   Object.defineProperty(source, collectionLoadAll, {
-    value: async ({ query, signal }: { query: ArrayCollectionQuery<TFilter>; signal?: AbortSignal }) => {
-      const { items } = await snapshot(signal)
-      const normalized = normalizeQuery(query)
-      const compiledQuery = compileQuery(normalized, compiledFilterPaths)
-      return sortItems(items.filter(item => matches(item, compiledQuery, compiledSearchFields)), compiledSort)
-    },
+    get(this: typeof source) { return this.load === originalLoad ? loadAll : undefined },
   })
   const key = options.key
   if (key !== undefined) {

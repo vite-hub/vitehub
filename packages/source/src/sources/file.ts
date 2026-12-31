@@ -92,7 +92,7 @@ export function file<const TKey extends string = string>(input: FileSourceInput<
       return [key]
     },
     async hasKey(requestedKey, ctx) {
-      if (this && this.getKeys !== source.getKeys) return (await this.getKeys(ctx)).some(candidate => candidate === requestedKey)
+      if (this && this.getKeys !== originalGetKeys) return (await this.getKeys(ctx)).some(candidate => candidate === requestedKey)
       return requestedKey === key
     },
     async getMeta(requestedKey: TKey, ctx: SourceContext) {
@@ -119,5 +119,6 @@ export function file<const TKey extends string = string>(input: FileSourceInput<
       }
     },
   }
+  const originalGetKeys = source.getKeys
   return markSourceOrigin(source, "file")
 }

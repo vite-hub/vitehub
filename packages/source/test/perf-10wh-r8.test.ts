@@ -1,3 +1,4 @@
+import { renameSync, symlinkSync } from "node:fs"
 import { mkdir, rm, symlink, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -191,6 +192,13 @@ describe("10WH r8 source optimizations", () => {
       expect(peak).toBe(3)
     })
 
+    it("uses a replaced array loader for all rows", async () => {
+      const source = array([{ id: 1 }, { id: 2 }])
+      source.load = async () => ({ items: [{ id: 1 }], nextCursor: null })
+      const collection = defineCollection({ route: false, source })
+      expect(await collection.all()).toEqual([{ id: 1 }])
+    })
+
     it("loads array() once in collection.all() while preserving schema, filter, sort, transform, and select", async () => {
       const raw = Array.from({ length: 250 }, (_, i) => ({
         category: i % 2 === 0 ? "guide" : "note",
@@ -342,6 +350,9 @@ describe("10WH r8 source optimizations", () => {
       const filtered = useSource({ ...filesSrc, async getKeys() { return ["a.md"] } })
       await expect(filtered.exists("b.md")).resolves.toEqual([undefined, false])
 
+      filesSrc.getKeys = async () => ["a.md"]
+      await expect(useSource(filesSrc).exists("b.md")).resolves.toEqual([undefined, false])
+
       const fileSrc = file({ content: "A", workspacePath: "only.md" })
       await expect(fileSrc.hasKey?.("only.md", { rootDir: "/" })).resolves.toBe(true)
       await expect(fileSrc.hasKey?.("other.md", { rootDir: "/" })).resolves.toBe(false)
@@ -375,6 +386,23 @@ describe("10WH r8 source optimizations", () => {
       const reader = useSource(wrapped, { rootDir })
       await expect(reader.exists("hidden.md")).resolves.toEqual([undefined, false])
       await expect(reader.items()).resolves.toEqual([undefined, [{ key: "visible.md", content: "edited" }]])
+    })
+
+    it("rejects a cwd swapped during the initial listing", async () => {
+      const rootDir = await tempRoot("vitehub-glob-list-", tmpdir())
+      const outside = await tempRoot("vitehub-glob-outside-", tmpdir())
+      const docs = join(rootDir, "docs")
+      await mkdir(docs)
+      await writeFile(join(outside, "private.md"), "private")
+      const source = glob({
+        cwd: "docs",
+        get include() {
+          renameSync(docs, join(rootDir, "original"))
+          symlinkSync(outside, docs)
+          return "*.md"
+        },
+      })
+      await expect(source.getItem("private.md", { rootDir })).rejects.toThrow(/glob cwd escapes/)
     })
 
     it.each([".", "docs"])("rechecks directory links during a batch with cwd %s", async (cwd) => {

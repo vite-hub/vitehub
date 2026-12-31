@@ -43,7 +43,7 @@ export function files(entries: Record<string, FilesSourceEntry>, options: FilesS
       return keys.slice()
     },
     async hasKey(key, ctx) {
-      if (this && this.getKeys !== source.getKeys) return (await this.getKeys(ctx)).some(candidate => candidate === key)
+      if (this && this.getKeys !== originalGetKeys) return (await this.getKeys(ctx)).some(candidate => candidate === key)
       return items.has(key)
     },
     async getItem(key: string) {
@@ -53,6 +53,7 @@ export function files(entries: Record<string, FilesSourceEntry>, options: FilesS
       return { key, path: normalizeSourcePath(prefix ? `${prefix}/${key}` : key), content, mediaType: lookup(key) }
     },
   }
+  const originalGetKeys = source.getKeys
   for (const entry of items.values()) {
     if (typeof entry === "function" && Reflect.get(entry, Symbol.for("vitehub.source.bundled-file")) !== entry) return source
   }
