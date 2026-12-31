@@ -1,10 +1,10 @@
-import { Editor } from "@tiptap/core"
+import { createDocument, getSchema } from "@tiptap/core"
 import Blockquote from "@tiptap/extension-blockquote"
 import Code from "@tiptap/extension-code"
 import Image from "@tiptap/extension-image"
 import Document from "@tiptap/extension-document"
 import { TableKit } from "@tiptap/extension-table"
-import { Markdown } from "@tiptap/markdown"
+import { Markdown, MarkdownManager } from "@tiptap/markdown"
 import StarterKit from "@tiptap/starter-kit"
 import { Marked } from "marked"
 
@@ -60,6 +60,19 @@ export function defineRealtimeEditor(editor: RealtimeEditor): RealtimeEditor {
   return editor
 }
 
+let markdownCodec: { manager: MarkdownManager, schema: ReturnType<typeof getSchema> } | undefined
+
+function getMarkdownCodec() {
+  if (!markdownCodec) {
+    const extensions = createRealtimeEditorExtensions()
+    markdownCodec = {
+      manager: new MarkdownManager({ extensions, marked: createMarked() }),
+      schema: getSchema(extensions),
+    }
+  }
+  return markdownCodec
+}
+
 /**
  * The built-in Markdown kit: StarterKit, images, tables, and raw YAML frontmatter as an
  * atom node, parsed and printed by `@tiptap/markdown`. It runs headless on the server.
@@ -67,31 +80,21 @@ export function defineRealtimeEditor(editor: RealtimeEditor): RealtimeEditor {
 export const realtimeMarkdownEditor: RealtimeEditor = defineRealtimeEditor({
   extensions: createRealtimeEditorExtensions,
   fromMarkdown(markdown) {
-    const editor = new Editor({
-      content: markdown || emptyRealtimeEditorDocument,
-      contentType: "markdown",
-      extensions: createRealtimeEditorExtensions(),
-      injectCSS: false,
-    })
-    try {
-      const document = editor.getJSON()
-      if (document.content?.length === 1 && document.content[0]?.type === "frontmatter") {
-        document.content.push({ type: "paragraph", attrs: {} })
-      }
-      return document
+    const { manager, schema } = getMarkdownCodec()
+    let content: JSONContent | string = emptyRealtimeEditorDocument
+    if (markdown) {
+      const parsed = manager.parse(markdown)
+      content = parsed.content?.length ? parsed : markdown
     }
-    finally {
-      editor.destroy()
+    const document: JSONContent = createDocument(content, schema).toJSON()
+    if (document.content?.length === 1 && document.content[0]?.type === "frontmatter") {
+      document.content.push({ type: "paragraph", attrs: {} })
     }
+    return document
   },
   toMarkdown(document) {
-    const editor = new Editor({ content: document, extensions: createRealtimeEditorExtensions(), injectCSS: false })
-    try {
-      return editor.getMarkdown()
-    }
-    finally {
-      editor.destroy()
-    }
+    const { manager, schema } = getMarkdownCodec()
+    return manager.serialize(createDocument(document, schema).toJSON())
   },
 })
 
