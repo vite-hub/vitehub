@@ -239,10 +239,9 @@ export function createMessageScrollerCore(host: MessageScrollerHost): MessageScr
           pointerScrolling = false;
         },
         onScroll() {
-          const anchorScroll = prependAnchor && view.viewport?.scrollTop === prependAnchor.scrollTop;
           if (view.viewport) reanchor(view.viewport);
           refresh();
-          if (view.atEnd && !anchorScroll) following = true;
+          if (view.atEnd) following = true;
           else if (pointerScrolling) following = false;
           pointerScrolling = false;
         },
@@ -307,9 +306,8 @@ export function createMessageScrollerCore(host: MessageScrollerHost): MessageScr
             following = false;
             const viewport = view.viewport;
             if (viewport) {
-              const peek = host.previousItemPeek();
-              viewport.scrollTop += offset(element, viewport) - peek;
-              prependAnchor = { id: options.messageId(), offset: peek, scrollTop: viewport.scrollTop };
+              viewport.scrollTop += offset(element, viewport) - host.previousItemPeek();
+              prependAnchor = { id: options.messageId(), offset: offset(element, viewport), scrollTop: viewport.scrollTop };
             } else prependAnchor = undefined;
           }
           return () => {

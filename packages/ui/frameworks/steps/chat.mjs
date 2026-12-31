@@ -5,7 +5,7 @@ const messages = page => page.locator('[data-slot="chat-message"]')
 
 const viewport = page => page.locator('[data-slot="message-scroller-viewport"]')
 const button = page => page.locator('[data-slot="message-scroller-button"]')
-const prompt = ["Raise the limit", ...Array.from({ length: 24 }, (_, line) => `Detail ${line + 1} of the request`)].join("\n")
+const prompt = ["Raise the limit", ...Array.from({ length: 36 }, (_, line) => `Detail ${line + 1} of the request`)].join("\n")
 const atEnd = async page => (await viewport(page).getAttribute("data-at-end")) !== null
 const metrics = page => viewport(page).evaluate(node => ({ client: node.clientHeight, scroll: node.scrollHeight, top: node.scrollTop }))
 const grow = page => page.locator('[data-slot="message-scroller-content"]').evaluate((node) => {
@@ -33,7 +33,7 @@ export default [
     run: async (page) => {
       assert.equal(await messages(page).last().getAttribute("data-role"), "user")
       assert.match(await messages(page).last().innerText(), /Raise the limit/)
-      assert.match(await messages(page).last().innerText(), /Detail 24 of the request/)
+      assert.match(await messages(page).last().innerText(), /Detail 36 of the request/)
     },
   },
   {

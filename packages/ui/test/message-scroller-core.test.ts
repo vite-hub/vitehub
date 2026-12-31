@@ -339,27 +339,6 @@ describe("message scroller core", () => {
     expect(scroller.metrics.scrollTop).toBe(380);
   });
 
-  it("keeps the requested peek when a new message finishes rendering after the first scroll", () => {
-    const scroller = setup({ metrics: { scrollTop: 0, scrollHeight: 120 } });
-    scroller.viewport.connect();
-    const node = document.createElement("div");
-    node.getBoundingClientRect = () => new DOMRect(0, 100 - scroller.metrics.scrollTop, 100, 20);
-    const item = scroller.core.item({ messageId: () => "user", scrollAnchor: () => true });
-    item.setElement(node);
-    Object.defineProperty(scroller.viewportNode, "scrollTop", {
-      get: () => scroller.metrics.scrollTop,
-      set: (top: number) => {
-        scroller.metrics.scrollTop = Math.min(top, scroller.metrics.scrollHeight - scroller.metrics.clientHeight);
-      },
-    });
-    item.connect();
-    scroller.viewport.onScroll();
-    scroller.metrics.scrollHeight = 600;
-    grow();
-    expect(scroller.metrics.scrollTop).toBe(36);
-    expect(scroller.view.atEnd).toBe(false);
-  });
-
   it("anchors a message below the peek of the one before it, and scrolls to a message by id", () => {
     const scroller = setup({ previousItemPeek: () => 40 });
     scroller.viewport.connect();
