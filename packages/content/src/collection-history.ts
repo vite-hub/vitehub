@@ -1,4 +1,5 @@
 import { AsyncLocalStorage } from "node:async_hooks"
+import { mapWithLimit } from "@vite-hub/internal/concurrency"
 import { ViteHubError } from "@vite-hub/runtime"
 import { isWorkspaceConflict, openWorkspaceFiles, registerWorkspaceKV } from "@vite-hub/workspace/internal/files"
 
@@ -86,7 +87,18 @@ async function seedPublished(retained: WorkspaceRetainedHistory, options: Conten
   }
 }
 
+const sha256HexPattern = /^[0-9a-f]{64}$/
+const textEncoder = new TextEncoder()
+
+async function seedDigest(retained: WorkspaceRetainedHistory, text: string): Promise<string> {
+  const bytes = textEncoder.encode(text)
+  if (retained.digest) return await retained.digest(bytes)
+  const hash = await globalThis.crypto.subtle.digest("SHA-256", bytes)
+  return [...new Uint8Array(hash)].map(byte => byte.toString(16).padStart(2, "0")).join("")
+}
+
 async function updateSeed(retained: WorkspaceRetainedHistory, files: Readonly<Record<string, string>>, updates: SeedUpdates): Promise<void> {
+  const digests = new Map<string, string>()
   for (let attempt = 1; ; attempt++) {
     const [published, draft] = await Promise.all([retained.head({ ref: "published" }), retained.head({ ref: "draft" })])
     if (!published) return
@@ -96,21 +108,54 @@ async function updateSeed(retained: WorkspaceRetainedHistory, files: Readonly<Re
     const removed: string[] = []
     const undrafted: string[] = []
     const listed = (await Promise.all(updates.folders().map(folder => view.list(folder, { recursive: true })))).flat()
-    const gone = new Set(listed.flatMap(entry => entry.type === "file" && updates.match(entry.path) && !Object.hasOwn(files, entry.path) ? [entry.path] : []))
-    for (const [path, text] of [...Object.entries(files), ...[...gone].map(path => [path, null] as const)]) {
+    const publishedDigests = new Map<string, string | undefined>()
+    const gone: string[] = []
+    for (const entry of listed) {
+      if (entry.type !== "file") continue
+      publishedDigests.set(entry.path, entry.digest)
+      if (updates.match(entry.path) && !Object.hasOwn(files, entry.path)) gone.push(entry.path)
+    }
+    const candidates: Array<readonly [string, string | null]> = []
+    for (const [path, text] of Object.entries(files)) {
       if (!updates.match(path)) continue
-      const current = await textAt(view, path)
-      if (current === text) continue
-      const [last] = (await retained.list({ ref: "published", path, limit: 1 })).revisions
-      if (last && Reflect.get(Object(last.metadata?.content), "action") !== "seed") continue
-      const unchanged = draftView && await textAt(draftView, path) === current
-      if (text === null) {
-        removed.push(path)
-        if (unchanged) undrafted.push(path)
-        continue
+      const existingDigest = publishedDigests.get(path)
+      if (existingDigest !== undefined && (retained.digest !== undefined || sha256HexPattern.test(existingDigest))) {
+        let expected = digests.get(path)
+        if (expected === undefined) {
+          expected = await seedDigest(retained, text)
+          digests.set(path, expected)
+        }
+        if (existingDigest === expected) continue
       }
-      put[path] = text
-      if (unchanged) drafted[path] = text
+      candidates.push([path, text] as const)
+    }
+    for (const path of new Set(gone)) {
+      candidates.push([path, null] as const)
+    }
+    if (!candidates.length) return
+    const preloadPaths: string[] = []
+    for (const [path] of candidates) {
+      if (publishedDigests.has(path)) preloadPaths.push(path)
+    }
+    if (preloadPaths.length) await view.preload?.(preloadPaths)
+    const changes = await mapWithLimit(candidates, 8, async ([path, text]) => {
+      const current = await textAt(view, path)
+      if (current === text) return undefined
+      const [last] = (await retained.list({ ref: "published", path, limit: 1 })).revisions
+      if (last && Reflect.get(Object(last.metadata?.content), "action") !== "seed") return undefined
+      const unchanged = Boolean(draftView && await textAt(draftView, path) === current)
+      return { path, text, unchanged }
+    })
+    for (const change of changes) {
+      if (!change) continue
+      if (change.text === null) {
+        removed.push(change.path)
+        if (change.unchanged) undrafted.push(change.path)
+      }
+      else {
+        put[change.path] = change.text
+        if (change.unchanged) drafted[change.path] = change.text
+      }
     }
     if (!Object.keys(put).length && !removed.length) return
     const message = "Update Content documents from seed"
