@@ -381,7 +381,7 @@ export const CommentReply = memo(function CommentReply(props: CommentReplyProps)
     if (!onEdit) return;
     const submitted = current.current;
     const saved = commentSavedMentions(message, submit, names);
-    if (await run(() => onEdit(message.id, submit.body, saved)) && current.current.draft === submitted.draft && current.current.picked === submitted.picked) setEditing(false);
+    if (await run(() => onEdit(message.id, submit.body, saved, ...(submit.mentionNames ? [submit.mentionNames] : []))) && current.current.draft === submitted.draft && current.current.picked === submitted.picked) setEditing(false);
   }
   async function remove() {
     if (!onDelete) return;
@@ -523,7 +523,7 @@ function ThreadReplyComposer(props: ThreadReplyComposerProps) {
     const replyHandler = latest.current.onReply;
     if (!replyHandler) return;
     const snapshot = commentReplySnapshot(draft.current);
-    await run(() => replyHandler(submit.body, [...submit.mentions], [...submit.files]), () => {
+    await run(() => replyHandler(submit.body, [...submit.mentions], [...submit.files], ...(submit.mentionNames ? [submit.mentionNames] : [])), () => {
       if (commentReplyUnchanged(snapshot, draft.current)) {
         latest.current.setReply("");
         latest.current.setPicked([]);

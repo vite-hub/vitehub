@@ -630,6 +630,11 @@ it("assigns distinct labels to namesakes and does not count a prefix as a second
     { id: "three", name: "Reviewer Team", username: "team" },
   ]
   setup(defineComments({ authorize: () => true, people: { byIds: ids => people.filter(user => ids.includes(user.id)), search: () => people } }))
+  const picked = { ...input, body: "@review @Reviewer", mentions: ["one"], mentionNames: { one: "review" } }
+  const created = await create(member, picked)
+  expect(created.messages[0]?.mentionNames).toEqual(picked.mentionNames)
+  expect(await call("comments.create", { ...picked, body: "@Reviewer" })).toMatchObject({ ok: false, failure: { code: "COMMENTS_R0007" } })
+  expect(await call("comments.create", { ...picked, body: "@team", mentionNames: { one: "team" } })).toMatchObject({ ok: false, failure: { code: "COMMENTS_R0007" } })
   for (const mentions of [["one", "two"], ["two", "one"]]) {
     const thread = await create(member, { ...input, body: "@Reviewer @review", mentions })
     expect(thread.messages[0]?.mentionNames).toEqual({ one: "review", two: "Reviewer" })

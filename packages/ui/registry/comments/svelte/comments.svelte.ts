@@ -47,7 +47,7 @@ export interface CommentsOutboxState {
   delivery: ReturnType<typeof createCommentsCore>["outbox"]["delivery"];
   retry: (id?: string) => Promise<void>;
   dismiss: (id: string) => Promise<boolean>;
-  edit: (id: string, body: string, mentions?: string[]) => Promise<boolean>;
+  edit: (id: string, body: string, mentions?: string[], mentionNames?: Record<string, string>) => Promise<boolean>;
 }
 
 type Core = ReturnType<typeof createCommentsCore>;

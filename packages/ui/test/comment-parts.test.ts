@@ -236,9 +236,10 @@ describe("composer mentions", () => {
     await field.trigger("keydown", { key: "Enter" });
     await flushPromises();
     expect(field.element).toHaveProperty("value", "@review-2 ");
+    await field.setValue("@review-2 and @River.");
     await field.trigger("keydown", { key: "Enter" });
     await flushPromises();
-    expect(wrapper.emitted("submit")).toEqual([[{ body: "@review-2", files: [], mentions: ["bot"] }]]);
+    expect(wrapper.emitted("submit")).toEqual([[{ body: "@review-2 and @River.", files: [], mentions: ["bot"], mentionNames: { bot: "review-2" } }]]);
   });
 
   it("finds people through the comments state when no users or people are given", async () => {

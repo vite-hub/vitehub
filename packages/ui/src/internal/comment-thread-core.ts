@@ -5,7 +5,7 @@
  * each keeps its own state.
  */
 import { isRecord } from "@vite-hub/internal/object";
-import { matchMentionNames, type CommentMessage, type CommentThread, type CommentUser } from "@vite-hub/comments/client";
+import { hasMention, matchMentionNames, type CommentMessage, type CommentThread, type CommentUser } from "@vite-hub/comments/client";
 import { displayName } from "../../registry/comments/person.ts";
 import type { CommentAttachmentUrl, CommentThreadMenuItem } from "../../registry/comments/types.ts";
 import { consumedPointerEvents, pathOf, shakeDirtyComposers, swallowNextClick } from "./comments-core.ts";
@@ -96,7 +96,9 @@ export function commentMentionedNames(message: CommentMessage, known: readonly C
 export function commentSavedMentions(message: CommentMessage, submit: { body: string; mentions: readonly string[]; mentionNames?: Record<string, string> }, names: readonly CommentMentionedName[]): string[] {
   if (submit.body === message.body && !submit.mentionNames) return [...new Set([...message.mentions, ...submit.mentions])];
   const labels = new Map(Object.entries(submit.mentionNames ?? {}));
+  const added = [...labels].filter(([id]) => !message.mentions.includes(id));
   for (const { id, name } of names) {
+    if (!submit.mentions.includes(id) && added.some(([, label]) => hasMention(`@${name}`, label))) continue;
     if (!labels.has(id)) labels.set(id, name);
   }
   const kept = matchMentionNames(submit.body, Array.from(labels, ([id, name]) => ({ id, names: [name] })));

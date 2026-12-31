@@ -221,7 +221,7 @@ export async function mentionedPeople(runtime: CommentsRuntime, reader: Comments
   return (await peopleOf(runtime, reader, gate).byIds(ids)).map(personOf)
 }
 
-async function checkMentions(runtime: CommentsRuntime, input: { body: string, previous?: CommentMessage, ids: readonly string[] | undefined, user: CommentsUser | null, thread?: CommentThread, subject?: CommentSubject, gate?: CommentsPolicyGate, console?: boolean }) {
+async function checkMentions(runtime: CommentsRuntime, input: { body: string, mentionNames?: Record<string, string> | undefined, previous?: CommentMessage, ids: readonly string[] | undefined, user: CommentsUser | null, thread?: CommentThread, subject?: CommentSubject, gate?: CommentsPolicyGate, console?: boolean }) {
   const unique = [...new Set(input.ids ?? [])]
   if (!unique.length) return { people: [], mentions: [] }
   if (unique.length > maximumMentions) throw fail(commentsErrorDiagnostics.COMMENTS_R0007({ message: `A message mentions at most ${maximumMentions} people.` }), 400)
@@ -238,7 +238,9 @@ async function checkMentions(runtime: CommentsRuntime, input: { body: string, pr
   const names = matchMentionNames(input.body, people.map(person => {
     const display = person.name ?? person.id
     const previous = input.previous?.mentions.includes(person.id) ? input.previous.mentionNames?.[person.id] ?? display : undefined
-    return { id: person.id, names: [previous, display, person.username] }
+    const allowed = [previous, display, person.username]
+    const chosen = input.mentionNames && Object.hasOwn(input.mentionNames, person.id) ? input.mentionNames[person.id] : undefined
+    return { id: person.id, names: chosen === undefined ? allowed : allowed.filter(name => name === chosen) }
   }))
   for (const person of people) {
     if (!names.has(person.id)) {
@@ -352,6 +354,7 @@ export interface CreateThreadInput {
   author: CommentUser
   actor?: CommentActor
   mentions?: readonly string[]
+  mentionNames?: Record<string, string>
   attachments?: readonly string[]
   metadata?: CommentMetadata
   context?: CommentContext
@@ -400,7 +403,7 @@ export async function createThread(runtime: CommentsRuntime, input: CreateThread
   const attachments = attachmentsOf(input.attachments)
   const body = cleanBody(runtime, { attachments, body: input.body, subject: input.subject, ...(metadata ? { metadata } : {}) })
   const user = options.user === undefined ? { ...input.author } : options.user
-  const { people: mentioned, ...recipients } = await checkMentions(runtime, { console: options.console, body, ids: input.mentions, subject: input.subject, user, ...(options.gate ? { gate: options.gate } : {}) })
+  const { people: mentioned, ...recipients } = await checkMentions(runtime, { console: options.console, body, ids: input.mentions, mentionNames: input.mentionNames, subject: input.subject, user, ...(options.gate ? { gate: options.gate } : {}) })
   const author = personOf(input.author)
   const threadId = newId("thread")
   const created = await runtime.store.createThread({
@@ -431,6 +434,7 @@ export interface ReplyInput {
   author: CommentUser
   actor?: CommentActor
   mentions?: readonly string[]
+  mentionNames?: Record<string, string>
   attachments?: readonly string[]
   /** A retry with the same key in the same thread gets the message of the first call. */
   requestId?: string
@@ -457,7 +461,7 @@ export async function replyToThread(runtime: CommentsRuntime, thread: CommentThr
   const attachments = attachmentsOf(input.attachments)
   const body = cleanBody(runtime, { attachments, body: input.body, subject: thread.subject, ...(thread.metadata ? { metadata: thread.metadata } : {}) })
   const user = options.user === undefined ? { ...input.author } : options.user
-  const { people: mentioned, ...recipients } = await checkMentions(runtime, { console: options.console, body, ids: input.mentions, thread, user, ...(options.gate ? { gate: options.gate } : {}) })
+  const { people: mentioned, ...recipients } = await checkMentions(runtime, { console: options.console, body, ids: input.mentions, mentionNames: input.mentionNames, thread, user, ...(options.gate ? { gate: options.gate } : {}) })
   const id = input.requestId === undefined ? newId("message") : await replyMessageId(thread.id, input.requestId)
   let next: CommentThread
   try {
@@ -489,11 +493,11 @@ export async function replyToThread(runtime: CommentsRuntime, thread: CommentThr
 }
 
 /** Changes the text of a message. The caller checked access and authorship. */
-export async function editMessage(runtime: CommentsRuntime, thread: CommentThread, messageId: string, input: { body: string, mentions?: readonly string[] }, options: WriteOptions & { user: CommentsUser | null }): Promise<CommentThread> {
+export async function editMessage(runtime: CommentsRuntime, thread: CommentThread, messageId: string, input: { body: string, mentions?: readonly string[], mentionNames?: Record<string, string> }, options: WriteOptions & { user: CommentsUser | null }): Promise<CommentThread> {
   const target = thread.messages.find(entry => entry.id === messageId)
   if (!target) throw fail(commentsErrorDiagnostics.COMMENTS_R0003({ messageId }), 404)
   const body = cleanBody(runtime, { attachments: target.attachments, body: input.body, subject: thread.subject, ...(thread.metadata ? { metadata: thread.metadata } : {}) })
-  const { people: mentioned, ...recipients } = await checkMentions(runtime, { console: options.console, body, ids: input.mentions, previous: target, thread, user: options.user, ...(options.gate ? { gate: options.gate } : {}) })
+  const { people: mentioned, ...recipients } = await checkMentions(runtime, { console: options.console, body, ids: input.mentions, mentionNames: input.mentionNames, previous: target, thread, user: options.user, ...(options.gate ? { gate: options.gate } : {}) })
   const next = await runtime.store.editMessage(thread.id, target.id, { body, ...recipients, now: Date.now() })
   const fresh = mentioned.filter(person => !target.mentions.includes(person.id))
   await announce(runtime, next, next.messages.find(entry => entry.id === target.id), mentioned, fresh, { comment: false, ...(options.waitUntil ? { waitUntil: options.waitUntil } : {}) })

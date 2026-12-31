@@ -132,6 +132,12 @@ describe("mentions", () => {
     expect(commentMentionedNames(message({ mentions: ["ben"] }), [ben, { id: "ben", name: "Benito" }])).toEqual([{ id: "ben", name: "Benito" }]);
   });
 
+  it("keeps a newly selected shorter name when an edit replaces the recipient", () => {
+    const original = message({ body: "@Ana Ruiz", mentions: ["long"] });
+    const edit = { body: "@Ana Ruiz", mentions: ["short"], mentionNames: { short: "Ana" } };
+    expect(commentSavedMentions(original, edit, [{ id: "long", name: "Ana Ruiz" }])).toEqual(["short"]);
+  });
+
   it("checks a submitted prefix against a longer stored name missing from the directory", () => {
     const original = message({ body: "@Ana @Ana Ruiz", mentions: ["short", "long"] });
     const edit = { body: "@Ana Ruiz", mentions: ["short"], mentionNames: { short: "Ana" } };

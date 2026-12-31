@@ -300,7 +300,7 @@ export function createCommentsClient(options: CommentsClientOptions = {}): Comme
     },
     edit: async (input) => {
       if (outbox?.owns(input.threadId, input.messageId)) {
-        if (!await outbox.edit(input.messageId, input.body, input.mentions)) throw commentsClientDiagnostics.COMMENTS_OUTBOX_SENDING()
+        if (!await outbox.edit(input.messageId, input.body, input.mentions, input.mentionNames)) throw commentsClientDiagnostics.COMMENTS_OUTBOX_SENDING()
         // SAFETY: the outbox keeps a reply only for a thread that the client shows, and `owns` found the entry.
         return shown(input.threadId)!
       }

@@ -443,8 +443,8 @@ export function createCommentComposerCore(host: CommentComposerHost) {
     const names = matchedNames(payload.text);
     const mentions = host.mentions().filter((id) => names.has(id));
     const changes = [...names].filter(([id]) => selected.has(id));
-    const edit = host.variant() === "edit" && changes.length ? { mentionNames: Object.fromEntries(changes) } : {};
-    host.submit({ body: payload.text, files: sent, mentions, ...edit });
+    const labels = changes.length && (host.variant() === "edit" || changes.some(([id]) => selected.get(id)?.username)) ? { mentionNames: Object.fromEntries(changes) } : {};
+    host.submit({ body: payload.text, files: sent, mentions, ...labels });
   }
 
   function keydown(event: KeyboardEvent) {

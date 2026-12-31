@@ -88,8 +88,8 @@ const createBody = v.object({
   anchor: v.optional(commentAnchorSchema),
   context: v.optional(contextSchema),
 })
-const replyBody = v.object({ body: commentInputSchemas.reply.entries.body, mentions: commentInputSchemas.reply.entries.mentions, attachments: commentInputSchemas.reply.entries.attachments, requestId: commentInputSchemas.reply.entries.requestId })
-const editBody = v.object({ body: commentInputSchemas.edit.entries.body, mentions: commentInputSchemas.edit.entries.mentions })
+const replyBody = v.object({ body: commentInputSchemas.reply.entries.body, mentions: commentInputSchemas.reply.entries.mentions, mentionNames: commentInputSchemas.reply.entries.mentionNames, attachments: commentInputSchemas.reply.entries.attachments, requestId: commentInputSchemas.reply.entries.requestId })
+const editBody = v.object({ body: commentInputSchemas.edit.entries.body, mentions: commentInputSchemas.edit.entries.mentions, mentionNames: commentInputSchemas.edit.entries.mentionNames })
 
 function describeIssue(issues: readonly v.BaseIssue<unknown>[]): string {
   const issue = issues[0]

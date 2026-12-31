@@ -99,7 +99,7 @@ export const CommentReply = defineComponent({
     /** Gives the URL of an attachment key. With it, image attachments show as thumbnails. */
     attachmentUrl: { type: Function as PropType<CommentAttachmentUrl> },
     /** Saves an edit. Gets `(messageId, body, mentions)`. */
-    onEdit: { type: Function as PropType<(messageId: string, body: string, mentions: string[]) => Done> },
+    onEdit: { type: Function as PropType<(messageId: string, body: string, mentions: string[], mentionNames?: Record<string, string>) => Done> },
     /** Deletes the message. Gets `(messageId)`. */
     onDelete: { type: Function as PropType<(messageId: string) => Done> },
   },
@@ -145,7 +145,7 @@ export const CommentReply = defineComponent({
       const submitted = draft.value;
       const submittedMentions = mentions.value;
       const savedMentions = commentSavedMentions(props.message, submit, mentionedNames.value);
-      if (await run(() => props.onEdit?.(props.message.id, submit.body, savedMentions))
+      if (await run(() => props.onEdit?.(props.message.id, submit.body, savedMentions, ...(submit.mentionNames ? [submit.mentionNames] : [])))
         && draft.value === submitted && mentions.value === submittedMentions) editing.value = false;
     }
     const canEdit = () => props.editable && props.onEdit !== undefined;
@@ -305,9 +305,9 @@ export const CommentThread = defineComponent({
     files: { type: Array as PropType<File[]> },
     defaultFiles: { default: () => [], type: Array as PropType<File[]> },
     /** Sends a reply. Gets `(body, mentions, files)`. */
-    onReply: { type: Function as PropType<(body: string, mentions: string[], files: File[]) => Done> },
+    onReply: { type: Function as PropType<(body: string, mentions: string[], files: File[], mentionNames?: Record<string, string>) => Done> },
     /** Saves an edited message. Gets `(messageId, body, mentions)`. */
-    onEdit: { type: Function as PropType<(messageId: string, body: string, mentions: string[]) => Done> },
+    onEdit: { type: Function as PropType<(messageId: string, body: string, mentions: string[], mentionNames?: Record<string, string>) => Done> },
     /** Deletes a message. Gets `(messageId)`. Deleting the first message deletes the thread. */
     onDelete: { type: Function as PropType<(messageId: string) => Done> },
     /** Adds Copy link to More actions. */
@@ -363,7 +363,7 @@ export const CommentThread = defineComponent({
       const { onReply } = props;
       if (!onReply) return;
       const snapshot = commentReplySnapshot({ files: files.value, mentions: mentions.value, reply: reply.value });
-      await runReply(() => onReply(submit.body, [...submit.mentions], [...submit.files]), () => {
+      await runReply(() => onReply(submit.body, [...submit.mentions], [...submit.files], ...(submit.mentionNames ? [submit.mentionNames] : [])), () => {
         if (commentReplyUnchanged(snapshot, { files: files.value, mentions: mentions.value, reply: reply.value })) {
           reply.value = "";
           mentions.value = [];
