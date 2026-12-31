@@ -431,4 +431,50 @@ describe("Connections D1 batching, indexes, backoff, and bad-condition invariant
       contended.client.close()
     }
   })
+
+  it("reconciles OAuth refs in constant DB round trips instead of scanning connections one by one", async () => {
+    const metered = openMeteredSqlite()
+    try {
+      const store = createDatabaseConnectionStore({ db: metered.db, encryptionKeys, owner: "owner-1" })
+      const removal = store.removal!
+      const count = 20
+      for (let i = 0; i < count; i++) {
+        const name = `svc-${i}`
+        const clientKey = `connections-client/shared-${i % 4}`
+        await store.secrets.replace({
+          expectedRevision: null,
+          key: `connection/${name}`,
+          value: JSON.stringify({ accessToken: `tok-${i}`, client: { id: `cid-${i}`, key: clientKey } }),
+        })
+        await removal.retain(name, clientKey)
+        await removal.retain(name, `connections-server/host-${i % 3}`)
+      }
+      await removal.retain("ghost", "connections-client/shared-0")
+
+      metered.reset()
+      const result = await removal.reconcile("svc-0", Date.now(), async name => `connections-server/host-${Number(name.slice(4)) % 3}`)
+      expect(result).toEqual({ preserveDiscovery: false })
+      // Constant per-reconcile trips: refs + pending + batched tokens + batched retainMany + 1 stale ref delete (was 3*N+4 = 64).
+      expect(metered.stats().rtts).toBeLessThanOrEqual(6)
+
+      const remainingRefs = await metered.client.execute({
+        args: ["connections:owner-1"],
+        sql: "SELECT name, key FROM vitehub_connection_oauth_refs WHERE namespace = ? ORDER BY name, key",
+      })
+      expect(remainingRefs.rows.some(r => r.name === "ghost")).toBe(false)
+      expect(remainingRefs.rows.filter(r => r.name === "svc-1")).toHaveLength(2)
+
+      // Unreadable non-target secret preserves discovery without failing reconciliation.
+      await metered.client.execute({
+        args: ["connections:owner-1", "connection/svc-5"],
+        sql: "UPDATE vitehub_env_secrets SET payload = 'not-a-valid-sealed-payload' WHERE namespace = ? AND key = ?",
+      })
+      const freshStore = createDatabaseConnectionStore({ db: metered.db, encryptionKeys, owner: "owner-1" })
+      const degraded = await freshStore.removal!.reconcile("svc-0", Date.now(), async name => `connections-server/host-${Number(name.slice(4)) % 3}`)
+      expect(degraded).toEqual({ preserveDiscovery: true })
+    }
+    finally {
+      metered.client.close()
+    }
+  })
 })
