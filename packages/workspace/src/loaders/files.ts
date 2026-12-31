@@ -37,20 +37,15 @@ export function files(options: FilesLoaderOptions = {}): WorkspaceLoader {
         await prepareWorkspaceSource(source, sourceContext)
         ctx.signal?.throwIfAborted()
         const keys = await source.getKeys(sourceContext)
-        for (let offset = 0; offset < keys.length; offset += filesLoaderConcurrency) {
+        const batchSize = source.independentReads ? filesLoaderConcurrency : 1
+        for (let offset = 0; offset < keys.length; offset += batchSize) {
           ctx.signal?.throwIfAborted()
-          const chunk = keys.slice(offset, offset + filesLoaderConcurrency)
+          const chunk = keys.slice(offset, offset + batchSize)
           const rawItems = await mapWithLimit(chunk, filesLoaderConcurrency, async (key) => {
             ctx.signal?.throwIfAborted()
             return await source.getItem(key, sourceContext)
           })
-          const prepared: Array<{
-            content: WorkspaceContent
-            digest: string
-            item: WorkspaceSourceItem
-            metaKey: string
-            path: string
-          }> = []
+          const prepared: PreparedFile[] = []
           for (const rawItem of rawItems) {
             ctx.signal?.throwIfAborted()
             const rawPath = normalizeWorkspacePath(rawItem.path || rawItem.key)
@@ -64,50 +59,57 @@ export function files(options: FilesLoaderOptions = {}): WorkspaceLoader {
             const path = normalizeWorkspacePath(item.path || rawPath)
             const content = item.content ?? (typeof item.data === "undefined" ? "" : JSON.stringify(item.data, null, 2))
             const digest = ctx.generateDigest({ content, metadata: item.metadata, mediaType: item.mediaType })
-            prepared.push({
+            const entry = {
               content,
               digest,
               item,
               metaKey: `loader:files:${source.key}:${path}:digest`,
               path,
-            })
+            }
+            if (options.transform || batchSize === 1) await writeEntry(ctx, entry)
+            else prepared.push(entry)
           }
+          if (!prepared.length) continue
           const seenPaths = new Set<string>()
-          const uniqueEntries: Array<{ index: number, entry: typeof prepared[number] }> = []
-          for (let index = 0; index < prepared.length; index++) {
-            const entry = prepared[index]!
-            if (seenPaths.has(entry.path)) continue
+          const unchanged = await mapWithLimit(prepared, filesLoaderConcurrency, async (entry) => {
+            if (seenPaths.has(entry.path)) return undefined
             seenPaths.add(entry.path)
-            uniqueEntries.push({ index, entry })
-          }
-          const prefetchedUnchanged = new Map<number, boolean>()
-          await mapWithLimit(uniqueEntries, filesLoaderConcurrency, async ({ index, entry }) => {
-            ctx.signal?.throwIfAborted()
-            const previousDigest = await ctx.store.getMeta?.(entry.metaKey)
-            ctx.signal?.throwIfAborted()
-            const unchanged = previousDigest === entry.digest && Boolean(await ctx.store.stat(entry.path))
-            prefetchedUnchanged.set(index, unchanged)
+            return await isUnchanged(ctx, entry)
           })
-          for (let index = 0; index < prepared.length; index++) {
-            ctx.signal?.throwIfAborted()
-            const entry = prepared[index]!
-            const unchanged = prefetchedUnchanged.has(index)
-              ? prefetchedUnchanged.get(index)!
-              : await ctx.store.getMeta?.(entry.metaKey) === entry.digest && Boolean(await ctx.store.stat(entry.path))
-            ctx.signal?.throwIfAborted()
-            if (unchanged) continue
-
-            await ctx.store.writeFile(entry.path, {
-              path: entry.path,
-              content: entry.content,
-              mediaType: entry.item.mediaType,
-              metadata: entry.item.metadata,
-            })
-            ctx.signal?.throwIfAborted()
-            await ctx.store.setMeta?.(entry.metaKey, entry.digest)
+          for (const [index, entry] of prepared.entries()) {
+            await writeEntry(ctx, entry, unchanged[index])
           }
         }
       }
     },
   }
+}
+
+interface PreparedFile {
+  content: WorkspaceContent
+  digest: string
+  item: WorkspaceSourceItem
+  metaKey: string
+  path: string
+}
+
+async function isUnchanged(ctx: LoaderContext, entry: PreparedFile) {
+  ctx.signal?.throwIfAborted()
+  const previousDigest = await ctx.store.getMeta?.(entry.metaKey)
+  ctx.signal?.throwIfAborted()
+  return previousDigest === entry.digest && Boolean(await ctx.store.stat(entry.path))
+}
+
+async function writeEntry(ctx: LoaderContext, entry: PreparedFile, prefetched?: boolean) {
+  const unchanged = prefetched ?? await isUnchanged(ctx, entry)
+  ctx.signal?.throwIfAborted()
+  if (unchanged) return
+  await ctx.store.writeFile(entry.path, {
+    path: entry.path,
+    content: entry.content,
+    mediaType: entry.item.mediaType,
+    metadata: entry.item.metadata,
+  })
+  ctx.signal?.throwIfAborted()
+  await ctx.store.setMeta?.(entry.metaKey, entry.digest)
 }

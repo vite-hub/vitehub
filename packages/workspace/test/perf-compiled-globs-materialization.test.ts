@@ -160,6 +160,24 @@ describe("compiled glob and write rule matchers", () => {
 })
 
 describe("files() loader compiled globs and bounded concurrency", () => {
+  it("lets a build Source read files written for earlier keys", async () => {
+    const store = createMemoryWorkspaceStore()
+    await syncWorkspaceDefinition({
+      name: "dependent-files",
+      sources: {
+        docs: custom({
+          materialize: "build",
+          mount: "docs",
+          files: [
+            { path: "first.md", content: "first" },
+            { path: "second.md", content: ctx => ctx.workspaceFiles!.readFile("docs/first.md", { encoding: "utf8" }) },
+          ],
+        }),
+      },
+    }, store)
+    await expect(store.readFile("docs/second.md")).resolves.toMatchObject({ content: "first" })
+  })
+
   it("loads matching items with bounded concurrency, preserves transform order, and handles duplicate target paths", async () => {
     const store = createMemoryWorkspaceStore()
     const keys = Array.from({ length: 24 }, (_, i) => i % 6 === 0 ? `skip/file-${i}.md` : `docs/file-${String(i).padStart(2, "0")}.md`)
@@ -172,6 +190,9 @@ describe("files() loader compiled globs and bounded concurrency", () => {
       include: ["docs/**/*.md"],
       exclude: ["skip/**"],
       async transform(item) {
+        if (item.key === "docs/dup-b.md") {
+          await expect(store.readFile("docs/merged.md")).resolves.toMatchObject({ content: "from:docs/dup-a.md" })
+        }
         transformOrder.push(item.key)
         if (item.key === "docs/dup-a.md" || item.key === "docs/dup-b.md") {
           return { ...item, path: "docs/merged.md", content: `from:${item.key}` }
@@ -184,6 +205,7 @@ describe("files() loader compiled globs and bounded concurrency", () => {
       workspace: "loader-perf",
       rootDir: process.cwd(),
       sources: [{
+        independentReads: true,
         key: "docs",
         async getKeys() { return keys },
         async getItem(key) {

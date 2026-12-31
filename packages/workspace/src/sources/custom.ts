@@ -49,6 +49,7 @@ export function custom(source: WorkspaceSource | CustomWorkspaceSourceFiles): Wo
     },
     getItem,
     ...(files.every(file => typeof file.content !== "function") ? {
+      independentReads: true,
       async getItems(context: SourceContext) { return await Promise.all(files.map(file => getItem(file.path, context))) },
     } : {}),
   }

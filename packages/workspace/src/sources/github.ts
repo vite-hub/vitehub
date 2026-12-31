@@ -58,6 +58,7 @@ export function github(input: GitHubSourceInput): WorkspaceSource {
 
   const bound = withWorkspaceRuntimeOptions({
     ...baseSource,
+    independentReads: true,
     fingerprint: {
       ignore: resolvedOptions.ignore,
       include: resolvedOptions.include,
