@@ -197,6 +197,16 @@ describe("realtime Markdown editor", () => {
   })
 
   it("returns isolated documents across repeated calls", async () => {
+    const table = "| A | B |\n| --- | --- |\n| C | D |"
+    async function cellAttributes() {
+      const document = await realtimeMarkdownEditor.fromMarkdown(table)
+      return document.content?.[0]?.content?.[1]?.content?.[0]?.attrs
+    }
+    const attrs = await cellAttributes()
+    if (!attrs) throw new Error("Missing table cell attributes")
+    attrs.colspan = 2
+    expect(await cellAttributes()).toMatchObject({ colspan: 1 })
+
     const firstEmpty = await realtimeMarkdownEditor.fromMarkdown("")
     firstEmpty.content?.push({ type: "paragraph", content: [{ type: "text", text: "mutated" }] })
     expect(await realtimeMarkdownEditor.fromMarkdown("")).toEqual({ type: "doc", content: [{ type: "paragraph" }] })

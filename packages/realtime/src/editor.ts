@@ -90,7 +90,7 @@ export const realtimeMarkdownEditor: RealtimeEditor = defineRealtimeEditor({
     if (document.content?.length === 1 && document.content[0]?.type === "frontmatter") {
       document.content.push({ type: "paragraph", attrs: {} })
     }
-    return document
+    return structuredClone(document)
   },
   toMarkdown(document) {
     const { manager, schema } = getMarkdownCodec()
