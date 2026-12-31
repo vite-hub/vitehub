@@ -364,6 +364,7 @@ describe("auth event SQLite store", () => {
     }
     const store = createDatabaseAuthEventStore({ db: pgDb, retention: { maxAgeMs: 86400_000, maxRecords: 50 } })
     await store.append(event("pg-1", new Date().toISOString()))
+    expect(executed.some(query => query.includes("AFTER TRUNCATE ON vitehub_auth_events"))).toBe(true)
     expect(executed.filter(query => /^\s*DELETE\b/i.test(query))).toHaveLength(1)
 
     executed.length = 0
@@ -459,6 +460,17 @@ describe("auth event SQLite store", () => {
     const page2 = await smallCap.list({ limit: 2, cursor: page1.nextCursor })
     expect(page2.events.map(item => item.id)).toEqual(["e-105"])
     expect(page2.nextCursor).toBeUndefined()
+  })
+
+  it.each(["OFF", "ON"])("retains events after an ID replacement with recursive triggers %s", async (recursive) => {
+    const { db, sqlite } = database()
+    sqlite.exec(`PRAGMA recursive_triggers = ${recursive}`)
+    const store = createDatabaseAuthEventStore({ db, retention: { maxAgeMs: 86400_000, maxRecords: 2 } })
+    const time = new Date().toISOString()
+    for (const id of ["a", "b"]) await store.append(event(id, time))
+    sqlite.exec("UPDATE OR REPLACE vitehub_auth_events SET id = 'b' WHERE id = 'a'")
+    await store.append(event("c", time))
+    expect((await store.list()).events).toHaveLength(2)
   })
 
   it("keeps meta row count exact across raw SQL writes, duplicates, lowered caps, out-of-order timestamps, and concurrent init", async () => {
