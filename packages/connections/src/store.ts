@@ -4,13 +4,11 @@ import { createDatabaseEnvStore, envSqlRunner, envTableStatements } from "@vite-
 import type { EnvSqlBatchStatement, EnvStoreRotation } from "@vite-hub/env/database"
 import {
   aliasBatchedAuditRead,
-  envBridgeError,
   isLazySqlQuery,
   lookupSecretJoinRead,
-  sanitizeEnvBridgeError,
-  validateEnvOperation,
 } from "@vite-hub/env/internal/connections"
 import { importSealKey, sealKeyId, sealWithKey, unsealWithKey, type SealKey } from "@vite-hub/env/seal"
+import { mapWithLimit } from "@vite-hub/internal/concurrency"
 import { isRecord } from "@vite-hub/internal/object"
 import * as drizzle from "drizzle-orm"
 import * as v from "valibot"
@@ -20,9 +18,11 @@ import { resolveActivityRetention, type ResolvedActivityRetention } from "./inte
 import { oauthReferences } from "./internal/oauth-references.ts"
 import { ownerRemoval } from "./internal/owner-removal.ts"
 import { refuseClaim } from "./internal/refresh-takeover.ts"
-import { registerConnectedUse, type ConnectedUseInput, type ConnectedUseResult } from "./internal/store-fast-path.ts"
+import { createConnectedUse } from "./internal/store-connected-use.ts"
+import { registerApprovalSummaries, registerConnectedUse, type ConnectionApprovalSummary, type ConnectionApprovalSummaryPage } from "./internal/store-fast-path.ts"
+import { ROTATE_BATCH_MAX_BYTES, ROTATE_BATCH_MAX_STATEMENTS, ROTATE_CRYPTO_CONCURRENCY, rotateSealedTargets } from "./internal/store-rotation.ts"
 
-import type { EnvAccessStore, EnvActivity, EnvBridge, EnvSecretStore } from "@vite-hub/env/bridge"
+import type { EnvAccessStore, EnvBridge, EnvSecretStore } from "@vite-hub/env/bridge"
 import type { EnvStoreDatabase } from "@vite-hub/env/database"
 import { TOOL_APPROVAL_TTL_MS } from "./types.ts"
 import type { ConnectionActivityRetention, ConnectionApproval, ConnectionApprovalPage, ConnectionApprovalStatus } from "./types.ts"
@@ -99,9 +99,9 @@ export interface ConnectionStore {
     assertLease?: (name: string, owner: string, revision: string) => Promise<void>
     finishRevocation: (name: string, owner: string) => Promise<void>
     recoverRevocation: (name: string, now?: number) => Promise<void>
-    forget: (name: string, revision: string | null, keepRevoked: boolean, preserveDiscovery: boolean, leaseOwner?: string) => Promise<void>
+    forget: (name: string, revision: string | null, keepRevoked: boolean, preserveDiscovery: boolean, leaseOwner?: string, preserveShared?: boolean) => Promise<void>
     /** Remove everything except the credential record, which `forget()` emptied, and the lease of a request that did not settle. */
-    forgetUnresolved?: (name: string, revision: string | null, keepRevoked: boolean, preserveDiscovery: boolean) => Promise<void>
+    forgetUnresolved?: (name: string, revision: string | null, keepRevoked: boolean, preserveDiscovery: boolean, preserveShared?: boolean) => Promise<void>
   }
   /** Re-encrypt stored tokens with the current key. `createDatabaseConnectionStore()` provides it. */
   rotate?: () => Promise<EnvStoreRotation>
@@ -147,7 +147,7 @@ const authorizationRow = v.object({
   url: v.nullable(v.string()),
   verifier: v.string(),
 })
-const approvalRow = v.object({
+const approvalSummaryRow = v.object({
   action: identifier,
   actor: identifier,
   created_at: v.string(),
@@ -155,11 +155,14 @@ const approvalRow = v.object({
   decided_by: v.nullable(v.string()),
   error: v.nullable(v.string()),
   id: identifier,
-  input: v.string(),
   invocation_id: v.nullable(v.string()),
   name: identifier,
   status: v.picklist(["approved", "denied", "executed", "failed", "pending"]),
   trace_id: v.nullable(v.string()),
+})
+const approvalRow = v.object({
+  ...approvalSummaryRow.entries,
+  input: v.string(),
 })
 
 function parseJson(value: string): unknown {
@@ -260,6 +263,11 @@ export function createDatabaseConnectionStore(options: { activityRetention?: Con
         sql`CREATE INDEX IF NOT EXISTS ${table("approvals_status")} ON ${approvalTable} (${ownerColumn}status, sequence)`,
         sql`CREATE INDEX IF NOT EXISTS ${table("approvals_status_name")} ON ${approvalTable} (${ownerColumn}status, name, sequence)`,
         sql`CREATE INDEX IF NOT EXISTS ${table("approvals_name")} ON ${approvalTable} (${ownerColumn}name, sequence)`,
+        sql`CREATE INDEX IF NOT EXISTS ${table("approvals_pending_expires")} ON ${approvalTable} (${ownerColumn}execution_expires_at) WHERE status = 'pending' AND execution_expires_at IS NOT NULL`,
+        sql`CREATE INDEX IF NOT EXISTS ${table("approvals_finished_created")} ON ${approvalTable} (${ownerColumn}created_at) WHERE status IN ('executed', 'failed', 'denied')`,
+        sql`CREATE INDEX IF NOT EXISTS ${table("approvals_finished_sequence")} ON ${approvalTable} (${ownerColumn}sequence) WHERE status IN ('executed', 'failed', 'denied')`,
+        sql`CREATE INDEX IF NOT EXISTS ${table("approvals_legacy_fetch")} ON ${approvalTable} (${ownerColumn}created_at, id) WHERE status = 'pending' AND action = 'fetch' AND execution_expires_at IS NULL`,
+        sql`CREATE INDEX IF NOT EXISTS ${table("approvals_pending_actor")} ON ${approvalTable} (${ownerColumn}name, actor) WHERE status = 'pending'`,
         ...envTableStatements(db),
       ]
       if (retention === false) {
@@ -387,17 +395,25 @@ export function createDatabaseConnectionStore(options: { activityRetention?: Con
   const stateConflictUpdate = sql`ON CONFLICT (${ownerColumn}name) DO UPDATE SET status = excluded.status, account_id = excluded.account_id, account_email = excluded.account_email, scopes = excluded.scopes, connected_at = excluded.connected_at, refreshed_at = excluded.refreshed_at, updated_at = excluded.updated_at, chatgpt = excluded.chatgpt`
   const stateValues = (state: ConnectionState) => sql`${state.name}, ${state.status}, ${state.accountId ?? null}, ${state.accountEmail ?? null}, ${JSON.stringify(state.scopes)}, ${state.connectedAt ?? null}, ${state.refreshedAt ?? null}, ${state.updatedAt}, ${state.chatgpt ? JSON.stringify(state.chatgpt) : null}`
   const authorizationColumns = sql`state, name, actor, verifier, redirect_uri, expires_at, chatgpt, client, url`
-  function pruneApprovals(before: string) {
-    const expired = sql`status = 'pending' AND execution_expires_at <= ${before}`
-    if (!retention) return sql`DELETE FROM ${approvalTable} WHERE ${scope}${expired}`
+  function pruneApprovals(before: string, includeFinished: boolean): EnvSqlBatchStatement[] {
+    const statements: EnvSqlBatchStatement[] = [
+      { kind: "run", query: sql`DELETE FROM ${approvalTable} WHERE ${scope}status = 'pending' AND execution_expires_at IS NOT NULL AND execution_expires_at <= ${before}` },
+    ]
+    if (!includeFinished || !retention) return statements
     const finished = sql`status IN ('executed', 'failed', 'denied')`
     const cutoff = new Date(Date.parse(before) - retention.maxAgeMs).toISOString()
-    return sql`DELETE FROM ${approvalTable} WHERE ${scope}((${expired}) OR (${finished} AND (
-      created_at <= ${cutoff} OR sequence < (
-        SELECT sequence FROM ${approvalTable} WHERE ${scope}${finished} ORDER BY sequence DESC LIMIT 1 OFFSET ${retention.maxRecords - 1}
-      )
-    )))`
+    statements.push(
+      { kind: "run", query: sql`DELETE FROM ${approvalTable} WHERE ${scope}${finished} AND created_at <= ${cutoff}` },
+      {
+        kind: "run",
+        query: sql`DELETE FROM ${approvalTable} WHERE ${scope}${finished} AND sequence < (
+          SELECT sequence FROM ${approvalTable} WHERE ${scope}${finished} ORDER BY sequence DESC LIMIT 1 OFFSET ${retention.maxRecords - 1}
+        )`,
+      },
+    )
+    return statements
   }
+  const approvalSummaryColumns = sql`id, name, actor, action, status, trace_id, invocation_id, created_at, decided_at, decided_by, error`
   const approvalColumns = sql`id, name, actor, action, input, status, trace_id, invocation_id, created_at, decided_at, decided_by, error`
   const encoder = new TextEncoder()
   let keyring: Promise<{ id: string, key: SealKey }[]> | undefined
@@ -431,13 +447,12 @@ export function createDatabaseConnectionStore(options: { activityRetention?: Con
     return approvalWithInput(stored, parseJson(await unseal(approvalData(stored, stored.created_at), stored.input)))
   }
 
-  function approvalWithInput(stored: v.InferOutput<typeof approvalRow>, input: unknown): ConnectionApproval {
+  function approvalSummaryFromStored(stored: v.InferOutput<typeof approvalSummaryRow>): ConnectionApprovalSummary {
     return {
       action: stored.action,
       actor: stored.actor,
       createdAt: new Date(stored.created_at),
       id: stored.id,
-      input,
       name: stored.name,
       status: stored.status,
       ...(stored.decided_at ? { decidedAt: new Date(stored.decided_at) } : {}),
@@ -448,36 +463,43 @@ export function createDatabaseConnectionStore(options: { activityRetention?: Con
     }
   }
 
+  function approvalWithInput(stored: v.InferOutput<typeof approvalRow>, input: unknown): ConnectionApproval {
+    return { ...approvalSummaryFromStored(stored), input }
+  }
+
   async function rotate() {
     const counts = await envStore.rotate()
     const prefix = `v1:${(await keys())[0]!.id}:`
-    for (const kind of ["verifier", "input"]) {
-      const verifier = kind === "verifier"
-      const source = verifier ? authorizationTable : approvalTable
-      const columns = verifier ? authorizationColumns : approvalColumns
-      const idColumn = verifier ? sql`state` : sql`id`
-      const payload = sql.identifier(kind)
-      let cursor = ""
-      for (;;) {
-        const rows = await db.all(sql`SELECT ${columns} FROM ${source} WHERE ${scope}${idColumn} > ${cursor} ORDER BY ${idColumn} LIMIT 100`)
-        for (const row of rows) {
-          const stored = verifier ? v.parse(authorizationRow, row) : v.parse(approvalRow, row)
-          cursor = "state" in stored ? stored.state : stored.id
-          const value = "verifier" in stored ? stored.verifier : stored.input
-          if (value.startsWith(prefix)) {
-            counts.skipped++
-            continue
-          }
-          const data = "state" in stored ? authorizationData(stored) : approvalData(stored, stored.created_at)
-          const renewed = await seal(data, await unseal(data, value))
-          const updated = await db.all(sql`UPDATE ${source} SET ${payload} = ${renewed} WHERE ${scope}${idColumn} = ${cursor} AND ${payload} = ${value} RETURNING ${idColumn}`)
-          if (updated.length) counts.rotated++
-          else counts.skipped++
-        }
-        if (rows.length < 100) break
-      }
-    }
-    return counts
+    return await rotateSealedTargets({
+      counts,
+      db,
+      prefix,
+      scope,
+      seal,
+      targets: [
+        {
+          columns: authorizationColumns,
+          idColumn: sql`state`,
+          parse(row) {
+            const stored = v.parse(authorizationRow, row)
+            return { data: authorizationData(stored), id: stored.state, value: stored.verifier }
+          },
+          payloadColumn: sql.identifier("verifier"),
+          table: authorizationTable,
+        },
+        {
+          columns: approvalColumns,
+          idColumn: sql`id`,
+          parse(row) {
+            const stored = v.parse(approvalRow, row)
+            return { data: approvalData(stored, stored.created_at), id: stored.id, value: stored.input }
+          },
+          payloadColumn: sql.identifier("input"),
+          table: approvalTable,
+        },
+      ],
+      unseal,
+    })
   }
 
   const defaultSecretsRead: EnvSecretStore["read"] = withInit((key: string) => envStore.secrets.read(key))
@@ -489,117 +511,7 @@ export function createDatabaseConnectionStore(options: { activityRetention?: Con
   aliasBatchedAuditRead(envStore.secrets.read, envStore.access.append, secrets.read, access.append)
 
   const joinHelper = lookupSecretJoinRead(envStore.secrets.read)
-
-  async function connectedUse<T>(input: ConnectedUseInput<T>): Promise<ConnectedUseResult<T>> {
-    validateEnvOperation(input.operation)
-    if (!joinHelper || db.postgres) return { handled: false }
-    const driver = options.db
-    if ("execute" in driver) return { handled: false }
-    const batchFn: unknown = Reflect.get(driver, "batch")
-    if (typeof batchFn !== "function") return { handled: false }
-    await initialize()
-    const key = `connection/${input.name}`
-    const operationId = crypto.randomUUID()
-    const baseEvent = {
-      action: "use" as const,
-      actor: { id: input.actor.id, kind: input.actor.kind },
-      key,
-      operation: input.operation,
-      operationId,
-      ...(input.traceId ? { traceId: input.traceId } : {}),
-      ...(input.invocationId ? { invocationId: input.invocationId } : {}),
-    }
-    const makeEvent = (outcome: EnvActivity["outcome"], revision?: string): EnvActivity => ({
-      ...baseEvent,
-      id: crypto.randomUUID(),
-      outcome,
-      timestamp: new Date().toISOString(),
-      ...(revision ? { revision } : {}),
-    })
-    const started = makeEvent("started")
-    const joinRead = joinHelper.prepareJoinRead(key)
-    const selectQuery = sql`SELECT s.status AS status, e.key AS secret_key, e.revision AS revision, ${joinRead.payloadExpr} AS payload FROM ${stateTable} s LEFT JOIN vitehub_env_secrets e ON e.namespace = ${namespace} AND e.key = ${key} WHERE ${scope}s.name = ${input.name}`
-    const insertQuery = sql`INSERT INTO vitehub_env_activity (namespace, key, id, payload) SELECT ${namespace}, ${started.key}, ${started.id}, ${JSON.stringify(started)} WHERE EXISTS (SELECT 1 FROM ${stateTable} WHERE ${scope}name = ${input.name} AND status = 'connected')`
-    const selectStmt = driver.all(selectQuery)
-    let row: unknown
-    if (!isLazySqlQuery(selectStmt)) {
-      const rows = await selectStmt
-      row = Array.isArray(rows) ? rows[0] : undefined
-      const status = isRecord(row) ? row.status : undefined
-      if (status !== "connected") {
-        throw status === "reauth_required"
-          ? connectionsErrorDiagnostics.CONNECTIONS_NEEDS_RECONNECT({ apiKey: input.apiKey, connection: input.name })
-          : connectionsErrorDiagnostics.CONNECTIONS_NOT_CONNECTED({ apiKey: input.apiKey, connection: input.name })
-      }
-      try {
-        await db.run(sql`INSERT INTO vitehub_env_activity (namespace, key, id, payload) VALUES (${namespace}, ${started.key}, ${started.id}, ${JSON.stringify(started)})`)
-      }
-      catch {
-        throw envBridgeError("audit_failed")
-      }
-    }
-    else {
-      const insertStmt = driver.run(insertQuery)
-      if (!isLazySqlQuery(insertStmt)) {
-        const [selectSettled, insertSettled] = await Promise.allSettled([selectStmt, insertStmt])
-        if (insertSettled.status === "rejected") throw envBridgeError("audit_failed")
-        if (selectSettled.status === "rejected") throw selectSettled.reason
-        row = Array.isArray(selectSettled.value) ? selectSettled.value[0] : undefined
-      }
-      else {
-        let raw: unknown
-        try {
-          raw = await Reflect.apply(batchFn, driver, [[selectStmt, insertStmt]])
-        }
-        catch {
-          throw envBridgeError("audit_failed")
-        }
-        const first: unknown = Array.isArray(raw) ? raw[0] : undefined
-        row = Array.isArray(first) ? first[0] : undefined
-      }
-      const status = isRecord(row) ? row.status : undefined
-      if (status !== "connected") {
-        throw status === "reauth_required"
-          ? connectionsErrorDiagnostics.CONNECTIONS_NEEDS_RECONNECT({ apiKey: input.apiKey, connection: input.name })
-          : connectionsErrorDiagnostics.CONNECTIONS_NOT_CONNECTED({ apiKey: input.apiKey, connection: input.name })
-      }
-    }
-    const persistTerminal = async (outcome: "failed" | "succeeded", revision?: string) => {
-      try {
-        await access.append(makeEvent(outcome, revision))
-      }
-      catch {
-        throw envBridgeError("audit_failed")
-      }
-    }
-    let revision: string | undefined
-    let value: T
-    let callbackFailure: unknown
-    let hasCallbackFailure = false
-    try {
-      const record = isRecord(row) ? row : undefined
-      const secret = !record || record.secret_key === null || record.secret_key === undefined
-        ? await joinRead.decode(undefined)
-        : await joinRead.decode({ payload: record.payload, revision: record.revision })
-      if (!secret) throw envBridgeError("missing")
-      revision = secret.revision
-      try {
-        value = await input.run(secret)
-      }
-      catch (error) {
-        callbackFailure = error
-        hasCallbackFailure = true
-        throw error
-      }
-    }
-    catch (error) {
-      await persistTerminal("failed", revision)
-      if (hasCallbackFailure) throw callbackFailure
-      throw sanitizeEnvBridgeError(error)
-    }
-    await persistTerminal("succeeded", revision)
-    return { handled: true, value }
-  }
+  const connectedUse = createConnectedUse({ access, db, driver: options.db, initialize, joinHelper, namespace, scope, stateTable })
 
   const { prepareReferences, removeStale, retain, retainMany } = oauthReferences(db, namespace, initialize)
   async function assertAtomicRemoval() {
@@ -633,34 +545,94 @@ export function createDatabaseConnectionStore(options: { activityRetention?: Con
   async function pruneLegacy(before: string, legacyTool?: LegacyToolMatcher) {
     const cutoff = new Date(Date.parse(before) - TOOL_APPROVAL_TTL_MS).toISOString()
     const legacy = sql`${scope}status = 'pending' AND action = 'fetch' AND execution_expires_at IS NULL AND created_at <= ${cutoff}`
-    let after = ""
+    let cursor: { createdAt: string, id: string } | undefined
     for (;;) {
-      const rows = await db.all(sql`SELECT ${approvalColumns} FROM ${approvalTable} WHERE ${legacy} AND id > ${after} ORDER BY id LIMIT 100`)
-      for (const row of rows) {
-        const stored = v.parse(approvalRow, row)
-        after = stored.id
+      const rows = await db.all(cursor
+        ? sql`SELECT ${approvalColumns} FROM ${approvalTable} WHERE ${legacy} AND (created_at > ${cursor.createdAt} OR (created_at = ${cursor.createdAt} AND id > ${cursor.id})) ORDER BY created_at, id LIMIT 100`
+        : sql`SELECT ${approvalColumns} FROM ${approvalTable} WHERE ${legacy} ORDER BY created_at, id LIMIT 100`)
+      if (!rows.length) break
+      const parsed = rows.map(row => v.parse(approvalRow, row))
+      const last = parsed.at(-1)!
+      cursor = { createdAt: last.created_at, id: last.id }
+      const classified = await mapWithLimit(parsed, ROTATE_CRYPTO_CONCURRENCY, async (stored) => {
         const approval = await toApproval(stored).catch(() => undefined)
-        if (!approval) continue
+        if (!approval) return undefined
         const input = approval.input
-        if (!isRecord(input) || input.kind !== "fetch") continue
+        if (!isRecord(input) || input.kind !== "fetch") return undefined
         const tool = typeof input.tool === "string" || await legacyTool?.(approval)
-        if (tool) {
-          await db.run(sql`DELETE FROM ${approvalTable} WHERE ${legacy} AND id = ${stored.id} AND input = ${stored.input}`)
+        if (tool) return { id: stored.id, input: stored.input, kind: "delete" as const }
+        if (tool === false) return { id: stored.id, input: stored.input, kind: "mark" as const }
+        return undefined
+      })
+      if (db.postgres) {
+        const flushPostgres = async (kind: "delete" | "mark", items: Array<{ id: string, input: string }>) => {
+          let chunk: Array<{ id: string, input: string }> = []
+          let chunkBytes = 0
+          const run = async () => {
+            if (!chunk.length) return
+            const payload = JSON.stringify(chunk)
+            if (kind === "delete") {
+              await db.run(sql`DELETE FROM ${approvalTable} AS target USING jsonb_to_recordset(${payload}::jsonb) AS v(id TEXT, input TEXT) WHERE ${scope}target.status = 'pending' AND target.action = 'fetch' AND target.execution_expires_at IS NULL AND target.created_at <= ${cutoff} AND target.id = v.id AND target.input = v.input`)
+            }
+            else {
+              await db.run(sql`UPDATE ${approvalTable} AS target SET execution_expires_at = ${noPendingDeadline} FROM jsonb_to_recordset(${payload}::jsonb) AS v(id TEXT, input TEXT) WHERE ${scope}target.status = 'pending' AND target.action = 'fetch' AND target.execution_expires_at IS NULL AND target.created_at <= ${cutoff} AND target.id = v.id AND target.input = v.input`)
+            }
+            chunk = []
+            chunkBytes = 0
+          }
+          for (const item of items) {
+            const bytes = item.id.length + item.input.length
+            if (chunk.length > 0 && chunkBytes + bytes > ROTATE_BATCH_MAX_BYTES) await run()
+            chunk.push(item)
+            chunkBytes += bytes
+          }
+          await run()
         }
-        else if (tool === false) {
-          await db.run(sql`UPDATE ${approvalTable} SET execution_expires_at = ${noPendingDeadline} WHERE ${legacy} AND id = ${stored.id} AND input = ${stored.input}`)
+        const toDelete: Array<{ id: string, input: string }> = []
+        const toMark: Array<{ id: string, input: string }> = []
+        for (const item of classified) {
+          if (item?.kind === "delete") toDelete.push({ id: item.id, input: item.input })
+          else if (item?.kind === "mark") toMark.push({ id: item.id, input: item.input })
         }
+        await flushPostgres("delete", toDelete)
+        await flushPostgres("mark", toMark)
+      }
+      else {
+        let statements: EnvSqlBatchStatement[] = []
+        let batchBytes = 0
+        const flush = async () => {
+          if (!statements.length) return
+          await db.batch(statements)
+          statements = []
+          batchBytes = 0
+        }
+        for (const item of classified) {
+          if (!item) continue
+          const bytes = item.id.length + item.input.length
+          if (statements.length >= ROTATE_BATCH_MAX_STATEMENTS || (statements.length > 0 && batchBytes + bytes > ROTATE_BATCH_MAX_BYTES)) {
+            await flush()
+          }
+          statements.push({
+            kind: "run",
+            query: item.kind === "delete"
+              ? sql`DELETE FROM ${approvalTable} WHERE ${legacy} AND id = ${item.id} AND input = ${item.input}`
+              : sql`UPDATE ${approvalTable} SET execution_expires_at = ${noPendingDeadline} WHERE ${legacy} AND id = ${item.id} AND input = ${item.input}`,
+          })
+          batchBytes += bytes
+        }
+        await flush()
       }
       if (rows.length < 100) break
     }
   }
 
-  async function removeStored({ keepRevoked, keepSecret, leaseOwner, name, preserveDiscovery, revision }: {
+  async function removeStored({ keepRevoked, keepSecret, leaseOwner, name, preserveDiscovery, preserveShared, revision }: {
     keepRevoked: boolean
     keepSecret?: boolean
     leaseOwner?: string
     name: string
     preserveDiscovery: boolean
+    preserveShared?: boolean
     revision: string | null
   }) {
     await assertAtomicRemoval()
@@ -680,7 +652,9 @@ export function createDatabaseConnectionStore(options: { activityRetention?: Con
     const decisions = sql`DELETE FROM ${approvalTable} WHERE ${scope}name = ${name} AND ${current}`
     const lease = sql`DELETE FROM ${leaseTable} WHERE ${held} AND ${matches} RETURNING name`
     const references = sql`DELETE FROM vitehub_connection_oauth_refs WHERE ${owned} AND ${current}`
-    const remove = sql`DELETE FROM vitehub_env_secrets WHERE namespace = ${namespace} AND ${current} AND (
+    const remove = preserveShared
+      ? sql`DELETE FROM vitehub_env_secrets WHERE namespace = ${namespace} AND ${current} AND ${keepSecret ? sql`1 = 0` : sql`key = ${key}`}`
+      : sql`DELETE FROM vitehub_env_secrets WHERE namespace = ${namespace} AND ${current} AND (
       ${keepSecret ? sql`` : sql`key = ${key} OR `}(
         (key LIKE 'connections-client/%' OR (${preserveDiscovery ? 1 : 0} = 0 AND key LIKE 'connections-server/%'))
         AND key NOT IN (SELECT key FROM vitehub_connection_oauth_refs WHERE namespace = ${namespace} AND name <> ${name})
@@ -747,21 +721,28 @@ export function createDatabaseConnectionStore(options: { activityRetention?: Con
         const tokens = useBatchedRead
           ? await db.all(sql`SELECT key, payload, revision FROM vitehub_env_secrets WHERE namespace = ${namespace} AND key LIKE 'connection/%'`)
           : await db.all(sql`SELECT key FROM vitehub_env_secrets WHERE namespace = ${namespace} AND key LIKE 'connection/%'`)
-        for (const row of tokens) {
-          const { key, payload, revision } = useBatchedRead
-            ? v.parse(v.object({ key: identifier, payload: v.unknown(), revision: v.unknown() }), row)
-            : { ...v.parse(v.object({ key: identifier }), row), payload: undefined, revision: undefined }
-          const token = await (useBatchedRead ? joinHelper.prepareJoinRead(key).decode({ payload, revision }) : secrets.read(key)).catch((error: unknown) => {
-            if (key === `connection/${target}`) throw error
-            return null
-          })
-          if (token === null) {
+        const parsedTokens = tokens.map(row => useBatchedRead
+          ? v.parse(v.object({ key: identifier, payload: v.unknown(), revision: v.unknown() }), row)
+          : { ...v.parse(v.object({ key: identifier }), row), payload: undefined, revision: undefined })
+        const decodedTokens = await mapWithLimit(parsedTokens, ROTATE_CRYPTO_CONCURRENCY, async ({ key, payload, revision }) => {
+          try {
+            const token = await (useBatchedRead ? joinHelper.prepareJoinRead(key).decode({ payload, revision }) : secrets.read(key))
+            return { key, kind: "ok" as const, token }
+          }
+          catch (error) {
+            if (key === `connection/${target}`) return { error, kind: "target-error" as const }
+            return { kind: "degraded" as const }
+          }
+        })
+        for (const entry of decodedTokens) {
+          if (entry.kind === "target-error") throw entry.error
+          if (entry.kind === "degraded") {
             await retainMany(toRetain)
             return { preserveDiscovery: true }
           }
-          if (!token) continue
-          const value = v.safeParse(v.pipe(v.string(), v.parseJson(), v.object({ accessToken: v.string(), client: v.optional(authorizationClientSchema) })), token.value)
-          if (value.success) await restore(key.slice("connection/".length), value.output.client)
+          if (!entry.token) continue
+          const value = v.safeParse(v.pipe(v.string(), v.parseJson(), v.object({ accessToken: v.string(), client: v.optional(authorizationClientSchema) })), entry.token.value)
+          if (value.success) await restore(entry.key.slice("connection/".length), value.output.client)
         }
         await retainMany(toRetain)
         const stale: Array<{ name: string, key: string, revision: string }> = []
@@ -798,8 +779,8 @@ export function createDatabaseConnectionStore(options: { activityRetention?: Con
         const revoked = await envStore.revisionCondition(key, token.revision)
         await db.run(sql`DELETE FROM ${leaseTable} WHERE ${scope}name = ${name} AND owner = ${owner} AND (revision <> ${token.revision} OR ((owner LIKE 'disconnect:%' OR owner LIKE 'finished:disconnect:%') AND expires_at <= ${now})) AND ${revoked}`)
       },
-      forget: (name, revision, keepRevoked, preserveDiscovery, leaseOwner) => removeStored({ keepRevoked, leaseOwner, name, preserveDiscovery, revision }),
-      forgetUnresolved: (name, revision, keepRevoked, preserveDiscovery) => removeStored({ keepRevoked, keepSecret: true, name, preserveDiscovery, revision }),
+      forget: (name, revision, keepRevoked, preserveDiscovery, leaseOwner, preserveShared) => removeStored({ keepRevoked, leaseOwner, name, preserveDiscovery, preserveShared, revision }),
+      forgetUnresolved: (name, revision, keepRevoked, preserveDiscovery, preserveShared) => removeStored({ keepRevoked, keepSecret: true, name, preserveDiscovery, preserveShared, revision }),
     },
     refreshLeases: {
       async claim(input) {
@@ -898,7 +879,7 @@ export function createDatabaseConnectionStore(options: { activityRetention?: Con
         await pruneLegacy(before, legacyTool)
         await db.batch([
           { kind: "run", query: sql`UPDATE ${approvalTable} SET status = 'failed', error = 'CONNECTIONS_EXECUTION_UNKNOWN' WHERE ${scope}status = 'approved' AND (execution_expires_at <= ${before} OR (execution_expires_at IS NULL AND (decided_at IS NULL OR decided_at <= ${new Date(Date.parse(before) - 5 * 60_000).toISOString()})))` },
-          { kind: "run", query: pruneApprovals(before) },
+          ...pruneApprovals(before, true),
         ])
       },
       async renew(id, expiresAt) {
@@ -915,10 +896,11 @@ export function createDatabaseConnectionStore(options: { activityRetention?: Con
         const expiresAt = isRecord(approval.input) && approval.input.kind === "fetch" && typeof approval.input.tool === "string"
           ? new Date(approval.createdAt.getTime() + TOOL_APPROVAL_TTL_MS).toISOString()
           : legacyTool && approval.action === "fetch" && approval.status === "pending" ? noPendingDeadline : null
-        const [, created] = await db.batch([
-          { kind: "run", query: pruneApprovals(createdAt) },
+        const results = await db.batch([
+          ...pruneApprovals(createdAt, approval.status !== "pending"),
           { kind: "all", query: sql`INSERT INTO ${approvalTable} (${ownerColumn}id, name, actor, action, input, status, trace_id, invocation_id, created_at, execution_expires_at) SELECT ${ownerValue}${approval.id}, ${approval.name}, ${approval.actor}, ${approval.action}, ${await seal(approvalData(approval, createdAt), JSON.stringify(approval.input ?? null))}, ${approval.status}, ${approval.traceId ?? null}, ${approval.invocationId ?? null}, ${createdAt}, ${expiresAt} WHERE (SELECT COUNT(*) FROM ${approvalTable} WHERE ${scope}status = 'pending' AND name = ${approval.name} AND actor = ${approval.actor}) < ${WAITING_APPROVALS_LIMIT} RETURNING id` },
         ])
+        const created = results.at(-1)
         if (!created?.length) throw connectionsErrorDiagnostics.CONNECTIONS_DENIED({ action: approval.action, actor: approval.actor, connection: approval.name, waiting: WAITING_APPROVALS_LIMIT })
       },
       async get(id) {
@@ -984,6 +966,14 @@ export function createDatabaseConnectionStore(options: { activityRetention?: Con
       },
     },
   }
+  async function listApprovalSummaries({ before, name, status }: { before?: string, name?: string, status?: ConnectionApprovalStatus }): Promise<ConnectionApprovalSummaryPage> {
+    await initialize()
+    const rows = await db.all(sql`SELECT ${approvalSummaryColumns} FROM ${approvalTable} WHERE ${scope}1 = 1 ${name ? sql`AND name = ${name}` : sql``} ${status ? sql`AND status = ${status}` : sql``} ${before ? sql`AND sequence < (SELECT sequence FROM ${approvalTable} WHERE ${scope}id = ${before})` : sql``} ORDER BY sequence DESC LIMIT 101`)
+    const approvals = rows.slice(0, 100).map(row => approvalSummaryFromStored(v.parse(approvalSummaryRow, row)))
+    const nextCursor = rows.length > 100 ? approvals.at(-1)?.id : undefined
+    return nextCursor ? { approvals, nextCursor } : { approvals }
+  }
+  registerApprovalSummaries(store, { list: store.approvals.list, run: listApprovalSummaries })
   registerConnectedUse(store, {
     accessAppend: store.access.append,
     bridgeUse: store.bridge.use,
