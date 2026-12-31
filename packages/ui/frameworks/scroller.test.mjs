@@ -147,7 +147,12 @@ for (const [name, url] of cases) {
         const node = document.querySelector('[data-slot="message-scroller-viewport"]')
         const start = { height: node.scrollHeight, top: node.scrollTop }
         window.scroller.prepend(5)
-        for (let index = 0; index < 30 && node.scrollHeight === start.height; index += 1) await new Promise(resolve => requestAnimationFrame(resolve))
+        const painted = () => new Promise(resolve => requestAnimationFrame(() => {
+          const channel = new MessageChannel()
+          channel.port1.onmessage = resolve
+          channel.port2.postMessage(null)
+        }))
+        for (let index = 0; index < 30 && node.scrollHeight === start.height; index += 1) await painted()
         return { height: node.scrollHeight - start.height, top: node.scrollTop - start.top }
       })
       assert.ok(grown.height > 400, `turn ${turn}: the older messages did not render`)
@@ -221,6 +226,7 @@ for (const [name, url] of cases) {
     const painted = await page.evaluate(async () => {
       const node = document.querySelector('[data-slot="message-scroller-viewport"]')
       const samples = []
+      const start = node.scrollHeight
       let running = true
       const afterPaint = () => new Promise(resolve => requestAnimationFrame(() => {
         const channel = new MessageChannel()
@@ -239,13 +245,13 @@ for (const [name, url] of cases) {
       await new Promise(resolve => setTimeout(resolve, 600))
       running = false
       await run
-      return samples
+      return { samples, start }
     })
     await assertTallMessage(page)
-    const offsets = painted.map(sample => Math.round(sample.offset * 10) / 10)
+    const offsets = painted.samples.map(sample => Math.round(sample.offset * 10) / 10)
     console.log(`${name}: message offset per painted frame with older messages rendering late: ${offsets.filter((value, index) => value !== offsets[index - 1]).join(" -> ")}`)
-    assert.ok(painted.length > 3, "the message was never painted")
-    assert.ok(painted.at(-1).height > painted[0].height, "the older messages did not grow after the first frame")
+    assert.ok(painted.samples.length > 3, "the message was never painted")
+    assert.ok(painted.samples.at(-1).height > painted.start + 1000, "the older messages did not render")
     assert.ok(offsets.every(value => value >= 0 && value <= 65), `the message was painted at ${offsets.join(", ")}px`)
     assert.ok(Math.max(...offsets) - Math.min(...offsets) <= 1, `the message moved: ${offsets.join(", ")}px`)
     assert.deepEqual(errors, [])
