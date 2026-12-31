@@ -138,3 +138,77 @@ it("includes recorded prices in unnamed OTLP session summaries", async () => {
   const result = await listConsoleInvocations({})
   expect(result.invocations).toMatchObject([{ usage: { cost: { usd: "0.25" }, totalTokens: 42 } }])
 })
+
+it("shares empty queue slots between running and completed invocations", async () => {
+  const store = createMemoryAgentInvocationStore()
+  const timestamp = new Date().toISOString()
+  for (const status of ["running", "completed"] as const) {
+    for (let index = 0; index < 6; index++) {
+      const id = `${status}-${index}`
+      await store.create({ createdAt: timestamp, id, observations: [], status, traceId: id, updatedAt: timestamp })
+    }
+  }
+  getConsoleInvocations.mockReturnValue(defineAgentInvocations({ store }))
+  const result = await listConsoleInvocations({ limit: 6 })
+  expect(result.invocations.filter(item => item.status === "running")).toHaveLength(3)
+  expect(result.invocations.filter(item => item.status === "completed")).toHaveLength(3)
+})
+
+it("queries initial lifecycle groups concurrently while deduplicating transitioning invocations", async () => {
+  const store = createMemoryAgentInvocationStore()
+  const timestamp = "2026-12-30T12:00:00.000Z"
+  for (const [id, status] of [
+    ["queued-1", "pending"],
+    ["working-1", "running"],
+    ["done-1", "completed"],
+  ] as const) {
+    store.create({
+      createdAt: timestamp,
+      id,
+      observations: [],
+      status,
+      traceId: `trace-${id}`,
+      updatedAt: timestamp,
+    })
+  }
+  const baseList = store.list.bind(store)
+  let inFlight = 0
+  let maxInFlight = 0
+  const transitioning = {
+    createdAt: timestamp,
+    cursor: "99",
+    id: "transitioning-1",
+    status: "pending" as const,
+    traceId: "trace-transitioning-1",
+    updatedAt: timestamp,
+    usageIncomplete: false,
+  }
+  const concurrentStore = {
+    ...store,
+    async list(options?: Parameters<typeof store.list>[0]) {
+      inFlight++
+      if (inFlight > maxInFlight) maxInFlight = inFlight
+      await new Promise(resolve => setTimeout(resolve, 10))
+      try {
+        const page = await baseList(options)
+        if (Array.isArray(options?.status) && options.status.includes("pending")) {
+          return { ...page, invocations: [transitioning, ...page.invocations] }
+        }
+        if (Array.isArray(options?.status) && options.status.includes("completed")) {
+          return { ...page, invocations: [{ ...transitioning, status: "completed" as const }, ...page.invocations] }
+        }
+        return page
+      }
+      finally { inFlight-- }
+    },
+  }
+  getConsoleInvocations.mockReturnValue(defineAgentInvocations({ store: concurrentStore }))
+  const result = await listConsoleInvocations({ limit: 50 })
+  expect(maxInFlight).toBe(3)
+  expect(result.invocations.map(item => [item.id, item.status])).toEqual([
+    ["working-1", "running"],
+    ["queued-1", "pending"],
+    ["transitioning-1", "completed"],
+    ["done-1", "completed"],
+  ])
+})
