@@ -15,6 +15,14 @@ import { defineCollectionHandler } from "../src/server.ts"
 import { github } from "../src/sources/github/index.ts"
 import { tempRoot } from "./support/temp-root.ts"
 
+function createGate() {
+  let resolve!: () => void
+  const promise = new Promise<void>((done) => {
+    resolve = done
+  })
+  return { promise, resolve }
+}
+
 describe("10WH r8 source optimizations", () => {
   describe("drizzle row-value keyset seek", () => {
     function createSqliteFixture() {
@@ -225,8 +233,8 @@ describe("10WH r8 source optimizations", () => {
 
     it("binds a cursor to the input before asynchronous schema validation", async () => {
       const rows = [{ id: 1 }, { id: 2 }]
-      const started = Promise.withResolvers<void>()
-      const resume = Promise.withResolvers<void>()
+      const started = createGate()
+      const resume = createGate()
       const schema = v.pipeAsync(v.object({ id: v.number() }), v.transformAsync(async (row) => {
         started.resolve()
         await resume.promise
@@ -379,7 +387,7 @@ describe("10WH r8 source optimizations", () => {
       const ctx = { rootDir }
       const last = (await source.getKeys(ctx)).at(-1)!
       await writeFile(join(outside, last.split("/").at(-1)!), "private")
-      const ready = Promise.withResolvers<void>()
+      const ready = createGate()
       let completed = 0
       const wrapped = {
         ...source,
