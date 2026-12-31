@@ -60,21 +60,21 @@ export async function migrateComments(db: object): Promise<void> {
 export type CommentsSchemaOwner = "comments" | "app"
 
 /**
- * A function that the store awaits before each query: it prepares or checks the tables once per process. A failure
- * is not kept, so the next query tries again, and a Database that a migration fixed works without a restart.
+ * A function that the store awaits before each query: it prepares or checks the tables until one call succeeds, then
+ * does nothing. A failure is not kept, so the next query tries again, and a Database that a migration fixed works
+ * without a restart. Calls do not share a pending promise: a Cloudflare Worker never settles the promise of a request
+ * that ended, so each call that starts before the first success does its own work.
  */
 export function commentsSchemaGate(db: object, owner: CommentsSchemaOwner, options: CommentsMigrationOptions = {}): () => Promise<void> {
-  let ready: Promise<void> | undefined
+  let ready = false
   async function prepare(): Promise<void> {
     if (owner === "comments") return migrateComments(db)
     // SAFETY: Drizzle databases of every supported driver have these methods; `postgres` picks the ones it calls.
     if (!await hasCommentTables(db as MigrationDatabase, options.dialect === "postgresql", options.table)) throw Object.assign(commentsErrorDiagnostics.COMMENTS_R0019(), { status: 503 })
   }
-  return () => {
-    ready ??= prepare().catch((error: unknown) => {
-      ready = undefined
-      throw error
-    })
-    return ready
+  return async () => {
+    if (ready) return
+    await prepare()
+    ready = true
   }
 }
