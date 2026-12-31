@@ -110,6 +110,24 @@ function conflictingIndices(entries: Array<{ index: number, path: string }>, inc
   return conflicts
 }
 
+function conflictLookup(paths: readonly string[]) {
+  const roots: string[] = []
+  for (const path of [...paths].sort(compareWorkspacePathSegments)) {
+    if (!roots.length || !workspacePathContains(roots.at(-1)!, path)) roots.push(path)
+  }
+  return (path: string) => {
+    let low = 0
+    let high = roots.length
+    while (low < high) {
+      const mid = Math.floor((low + high) / 2)
+      if (compareWorkspacePathSegments(roots[mid]!, path) < 0) low = mid + 1
+      else high = mid
+    }
+    return (low > 0 && workspacePathContains(roots[low - 1]!, path))
+      || (low < roots.length && workspacePathContains(path, roots[low]!))
+  }
+}
+
 export function findContributedSourceConflictIndices(
   contributedPaths: readonly (readonly string[])[],
   existingPaths: readonly (readonly string[])[],
@@ -238,16 +256,16 @@ export async function assertWorkspaceContribution(
     for (let index = 0; index < contributedSources.length; index++) {
       if (!conflictIndices.has(index)) continue
       const contributedSource = contributedSources[index]!
-      const paths = contributedPaths[index]!
+      const conflicts = conflictLookup(contributedPaths[index]!)
       for (let priorIndex = 0; priorIndex < index; priorIndex++) {
         const prior = contributedSources[priorIndex]!
-        if (!prior.requestOnly && contributedPaths[priorIndex]!.some(left => paths.some(right => workspacePathsConflict(left, right)))) {
+        if (!prior.requestOnly && contributedPaths[priorIndex]!.some(conflicts)) {
           throw agentDiagnostics.AGENT_R0326({ message: `[vitehub] ${capabilityId}() workspace contribution source "${contributedSource.key}" conflicts with contributed Workspace Source "${prior.key}" at mount "${contributedSource.mountPath || "."}".` })
         }
       }
       for (let existingIndex = 0; existingIndex < existingSources.length; existingIndex++) {
         const existing = existingSources[existingIndex]!
-        if (!existing.requestOnly && existingPaths[existingIndex]!.some(left => paths.some(right => workspacePathsConflict(left, right)))) {
+        if (!existing.requestOnly && existingPaths[existingIndex]!.some(conflicts)) {
           throw agentDiagnostics.AGENT_R0327({ message: `[vitehub] ${capabilityId}() workspace contribution source "${contributedSource.key}" conflicts with Workspace Source "${existing.key}" at mount "${contributedSource.mountPath || "."}".` })
         }
       }
@@ -467,11 +485,11 @@ export async function assertResolvedWorkspaceContributionSources(
       break
     }
     if (overlappingKeys.has(key)) {
-      const myPaths = sourcePathsByKey.get(key) ?? []
+      const conflicts = conflictLookup(sourcePathsByKey.get(key) ?? [])
       for (const existingKey of allSourceKeys) {
         if (existingKey === key) continue
         const existingPaths = sourcePathsByKey.get(existingKey)
-        if (existingPaths?.some(left => myPaths.some(right => workspacePathsConflict(left, right)))) {
+        if (existingPaths?.some(conflicts)) {
           const label = contributed.has(existingKey) ? "contributed Workspace Source" : "Workspace Source"
           stopBeforeIndex = index
           pendingFatalError = agentDiagnostics.AGENT_R0330({ message: `[vitehub] ${capabilityId}() workspace contribution source "${key}" conflicts with ${label} "${existingKey}" at mount "${source.mountPath || "."}".` })

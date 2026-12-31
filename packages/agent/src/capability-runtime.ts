@@ -778,35 +778,26 @@ async function applyCapabilityWorkspaceContributions<
     })
     const pending = inspectionResults.filter((entry): entry is PendingWorkspacePersistence => entry !== undefined)
     if (pending.length) {
-      const writeErrors = await mapWithLimit(pending, workspaceCheckConcurrency, async ({ content, digest, ifDigest, item: { capabilityId, path } }) => {
+      await mapWithLimit(pending, workspaceCheckConcurrency, async ({ content, digest, ifDigest, item: { capabilityId, path } }) => {
+        const stat = await sourceResolution.workspace.fs.stat(path)
         try {
-          const stat = await sourceResolution.workspace.fs.stat(path)
-          try {
-            const { source: _source, ...persistedMetadata } = stat.metadata ?? {}
-            await retainedWorkspace.fs.writeFile(path, content, {
-              ifDigest,
-              mediaType: stat.mediaType,
-              metadata: { ...persistedMetadata, capabilityWorkspaceContribution: { capabilityId, digest, path } },
-            })
-          }
-          catch (error) {
-            if (Reflect.get(Object(error), "code") !== "WORKSPACE_CONFLICT") throw error
-            const after = await retainedFs.stat(path)
-            const afterContent = await retainedFs.readFile(path, { encoding: "binary" })
-            const afterMetadata = after?.metadata?.capabilityWorkspaceContribution
-            if (!after?.digest || await capabilityContributionDigest(afterContent) !== digest
-              || !isRuntimeRecord(afterMetadata) || afterMetadata.capabilityId !== capabilityId
-              || afterMetadata.digest !== digest) throw error
-          }
-          return undefined
+          const { source: _source, ...persistedMetadata } = stat.metadata ?? {}
+          await retainedWorkspace.fs.writeFile(path, content, {
+            ifDigest,
+            mediaType: stat.mediaType,
+            metadata: { ...persistedMetadata, capabilityWorkspaceContribution: { capabilityId, digest, path } },
+          })
         }
         catch (error) {
-          return error
+          if (Reflect.get(Object(error), "code") !== "WORKSPACE_CONFLICT") throw error
+          const after = await retainedFs.stat(path)
+          const afterContent = await retainedFs.readFile(path, { encoding: "binary" })
+          const afterMetadata = after?.metadata?.capabilityWorkspaceContribution
+          if (!after?.digest || await capabilityContributionDigest(afterContent) !== digest
+            || !isRuntimeRecord(afterMetadata) || afterMetadata.capabilityId !== capabilityId
+            || afterMetadata.digest !== digest) throw error
         }
       })
-      for (const error of writeErrors) {
-        if (error !== undefined) throw error
-      }
     }
   }
   // SAFETY: Source resolution wraps the invocation's existing workspace without changing its name.
