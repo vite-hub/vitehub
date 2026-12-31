@@ -344,4 +344,108 @@ describe("a cron Schedule across Workflow windows", () => {
     expect(page?.items.some(item => item.id === first!.id)).toBe(false)
     await useSchedule("reminder").cancel(active!.id)
   })
+
+  it("parallelizes multi-window Workflow get and cancel RPCs while preserving error precedence", async () => {
+    const { defineWorkflow } = await import("@vite-hub/workflow")
+    const { enterWorkflowRuntimeEvent, getCloudflareWorkflowBindingName, resetWorkflowRuntime, setWorkflowRuntimeConfig, setWorkflowRuntimeRegistry } = await import("@vite-hub/workflow/runtime/state")
+    const { installStartedSchedules, scheduleTimerWindowMs } = await import("../src/runtime/started.ts")
+    const { scheduleTimerWorkflowName } = await import("../src/runtime/started-name.ts")
+
+    onTestFinished(() => {
+      resetWorkflowRuntime()
+    })
+
+    const currentWindow = windowOf(Date.now())
+    const createdMs = (currentWindow - 3) * scheduleTimerWindowMs + 60_000
+    const tag = createStartedScheduleId("reminder").split("_")[1]!
+    const scheduleId = `sched_${tag}_${createdMs.toString(36)}_par01`
+    const prevWindowId = `${scheduleId}-${currentWindow - 1}`
+    const currentWindowId = `${scheduleId}-${currentWindow}`
+    const nextWindowId = `${scheduleId}-${currentWindow + 1}`
+
+    let activeGets = 0
+    let maxConcurrentGets = 0
+    let activeTerminates = 0
+    let maxConcurrentTerminates = 0
+    const instanceStates = new Map<string, "running" | "terminated">([
+      [currentWindowId, "running"],
+      [nextWindowId, "running"],
+    ])
+    let failMode: "none" | "get-order" | "cancel-order" = "none"
+
+    const binding = {
+      createBatch: async () => [],
+      get: async (instanceId: string) => {
+        activeGets++
+        if (activeGets > maxConcurrentGets) maxConcurrentGets = activeGets
+        try {
+          const waitMs = failMode === "get-order" && instanceId === prevWindowId ? 25 : 10
+          await new Promise(resolve => setTimeout(resolve, waitMs))
+          if (failMode === "get-order") {
+            if (instanceId === prevWindowId) throw new Error("earlier window get error")
+            if (instanceId === currentWindowId) throw new Error("later window get error")
+          }
+          const state = instanceStates.get(instanceId)
+          if (!state) throw new Error("(instance.not_found) Instance not found")
+          return {
+            id: instanceId,
+            pause: async () => {},
+            restart: async () => {},
+            resume: async () => {},
+            sendEvent: async () => {},
+            status: async () => ({ status: state }),
+            terminate: async () => {
+              activeTerminates++
+              if (activeTerminates > maxConcurrentTerminates) maxConcurrentTerminates = activeTerminates
+              try {
+                const terminateWaitMs = failMode === "cancel-order" && instanceId === currentWindowId ? 25 : 10
+                await new Promise(resolve => setTimeout(resolve, terminateWaitMs))
+                if (failMode === "cancel-order") {
+                  if (instanceId === currentWindowId) throw new Error("earlier window cancel error")
+                  if (instanceId === nextWindowId) throw new Error("later window cancel error")
+                }
+                instanceStates.set(instanceId, "terminated")
+              }
+              finally {
+                activeTerminates--
+              }
+            },
+          }
+        }
+        finally {
+          activeGets--
+        }
+      },
+    }
+
+    setWorkflowRuntimeConfig({ driver: "cloudflare" })
+    setWorkflowRuntimeRegistry({ [scheduleTimerWorkflowName]: async () => defineWorkflow({ run: async () => {} }) })
+    enterWorkflowRuntimeEvent({ req: { runtime: { cloudflare: { env: { [getCloudflareWorkflowBindingName(scheduleTimerWorkflowName)]: binding } } } } })
+    installStartedSchedules({ registry: { reminder: async () => defineSchedule({ run: () => {} }) } })
+
+    const [getErr, found] = await useSchedule("reminder").get(scheduleId)
+    expect(getErr).toBeUndefined()
+    expect(found?.id).toBe(scheduleId)
+    expect(maxConcurrentGets).toBe(4)
+
+    failMode = "get-order"
+    const [orderedGetErr] = await useSchedule("reminder").get(scheduleId)
+    expect(orderedGetErr?.code).toBe("SCHEDULE_STORE_FAILED")
+    expect(String(orderedGetErr?.cause)).toContain("earlier window get error")
+
+    failMode = "cancel-order"
+    const [orderedCancelErr] = await useSchedule("reminder").cancel(scheduleId)
+    expect(orderedCancelErr?.code).toBe("SCHEDULE_STORE_FAILED")
+    expect(String(orderedCancelErr?.cause)).toContain("earlier window cancel error")
+    expect(maxConcurrentTerminates).toBe(2)
+
+    failMode = "none"
+    maxConcurrentTerminates = 0
+    const [cancelErr, cancelled] = await useSchedule("reminder").cancel(scheduleId)
+    expect(cancelErr).toBeUndefined()
+    expect(cancelled?.id).toBe(scheduleId)
+    expect(maxConcurrentTerminates).toBe(2)
+    expect(instanceStates.get(currentWindowId)).toBe("terminated")
+    expect(instanceStates.get(nextWindowId)).toBe("terminated")
+  })
 })

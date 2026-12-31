@@ -189,6 +189,7 @@ async function installRuntime(options: ProcessScheduleRuntimeOptions): Promise<S
   const activeWakes = new Set<Promise<void>>()
   let closing = false
   let definitions = new Map<string, StaticScheduleEntry>()
+  let startupLatestRuns: Map<string, ScheduleRunRecord | undefined> | undefined
 
   function waitUntil(value: PromiseLike<unknown>): void {
     const promise = Promise.resolve(value)
@@ -204,11 +205,21 @@ async function installRuntime(options: ProcessScheduleRuntimeOptions): Promise<S
 
   const context: ProcessWakeContext = {
     async latestScheduledAt(scheduleId) {
+      if (startupLatestRuns?.has(scheduleId)) {
+        const run = startupLatestRuns.get(scheduleId)
+        startupLatestRuns.delete(scheduleId)
+        return run?.scheduledAt
+      }
       const [run] = await options.scheduleRunStore.listRuns({ scheduleId, idPrefix: "srun_static_", limit: 1 })
       return run?.scheduledAt
     },
     ...(options.scheduleRunStore.listRunsBatch && {
       async latestScheduledAtBatch(scheduleIds) {
+        if (startupLatestRuns && scheduleIds.every(id => startupLatestRuns!.has(id))) {
+          const cached = startupLatestRuns
+          startupLatestRuns = undefined
+          return scheduleIds.map(id => cached.get(id)?.scheduledAt)
+        }
         const results = await options.scheduleRunStore.listRunsBatch!(
           scheduleIds.map(scheduleId => ({ scheduleId, idPrefix: "srun_static_", limit: 1 })),
         )
@@ -259,6 +270,44 @@ async function installRuntime(options: ProcessScheduleRuntimeOptions): Promise<S
   }
   const driver = createProcessWakeDriver(options, context)
 
+  async function readStartupLatestRuns(scheduleIds: readonly string[]): Promise<Map<string, ScheduleRunRecord | undefined> | undefined> {
+    const store = options.scheduleRunStore
+    if (store.listRunsBatch) {
+      try {
+        const results = await store.listRunsBatch(
+          scheduleIds.map(scheduleId => ({ scheduleId, idPrefix: "srun_static_", limit: 1 })),
+        )
+        if (results.length !== scheduleIds.length) {
+          reportError(new Error(`listRunsBatch returned ${results.length} results for ${scheduleIds.length} schedules`))
+          return undefined
+        }
+        const latestBySchedule = new Map<string, ScheduleRunRecord | undefined>()
+        for (let index = 0; index < scheduleIds.length; index++) {
+          latestBySchedule.set(scheduleIds[index]!, results[index]?.[0])
+        }
+        return latestBySchedule
+      }
+      catch (error) {
+        reportError(error)
+        return undefined
+      }
+    }
+    const latestBySchedule = new Map<string, ScheduleRunRecord | undefined>()
+    for (let offset = 0; offset < scheduleIds.length; offset += 16) {
+      const batch = scheduleIds.slice(offset, offset + 16)
+      await Promise.all(batch.map(async (scheduleId) => {
+        try {
+          const [run] = await store.listRuns({ scheduleId, idPrefix: "srun_static_", limit: 1 })
+          latestBySchedule.set(scheduleId, run)
+        }
+        catch (error) {
+          reportError(error)
+        }
+      }))
+    }
+    return latestBySchedule
+  }
+
   async function readRecoveryRuns(ids: string[]): Promise<readonly (ScheduleRunRecord | undefined)[]> {
     const store = options.scheduleRunStore
     if (store.getRuns) {
@@ -269,50 +318,104 @@ async function installRuntime(options: ProcessScheduleRuntimeOptions): Promise<S
         reportError(error)
       }
     }
-    return await Promise.all(ids.map(async (id) => {
-      try {
-        return await store.getRun(id)
-      }
-      catch (error) {
-        reportError(error)
-        return undefined
-      }
-    }))
+    const results: Array<ScheduleRunRecord | undefined> = []
+    for (let offset = 0; offset < ids.length; offset += 16) {
+      results.push(...await Promise.all(ids.slice(offset, offset + 16).map(async (id) => {
+        try {
+          return await store.getRun(id)
+        }
+        catch (error) {
+          reportError(error)
+          return undefined
+        }
+      })))
+    }
+    return results
   }
 
   async function recoverUnfinishedOccurrences(): Promise<void> {
-    if (catchUpMs <= 0) return
+    if (catchUpMs <= 0 || definitions.size === 0) return
     const currentMinute = Math.floor((options.now?.() ?? new Date()).getTime() / minuteMs) * minuteMs
     const firstMinute = Math.ceil((currentMinute - catchUpMs) / minuteMs) * minuteMs
     if (firstMinute >= currentMinute) return
-    const batchSize = 16
-    for (const entry of definitions.values()) {
+
+    const entries = [...definitions.values()]
+    const latestBySchedule = await readStartupLatestRuns(entries.map(entry => entry.name))
+    startupLatestRuns = latestBySchedule
+
+    const useBatchRead = Boolean(options.scheduleRunStore.getRuns)
+    const batchSize = useBatchRead ? 100 : 16
+    const maxConcurrency = useBatchRead ? 8 : 1
+    const inFlight = new Set<Promise<void>>()
+    let pending: Array<{ runId: string, scheduleId: string }> = []
+
+    const flushBatch = async (batch: Array<{ runId: string, scheduleId: string }>) => {
       try {
-        const schedule = scheduleCronRecord(entry)
-        let dueIds: string[] = []
-        const recoverBatch = async (ids: string[]) => {
-          for (const run of await readRecoveryRuns(ids)) {
-            if (run?.status !== "queued" && run?.status !== "running") continue
-            held.set(run.id, { scheduleId: entry.name, scheduledAt: run.scheduledAt })
-          }
+        const runs = await readRecoveryRuns(batch.map(candidate => candidate.runId))
+        for (let index = 0; index < batch.length; index++) {
+          const run = runs[index]
+          if (run?.status !== "queued" && run?.status !== "running") continue
+          held.set(run.id, { scheduleId: batch[index]!.scheduleId, scheduledAt: run.scheduledAt })
         }
-        for (let end = currentMinute; end > firstMinute; end -= 24 * 60 * minuteMs) {
-          const start = Math.max(firstMinute, end - 24 * 60 * minuteMs)
-          const occurrences = scheduleOccurrencesBetween(schedule, start, end)
-          for (let index = occurrences.length - 1; index >= 0; index--) {
-            dueIds.push(toRunId("static", entry.name, occurrences[index]!))
-            if (dueIds.length === batchSize) {
-              await recoverBatch(dueIds)
-              dueIds = []
-            }
-          }
-        }
-        if (dueIds.length > 0) await recoverBatch(dueIds)
       }
       catch (error) {
         reportError(error)
       }
     }
+
+    const scheduleFlush = async (batch: Array<{ runId: string, scheduleId: string }>) => {
+      const task = flushBatch(batch).finally(() => {
+        inFlight.delete(task)
+      })
+      inFlight.add(task)
+      if (inFlight.size >= maxConcurrency) {
+        await Promise.race(inFlight)
+      }
+    }
+
+    for (const entry of entries) {
+      try {
+        const schedule = scheduleCronRecord(entry)
+        let scanEnd = currentMinute
+        if (latestBySchedule?.has(entry.name)) {
+          const latest = latestBySchedule.get(entry.name)
+          if (!latest) continue
+          const latestMs = latest.scheduledAt.getTime()
+          if (latestMs < firstMinute) continue
+          const latestMatchesOccurrenceId = latest.id === toRunId("static", entry.name, latest.scheduledAt)
+          if (
+            latestMatchesOccurrenceId
+            && latestMs < currentMinute
+            && (latest.status === "queued" || latest.status === "running")
+            && isScheduleDue(schedule, latest.scheduledAt)
+          ) {
+            held.set(latest.id, { scheduleId: entry.name, scheduledAt: latest.scheduledAt })
+          }
+          scanEnd = latestMatchesOccurrenceId
+            ? Math.min(currentMinute, Math.ceil(latestMs / minuteMs) * minuteMs)
+            : Math.min(currentMinute, Math.floor(latestMs / minuteMs) * minuteMs + minuteMs)
+          if (scanEnd <= firstMinute) continue
+        }
+
+        for (let end = scanEnd; end > firstMinute; end -= 24 * 60 * minuteMs) {
+          const start = Math.max(firstMinute, end - 24 * 60 * minuteMs)
+          const occurrences = scheduleOccurrencesBetween(schedule, start, end)
+          for (let index = occurrences.length - 1; index >= 0; index--) {
+            pending.push({ runId: toRunId("static", entry.name, occurrences[index]!), scheduleId: entry.name })
+            if (pending.length === batchSize) {
+              const batch = pending
+              pending = []
+              await scheduleFlush(batch)
+            }
+          }
+        }
+      }
+      catch (error) {
+        reportError(error)
+      }
+    }
+    if (pending.length > 0) await scheduleFlush(pending)
+    await Promise.all(inFlight)
   }
 
   setScheduleRuntimeRegistry(options.registry)
@@ -321,7 +424,12 @@ async function installRuntime(options: ProcessScheduleRuntimeOptions): Promise<S
   try {
     definitions = await loadStaticDefinitions(options.registry, options.timings)
     await recoverUnfinishedOccurrences()
-    await driver.reconcile([...definitions.values()].map(scheduleCronRecord))
+    try {
+      await driver.reconcile([...definitions.values()].map(scheduleCronRecord))
+    }
+    finally {
+      startupLatestRuns = undefined
+    }
   }
   catch (error) {
     try {
