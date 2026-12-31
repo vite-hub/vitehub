@@ -4,7 +4,7 @@
  * Callers rely on `resolveCloudflareRunWorkerFirst()` returning `runWorkerFirst: false` whenever Cloudflare's edge
  * already serves matching assets before the Worker runs, so production builds drop the middleware
  * and skip `ASSETS.fetch()` on dynamic requests. Does not register Nitro hooks or mutate Wrangler
- * config files.
+ * config files. For Markdown pages it adds missing Worker routing rules to the in-memory Nitro options.
  */
 import { join } from "node:path"
 
@@ -22,6 +22,7 @@ export interface CloudflareAssetsNitroOptions {
   cloudflare?: unknown
   publicAssets?: Array<{ baseURL?: string, fallthrough?: boolean }>
   rootDir?: string
+  viteHubMarkdownPages?: boolean
 }
 
 function cloudflareRunWorkerFirstPattern(pattern: string): string {
@@ -54,12 +55,19 @@ export function resolveCloudflareRunWorkerFirst(
   const project = readProjectWranglerConfig(typeof nitroOptions.rootDir === "string" ? nitroOptions.rootDir : fallbackRootDir)
   const projectAssets = isRecord(project?.assets) ? project.assets : undefined
   const configured = { ...projectAssets, ...wranglerAssets }
-  const generated = redirectsPolicy
+  const generated: Record<string, unknown> = redirectsPolicy || nitroOptions.viteHubMarkdownPages
     ? cloudflareRedirectsAssets(redirectsPolicy, {
         baseURL: nitroOptions.baseURL ?? "/",
         publicAssets: nitroOptions.publicAssets ?? [],
       }, configured)
     : {}
+  if (nitroOptions.viteHubMarkdownPages && generated.run_worker_first !== undefined) {
+    const target = cloudflare ?? {}
+    const config = wrangler ?? {}
+    config.assets = { ...wranglerAssets, run_worker_first: generated.run_worker_first }
+    target.wrangler = config
+    nitroOptions.cloudflare = target
+  }
   const assets = { ...generated, ...configured }
   return {
     runWorkerFirst: readCloudflareRunWorkerFirst(assets.run_worker_first) ?? false,

@@ -5977,7 +5977,11 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
     ).toEqual({ configPath: "../../docs/dist/server/wrangler.json" });
   });
 
-  it("drops the Cloudflare assets middleware in build:before when run_worker_first is not enabled", async () => {
+  it.each([
+    { markdown: false, project: '{}', enabled: false },
+    { markdown: true, project: '{"assets":{"run_worker_first":false}}', enabled: false },
+    { markdown: true, project: '{ /* run_worker_first */ "name":"fixture" }', enabled: true },
+  ])("resolves Cloudflare asset routing for Markdown $markdown with parent config $project", async ({ markdown, project, enabled }) => {
     mocks.vitehub.mockReturnValue([]);
     const root = await tempDirectory(resolve(tmpdir(), "vitehub-assets-skip-"));
     for (const [name, manifest] of Object.entries({
@@ -5991,7 +5995,7 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
       );
     }
     await mkdir(resolve(root, "app"));
-    await writeFile(resolve(root, "wrangler.jsonc"), '{ "name": "fixture" }');
+    await writeFile(resolve(root, "wrangler.jsonc"), project);
     const fixture = createNuxt();
     Object.assign(fixture.nuxt.options, {
       rootDir: resolve(root, "app"),
@@ -6003,6 +6007,8 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
     const sync = vi.fn();
     const instance = {
       options: {
+        viteHubMarkdownPages: markdown,
+        publicAssets: [{ baseURL: "/_nuxt/" }, { baseURL: "/_nuxt/builds" }],
         handlers: [{ handler: "application.mjs", route: "/**", middleware: true }],
         output: { serverDir: resolve(root, "app/dist/server") },
         rootDir: resolve(root, "app"),
@@ -6017,6 +6023,12 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
     await fixture.runNitroConfigHook(instance.options);
     for (const hook of fixture.nitroInitHooks) hook(instance);
     await callbacks.get("build:before")!();
+    if (enabled) {
+      expect(instance.options).toMatchObject({ cloudflare: { wrangler: { assets: { run_worker_first: ["/*", "!/_nuxt/*"] } } } });
+      expect(instance.options.handlers).toHaveLength(2);
+      expect(sync).not.toHaveBeenCalled();
+      return;
+    }
     expect(instance.options.handlers).toEqual([{ handler: "application.mjs", route: "/**", middleware: true }]);
     expect(sync).toHaveBeenCalledOnce();
   });

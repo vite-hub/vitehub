@@ -926,7 +926,7 @@ const viteHubNuxtModule: ViteHubNuxtModule = async function viteHubNuxtModule(in
       nitro.exportConditions = cloudflareExportConditions(nitro.exportConditions)
       if (nuxt.hook) {
         Reflect.apply(nuxt.hook, nuxt, ["nitro:init", (instance: {
-          options: { baseURL?: string, cloudflare?: unknown, dev?: boolean, handlers?: unknown[], output: { serverDir: string }, publicAssets?: Array<{ baseURL?: string, fallthrough?: boolean }>, rootDir?: string }
+          options: { baseURL?: string, cloudflare?: unknown, viteHubMarkdownPages?: boolean, dev?: boolean, handlers?: unknown[], output: { serverDir: string }, publicAssets?: Array<{ baseURL?: string, fallthrough?: boolean }>, rootDir?: string }
           routing?: { sync?: () => void }
           hooks: { hook: (name: string, callback: () => Promise<void>) => void }
         }) => {
