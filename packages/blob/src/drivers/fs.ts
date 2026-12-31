@@ -5,6 +5,7 @@ import { lstat, mkdir, open, opendir, readdir, readFile, rename, rm, stat, write
 import { dirname, relative, resolve, sep } from "node:path"
 import { number, object, optional, parse, record, safeParse, string } from "valibot"
 
+import { mapWithLimit } from "@vite-hub/internal/concurrency"
 import { logFailure } from "@vite-hub/internal/runtime/request-log"
 
 import type { BlobDriverAdapter, BlobDriverMultipartUpload, BlobDriverStreamOptions, BlobListOptions, BlobListResult, BlobMultipartOptions, BlobObject, BlobPutBody, BlobPutOptions, ResolvedFsBlobStoreConfig } from "../types.ts"
@@ -13,6 +14,8 @@ import { blobErrorDiagnostics, blobErrors } from "../error-diagnostics.ts"
 import { copyPayload, fileVersion, readBoundedPayload, retryCopy, sha256File, streamPayload } from "../internal/fs-read.ts"
 import { bareETag } from "../internal/etag.ts"
 import { collectFoldedFolderBatch, createFolderPresenceCheck, invalidateFolderWitnesses, recordFolderWitnesses } from "../internal/fs-folder-index.ts"
+import { assertNoSymlinkPath, currentVersion, encodeMetaKey, folderObjectPath, hasCode, ignoreNotFound, isDirectoryError, isNotFound, isReadOnly, normalizedPathname, resolveBlobPath, resolvePayload } from "../internal/fs-path.ts"
+import type { VerifiedDirs } from "../internal/fs-path.ts"
 import isBlob from "../internal/is-blob.ts"
 import { orderedMultipartParts } from "../internal/multipart-parts.ts"
 import { signFsRequest } from "../internal/fs-sign.ts"
@@ -98,111 +101,8 @@ function compareKeys(left: string, right: string) {
   return left < right ? -1 : left > right ? 1 : 0
 }
 
-function encodeMetaKey(pathname: string) {
-  const encoded = Buffer.from(pathname).toString("base64url")
-  return encoded.length <= 250 ? encoded : `sha256.${createHash("sha256").update(pathname).digest("hex")}`
-}
-
-function isInside(root: string, path: string) {
-  const resolvedRoot = root.endsWith(sep) ? root : `${root}${sep}`
-  return path === root || path.startsWith(resolvedRoot)
-}
-
 function resolveRoot(options: ResolvedFsBlobStoreConfig) {
   return resolve(options.base)
-}
-
-function resolveBlobPath(root: string, pathname: string) {
-  const path = resolve(root, pathname)
-  if (!isInside(root, path)) {
-    throw blobErrorDiagnostics.BLOB_FS_PATH_UNSAFE({ message: `Blob pathname escapes the configured base: ${pathname}` })
-  }
-  const relativePath = relative(root, path)
-  const normalizedRelativePath = relativePath.toLowerCase()
-  if (normalizedRelativePath === ".vitehub" || normalizedRelativePath.startsWith(`.vitehub${sep}`)) {
-    throw blobErrorDiagnostics.BLOB_FS_PATH_UNSAFE({ message: `Blob pathname uses a reserved internal path: ${pathname}` })
-  }
-  return path
-}
-
-async function assertNoSymlinkPath(root: string, path: string): Promise<BigIntStats | undefined> {
-  let current = root
-  let stats: BigIntStats | undefined
-  const relativePath = relative(root, path)
-  for (const component of ["", ...relativePath.split(sep).filter(Boolean)]) {
-    current = resolve(current, component)
-    try {
-      stats = await lstat(current, { bigint: true })
-      if (stats.isSymbolicLink()) {
-        throw blobErrorDiagnostics.BLOB_FS_PATH_UNSAFE({ message: `Blob pathname crosses a symbolic link: ${path}` })
-      }
-      if (stats.isFile() && stats.nlink > 1n) {
-        throw blobErrorDiagnostics.BLOB_FS_PATH_UNSAFE({ message: `Blob pathname crosses a hard link: ${path}` })
-      }
-    }
-    catch (error) {
-      if (isNotFound(error) || isDirectoryError(error)) return
-      throw error
-    }
-  }
-  return stats
-}
-
-async function statFile(root: string, path: string): Promise<BigIntStats> {
-  const checked = await assertNoSymlinkPath(root, path)
-  return checked?.isFile() ? checked : await stat(path, { bigint: true })
-}
-
-function normalizedPathname(root: string, pathname: string) {
-  return relative(root, resolveBlobPath(root, pathname)).split(sep).join("/")
-}
-
-function folderObjectPath(root: string, pathname: string) {
-  return resolve(root, ".vitehub", "blob-folder-objects", encodeMetaKey(normalizedPathname(root, pathname)))
-}
-
-async function resolvePayload(root: string, pathname: string): Promise<{ path: string, stats: BigIntStats } | null> {
-  const path = resolveBlobPath(root, pathname)
-  let stats: BigIntStats | undefined
-  try {
-    stats = await statFile(root, path)
-  }
-  catch (error) {
-    if (isDirectoryError(error)) return null
-    if (!isNotFound(error)) throw error
-  }
-  if (stats?.isFile()) return { path, stats }
-  const folderObject = folderObjectPath(root, pathname)
-  try {
-    const folderStats = await statFile(root, folderObject)
-    return folderStats.isFile() ? { path: folderObject, stats: folderStats } : null
-  }
-  catch (error) {
-    if (isNotFound(error)) return null
-    throw error
-  }
-}
-
-function ignoreNotFound(error: unknown): undefined {
-  if (isNotFound(error)) return
-  throw error
-}
-
-async function currentVersion(path: string): Promise<string | undefined> {
-  const stats = await stat(path, { bigint: true }).catch(ignoreNotFound)
-  return stats && fileVersion(stats)
-}
-
-function hasCode(error: unknown, code: string): boolean {
-  return error instanceof Error && "code" in error && error.code === code
-}
-
-function isNotFound(error: unknown): boolean {
-  return (error as NodeJS.ErrnoException | undefined)?.code === "ENOENT"
-}
-
-function isDirectoryError(error: unknown): boolean {
-  return (error as NodeJS.ErrnoException | undefined)?.code === "ENOTDIR"
 }
 
 async function bodyToBytes(body: BlobPutBody) {
@@ -233,12 +133,12 @@ interface Sidecars {
   root: string
 }
 
-async function openSidecars(root: string, pathname: string): Promise<Sidecars> {
+async function openSidecars(root: string, pathname: string, verifiedDirs?: VerifiedDirs): Promise<Sidecars> {
   const oldLayout = await migrateSidecarsOnce(root)
   const hash = pathnameHash(root, pathname)
   const folder = sidecarFolderOf(root, hash)
-  await assertNoSymlinkPath(root, folder)
-  if (oldLayout) await assertNoSymlinkPath(root, resolve(root, ".vitehub", "blob-hashes"))
+  await assertNoSymlinkPath(root, folder, verifiedDirs)
+  if (oldLayout) await assertNoSymlinkPath(root, resolve(root, ".vitehub", "blob-hashes"), verifiedDirs)
   return { folder, hash, oldLayout, pathname: normalizedPathname(root, pathname), root }
 }
 
@@ -308,7 +208,7 @@ function singleMetadata(candidates: FsBlobMetadata[]): FsBlobMetadata | undefine
 }
 
 async function readCopiedMetadata(root: string, path: string, stats: BigIntStats, contentHash: () => Promise<string>, sidecars: Sidecars): Promise<FsBlobMetadata | undefined> {
-  const candidates = (await Promise.all((await generationSidecars(sidecars)).map(async (file) => {
+  const candidates = (await mapWithLimit(await generationSidecars(sidecars), 32, async (file) => {
     const text = await readSidecarFile(root, file)
     if (text === undefined) return
     try {
@@ -319,7 +219,7 @@ async function readCopiedMetadata(root: string, path: string, stats: BigIntStats
       if (error instanceof SyntaxError) return
       throw error
     }
-  }))).filter(candidate => candidate?.contentHash !== undefined && candidate.size === Number(stats.size))
+  })).filter(candidate => candidate?.contentHash !== undefined && candidate.size === Number(stats.size))
   if (candidates.length === 0) return
   const hash = await contentHash()
   const mtimeNs = String(stats.mtimeNs)
@@ -334,8 +234,15 @@ async function readCopiedMetadata(root: string, path: string, stats: BigIntStats
   return metadata
 }
 
-async function readMetadata(root: string, path: string, stats: BigIntStats, contentHash: () => Promise<string>, sidecars: Sidecars): Promise<FsBlobMetadata> {
-  const generation = await readSidecar(sidecars, generationName(stats))
+async function readMetadata(
+  root: string,
+  path: string,
+  stats: BigIntStats,
+  contentHash: () => Promise<string>,
+  sidecars: Sidecars,
+  prefetchedGeneration?: { text: string | undefined },
+): Promise<FsBlobMetadata> {
+  const generation = prefetchedGeneration ? prefetchedGeneration.text : await readSidecar(sidecars, generationName(stats))
   if (generation !== undefined) {
     const sidecar: unknown = JSON.parse(generation)
     const recorded = parse(fsBlobGenerationSchema, sidecar)
@@ -448,10 +355,6 @@ function legacySidecarTarget(root: string, name: string): string | undefined {
   return resolve(sidecarFolderOf(root, createHash("sha256").update(pathname).digest("hex")), "meta.json")
 }
 
-function isReadOnly(error: unknown) {
-  return hasCode(error, "EACCES") || hasCode(error, "EPERM") || hasCode(error, "EROFS")
-}
-
 async function moveFlatSidecars(root: string): Promise<boolean> {
   const directory = resolve(root, ".vitehub", "blob-meta")
   const oldHashCache = resolve(root, ".vitehub", "blob-hashes")
@@ -503,15 +406,26 @@ function toBlobObject(entry: FsBlobEntry): BlobObject {
   }
 }
 
-async function readEntry(root: string, pathname: string, resolvedPayload?: { path: string, stats: BigIntStats }): Promise<FsBlobEntry | null> {
+async function readEntry(
+  root: string,
+  pathname: string,
+  resolvedPayload?: { path: string, stats: BigIntStats },
+  options?: { folderObject?: boolean, verifiedDirs?: VerifiedDirs },
+): Promise<FsBlobEntry | null> {
+  const verifiedDirs = options?.verifiedDirs
   try {
     for (let attempt = 0; attempt < 3; attempt++) {
-      const payload = attempt === 0 && resolvedPayload ? resolvedPayload : await resolvePayload(root, pathname)
+      const payload = attempt === 0 && resolvedPayload
+        ? resolvedPayload
+        : await resolvePayload(root, pathname, attempt === 0 ? options : { verifiedDirs })
       if (!payload) return null
       const { path, stats } = payload
       const version = fileVersion(stats)
-      const sidecars = await openSidecars(root, pathname)
-      const cached = await readHash(sidecars)
+      const sidecars = await openSidecars(root, pathname, verifiedDirs)
+      const [cached, generation] = await Promise.all([
+        readHash(sidecars),
+        readSidecar(sidecars, generationName(stats)),
+      ])
       let contentHash = cached?.fileVersion === version ? cached.contentHash : undefined
       if (!contentHash) {
         const hashed = await sha256File(path, Number(stats.size)).catch(ignoreNotFound)
@@ -522,7 +436,7 @@ async function readEntry(root: string, pathname: string, resolvedPayload?: { pat
         })
       }
       const hash = contentHash
-      const meta = await readMetadata(root, path, stats, async () => hash, sidecars)
+      const meta = await readMetadata(root, path, stats, async () => hash, sidecars, { text: generation })
       if (version !== await currentVersion(path)) continue
       return {
         contentHash,
@@ -540,9 +454,9 @@ async function readEntry(root: string, pathname: string, resolvedPayload?: { pat
   }
 }
 
-async function readDirectory(root: string, dir: string, folder?: string): Promise<Dirent[]> {
+async function readDirectory(root: string, dir: string, folder?: string, verifiedDirs?: VerifiedDirs): Promise<Dirent[]> {
   try {
-    await assertNoSymlinkPath(root, dir)
+    await assertNoSymlinkPath(root, dir, verifiedDirs)
     const missing = folder && /^[\w-]+$/.test(folder) && await lstat(resolve(dir, folder)).then(() => false, isNotFound)
     if (missing) {
       const parent = await opendir(dir)
@@ -569,6 +483,7 @@ interface ListScope {
   folderHasBlob: (parentDir: string, parentKey: string, folderPath: string, folderKey: string) => Promise<boolean>
   hasFolderObject: (key: string) => Promise<boolean>
   prefix: string
+  verifiedDirs: VerifiedDirs
 }
 
 const folderIndexOps = {
@@ -581,12 +496,12 @@ const folderIndexOps = {
   writeAtomic,
 }
 
-function folderObjectIndex(root: string): (key: string) => Promise<boolean> {
+function folderObjectIndex(root: string, verifiedDirs?: VerifiedDirs): (key: string) => Promise<boolean> {
   let names: Promise<Set<string>> | undefined
   return async (key) => {
     names ??= (async () => {
       const directory = resolve(root, ".vitehub", "blob-folder-objects")
-      await assertNoSymlinkPath(root, directory)
+      await assertNoSymlinkPath(root, directory, verifiedDirs)
       return new Set(await readdir(directory).catch((error: unknown) => {
         if (isNotFound(error) || isDirectoryError(error)) return []
         throw error
@@ -598,13 +513,19 @@ function folderObjectIndex(root: string): (key: string) => Promise<boolean> {
 
 interface ListItem {
   folder: boolean
+  folderObject?: boolean
+  key: string
+}
+
+interface SelectedKey {
+  folderObject: boolean
   key: string
 }
 
 async function* walkKeys(root: string, scope: ListScope, dir = root, dirKey = ""): AsyncGenerator<ListItem> {
   const slash = scope.prefix.indexOf("/", dirKey.length)
   const folder = slash < 0 ? undefined : scope.prefix.slice(dirKey.length, slash)
-  const children = (await readDirectory(root, dir, folder)).flatMap((entry) => {
+  const children = (await readDirectory(root, dir, folder, scope.verifiedDirs)).flatMap((entry) => {
     if (dirKey === "" && entry.name === ".vitehub") return []
     if (entry.isDirectory()) {
       return [
@@ -618,7 +539,7 @@ async function* walkKeys(root: string, scope: ListScope, dir = root, dirKey = ""
     const child = children[index]!
     if (!child.directory) {
       if (!child.key.startsWith(scope.prefix) || child.key <= scope.after) continue
-      if (!child.folderObject || await scope.hasFolderObject(child.key)) yield { folder: false, key: child.key }
+      if (!child.folderObject || await scope.hasFolderObject(child.key)) yield { folder: false, folderObject: child.folderObject, key: child.key }
       continue
     }
     const belowPrefix = child.key.length > scope.prefix.length && child.key.startsWith(scope.prefix)
@@ -642,22 +563,25 @@ async function* walkKeys(root: string, scope: ListScope, dir = root, dirKey = ""
   }
 }
 
-async function findFirstBlob(root: string, dir: string, dirKey: string, hasFolderObject: ListScope["hasFolderObject"]): Promise<string | undefined> {
-  const entries = await readDirectory(root, dir)
+async function findFirstBlob(root: string, dir: string, dirKey: string, hasFolderObject: ListScope["hasFolderObject"], verifiedDirs?: VerifiedDirs): Promise<string | undefined> {
+  const entries = await readDirectory(root, dir, undefined, verifiedDirs)
   const file = entries.find(entry => entry.isFile())
   if (file) return `${dirKey}${file.name}`
   for (const entry of entries) {
     if (!entry.isDirectory()) continue
     const key = `${dirKey}${entry.name}`
     if (await hasFolderObject(key)) return key
-    const nested = await findFirstBlob(root, resolve(dir, entry.name), `${key}/`, hasFolderObject)
+    const nested = await findFirstBlob(root, resolve(dir, entry.name), `${key}/`, hasFolderObject, verifiedDirs)
     if (nested !== undefined) return nested
   }
   return undefined
 }
 
-async function listEntries(root: string, paths: string[]) {
-  const entries = await Promise.all(paths.map(path => readEntry(root, path)))
+async function listEntries(root: string, items: SelectedKey[], verifiedDirs: VerifiedDirs) {
+  const entries = await mapWithLimit(items, 32, item => readEntry(root, item.key, undefined, {
+    folderObject: item.folderObject,
+    verifiedDirs,
+  }))
   return entries.filter((entry): entry is FsBlobEntry => Boolean(entry))
 }
 
@@ -665,15 +589,17 @@ async function listKeys(root: string, options: BlobListOptions, after: string): 
   const limit = options.limit ?? 1000
   const folded = Boolean(options.folded)
   const folders: string[] = []
-  const selected: string[] = []
+  const selected: SelectedKey[] = []
+  const verifiedDirs: VerifiedDirs = new Map()
   const atPageLimit = () => selected.length >= limit && (limit > 0 || !folded)
-  const hasFolderObject = folderObjectIndex(root)
+  const hasFolderObject = folderObjectIndex(root, verifiedDirs)
   const folderHasBlob = createFolderPresenceCheck(root, {
     ...folderIndexOps,
-    findFirstBlob: (dir, dirKey) => findFirstBlob(root, dir, dirKey, hasFolderObject),
+    assertNoSymlinkPath: (dirRoot, path) => assertNoSymlinkPath(dirRoot, path, verifiedDirs),
+    findFirstBlob: (dir, dirKey) => findFirstBlob(root, dir, dirKey, hasFolderObject, verifiedDirs),
     hasFolderObject,
   })
-  const keys = walkKeys(root, { after, atPageLimit, folded, folderHasBlob, hasFolderObject, prefix: options.prefix || "" })
+  const keys = walkKeys(root, { after, atPageLimit, folded, folderHasBlob, hasFolderObject, prefix: options.prefix || "", verifiedDirs })
   let hasMore = false
 
   for await (const item of keys) {
@@ -683,11 +609,11 @@ async function listKeys(root: string, options: BlobListOptions, after: string): 
     }
     if (item.folder) folders.push(item.key)
     else if (limit === 0) hasMore = true
-    else selected.push(item.key)
+    else selected.push({ folderObject: Boolean(item.folderObject), key: item.key })
   }
 
-  const entries = await listEntries(root, selected)
-  const last = selected.at(-1) ?? after
+  const entries = await listEntries(root, selected, verifiedDirs)
+  const last = selected.at(-1)?.key ?? after
   return {
     cursor: hasMore ? encodeCursor(last) : null,
     folders,
@@ -919,11 +845,11 @@ export function createDriver(options: ResolvedFsBlobStoreConfig): BlobDriverAdap
         }
       }
 
-      await Promise.all((Array.isArray(pathnames) ? pathnames : [pathnames]).map(pathname => oneWriteAtATime(pathname, async () => {
+      await mapWithLimit(Array.isArray(pathnames) ? pathnames : [pathnames], 32, pathname => oneWriteAtATime(pathname, async () => {
         const removed = await Promise.all([resolveBlobPath(root, pathname), folderObjectPath(root, pathname)].map(path => unpublish(pathname, path)))
         if (!removed.some(Boolean)) await removeMetadata(root, pathname)
         await invalidateFolderWitnesses(root, normalizedPathname(root, pathname), folderIndexOps)
-      })))
+      }))
     },
     get: pathname => get(pathname),
     getBounded: get,
