@@ -54,9 +54,7 @@ export async function runWorkspaceInspectionCommand(
     signal: options.signal,
     rejectOnCallerAbort: true,
     timeoutReason: new Error("Workspace inspection preflight timed out."),
-    run: async (signal) =>
-      await preflightWorkspaceInspectionCommand(segments, options.fs, options.broadSearchPaths, options.cwd, signal)
-      ?? await preflightMissingWorkspacePath(command, segments, options.fs, options.cwd, signal),
+    run: signal => preflightWorkspaceInspection(command, segments, options.fs, options.broadSearchPaths, options.cwd, signal),
     onTimeout: () => ({ command, cwd: options.cwd, event: "command_timed_out", exitCode: null, stderr: `[vitehub] Workspace shell command timed out after ${timeout}ms.`, stdout: "", timedOut: true, workspaceGuardrail: { kind: "timeout" } }),
   })
   if (preflight) { chargeRejected(); return limitInspectionObservation(preflight, maxOutputLength) }
@@ -64,14 +62,9 @@ export async function runWorkspaceInspectionCommand(
   if (pipedBroadSearch) { chargeRejected(); return limitInspectionObservation(pipedBroadSearch, maxOutputLength) }
   const unsupported = preflightUnsupportedWorkspaceCommand(command, segments, options.commands, Boolean(driver))
   if (unsupported) { chargeRejected(); return limitInspectionObservation(unsupported, maxOutputLength) }
-  const shellDriver = driver ?? createJustBashDriver({
-    commands: options.commands,
-    cwd: options.cwd || workspaceMountPoint,
-    fs: options.fs,
-    networkGrants: options.networkGrants,
-  })
-  const session = new ShellSessionCore(shellDriver, { maxOutputLength, timeout })
   const cwd = options.cwd || workspaceMountPoint
+  const shellDriver = driver ?? getCachedJustBashDriver(options.fs, options.commands, cwd, options.networkGrants)
+  const session = new ShellSessionCore(shellDriver, { maxOutputLength, timeout })
   const result = await session.exec(command, {
     budget: options.budget,
     budgetCharged: options.budgetCharged,
@@ -201,41 +194,142 @@ function staticCommandWord(parts: WordNode["parts"]): string | undefined {
   return word
 }
 
-async function preflightWorkspaceInspectionCommand(segments: WorkspaceInspectionCommandSegment[], fs: WorkspaceShellFileSystem, broadSearchPaths: string[] = [], cwd = workspaceMountPoint, signal?: AbortSignal): Promise<ShellObservation | undefined> {
-  try {
-    for await (const { segment, cwd: segmentCwd } of walkWorkspaceInspectionCommand(segments, fs, cwd, signal)) {
-      signal?.throwIfAborted()
-      if (isBroadWorkspaceSearch(segment, broadSearchPaths, segmentCwd)) return broadWorkspaceSearchFeedback(broadSearchPaths)
-    }
+const maxParallelPathChecks = 16
+const maxCachedDriversPerFs = 16
+const defaultJustBashDrivers = new WeakMap<WorkspaceShellFileSystem, Map<string, ShellDriver>>()
+const networkGrantIds = new WeakMap<ShellNetworkGrantExecutor, number>()
+let nextNetworkGrantId = 1
+
+function networkGrantCacheId(networkGrants: ShellNetworkGrantExecutor | undefined): number {
+  if (!networkGrants) return 0
+  let id = networkGrantIds.get(networkGrants)
+  if (id === undefined) {
+    id = nextNetworkGrantId++
+    networkGrantIds.set(networkGrants, id)
   }
-  catch {
-    signal?.throwIfAborted()
-    return undefined
-  }
+  return id
 }
 
-async function preflightMissingWorkspacePath(command: string, segments: WorkspaceInspectionCommandSegment[], fs: WorkspaceShellFileSystem, cwd = workspaceMountPoint, signal?: AbortSignal): Promise<ShellObservation | undefined> {
+function commandsCacheKey(commands: readonly string[] | undefined): string {
+  if (commands === undefined) return "*"
+  if (commands.length === 0) return "[]"
+  return JSON.stringify([...new Set(commands)].sort())
+}
+
+function getCachedJustBashDriver(
+  fs: WorkspaceShellFileSystem,
+  commands: string[] | undefined,
+  cwd: string,
+  networkGrants: ShellNetworkGrantExecutor | undefined,
+): ShellDriver {
+  let drivers = defaultJustBashDrivers.get(fs)
+  if (!drivers) {
+    drivers = new Map()
+    defaultJustBashDrivers.set(fs, drivers)
+  }
+  const key = `${networkGrantCacheId(networkGrants)}\0${cwd.length}:${cwd}\0${commandsCacheKey(commands)}`
+  const existing = drivers.get(key)
+  if (existing) {
+    if (drivers.size > 1) {
+      drivers.delete(key)
+      drivers.set(key, existing)
+    }
+    return existing
+  }
+  const created = createJustBashDriver({
+    commands,
+    cwd,
+    fs,
+    networkGrants,
+  })
+  if (drivers.size >= maxCachedDriversPerFs) {
+    const oldestKey = drivers.keys().next().value
+    if (oldestKey !== undefined) drivers.delete(oldestKey)
+  }
+  drivers.set(key, created)
+  return created
+}
+
+async function preflightWorkspaceInspection(
+  command: string,
+  segments: WorkspaceInspectionCommandSegment[],
+  fs: WorkspaceShellFileSystem,
+  broadSearchPaths: string[] = [],
+  cwd = workspaceMountPoint,
+  signal?: AbortSignal,
+): Promise<ShellObservation | undefined> {
+  const missingPathSegments: Array<{ segment: WorkspaceInspectionCommandSegment, cwd: string }> = []
+  let collectMissingPaths = true
   try {
-    for await (const { segment, cwd: segmentCwd } of walkWorkspaceInspectionCommand(segments, fs, cwd, signal)) {
+    for await (const entry of walkWorkspaceInspectionCommand(segments, fs, cwd, signal)) {
       signal?.throwIfAborted()
-      for (const path of segment.paths) {
-        if (!isConcreteWorkspacePath(path)) continue
-        const absolutePath = resolvedWorkspaceCwd(segmentCwd, path)
-        if (posix.normalize(absolutePath) === devNullPath) continue
-        const resolvedPath = cleanWorkspaceShellPath(absolutePath)
-        const exists = await fs.exists(resolvedPath)
-        signal?.throwIfAborted()
-        if (exists) continue
-        if (segment.separatorAfter === "||") continue
-        return missingWorkspacePathFeedback(command, resolvedPath)
+      if (collectMissingPaths) {
+        if (entry.segment.separatorAfter === "||") {
+          collectMissingPaths = false
+        }
+        else {
+          missingPathSegments.push(entry)
+          if (entry.segment.separatorAfter === "&&") collectMissingPaths = false
+        }
       }
-      if (segment.separatorAfter === "&&" || segment.separatorAfter === "||") return undefined
+      if (isBroadWorkspaceSearch(entry.segment, broadSearchPaths, entry.cwd)) {
+        return broadWorkspaceSearchFeedback(broadSearchPaths)
+      }
+    }
+  }
+  catch {
+    signal?.throwIfAborted()
+  }
+
+  try {
+    for (const { segment, cwd: segmentCwd } of missingPathSegments) {
+      signal?.throwIfAborted()
+      const resolvedPaths: string[] = []
+      let resolutionFailed = false
+      for (const path of segment.paths) {
+        try {
+          if (!isConcreteWorkspacePath(path)) continue
+          const absolutePath = resolvedWorkspaceCwd(segmentCwd, path)
+          if (posix.normalize(absolutePath) === devNullPath) continue
+          resolvedPaths.push(cleanWorkspaceShellPath(absolutePath))
+        }
+        catch {
+          resolutionFailed = true
+          break
+        }
+      }
+      if (resolvedPaths.length === 1) {
+        const exists = await fs.exists(resolvedPaths[0]!)
+        signal?.throwIfAborted()
+        if (!exists) return missingWorkspacePathFeedback(command, resolvedPaths[0]!)
+      }
+      else if (resolvedPaths.length > 1) {
+        const checkPath = async (path: string) => {
+          try {
+            return await fs.exists(path)
+          }
+          catch {
+            return undefined
+          }
+        }
+        const checks = resolvedPaths.slice(0, maxParallelPathChecks).map(checkPath)
+        for (const [index, path] of resolvedPaths.entries()) {
+          const exists = await checks.shift()
+          signal?.throwIfAborted()
+          if (exists === undefined) return undefined
+          if (!exists) return missingWorkspacePathFeedback(command, path)
+          const next = resolvedPaths[index + maxParallelPathChecks]
+          if (next !== undefined) checks.push(checkPath(next))
+        }
+      }
+      if (resolutionFailed) return undefined
     }
   }
   catch {
     signal?.throwIfAborted()
     return undefined
   }
+  return undefined
 }
 
 async function* walkWorkspaceInspectionCommand(segments: WorkspaceInspectionCommandSegment[], fs: WorkspaceShellFileSystem, cwd: string, signal?: AbortSignal) {
