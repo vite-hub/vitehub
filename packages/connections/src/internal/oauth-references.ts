@@ -42,7 +42,7 @@ export function oauthReferences(db: EnvSqlRunner, namespace: string, initialize:
     await prepareReferences()
     if (db.postgres) {
       const payload = JSON.stringify(unique.map(([name, key]) => ({ key, name, revision: crypto.randomUUID() })))
-      await db.run(sql`INSERT INTO vitehub_connection_oauth_refs (namespace, name, key, revision) SELECT ${namespace}, r.name, r.key, r.revision FROM jsonb_to_recordset(${payload}::jsonb) AS r(name TEXT, key TEXT, revision TEXT) ON CONFLICT (namespace, key, name) DO UPDATE SET revision = excluded.revision`)
+      await db.run(sql`INSERT INTO vitehub_connection_oauth_refs (namespace, name, key, revision) SELECT ${namespace}, r.name, r.key, r.revision FROM jsonb_to_recordset(${payload}::text::jsonb) AS r(name TEXT, key TEXT, revision TEXT) ON CONFLICT (namespace, key, name) DO UPDATE SET revision = excluded.revision`)
       return
     }
     const payload = JSON.stringify(unique.map(([name, key]) => [name, key, crypto.randomUUID()]))
@@ -53,7 +53,7 @@ export function oauthReferences(db: EnvSqlRunner, namespace: string, initialize:
     if (!stale.length) return
     const payload = JSON.stringify(stale)
     const candidates = db.postgres
-      ? sql`SELECT name, key, revision FROM jsonb_to_recordset(${payload}::jsonb) AS r(name TEXT, key TEXT, revision TEXT)`
+      ? sql`SELECT name, key, revision FROM jsonb_to_recordset(${payload}::text::jsonb) AS r(name TEXT, key TEXT, revision TEXT)`
       : sql`SELECT json_extract(value, '$.name'), json_extract(value, '$.key'), json_extract(value, '$.revision') FROM json_each(${payload})`
     await db.run(sql`DELETE FROM vitehub_connection_oauth_refs WHERE namespace = ${namespace} AND (name, key, revision) IN (${candidates}) AND key IN (SELECT key FROM vitehub_connection_oauth_refs WHERE namespace = ${namespace} AND name = ${target}) AND NOT EXISTS (SELECT 1 FROM ${leaseTable} WHERE ${scope}name = vitehub_connection_oauth_refs.name)`)
   }
