@@ -211,6 +211,21 @@ describe("composer core: mention names", () => {
     expect(both.state.value).toBe("@marta ");
   });
 
+  it("rewrites an earlier display name when the next username is the same label", async () => {
+    const people = [{ id: "agent", name: "River", username: "review-2" }, { id: "user", name: "River", username: "river" }];
+    const { core, type, key, state, sent } = setup({ search: () => async () => people });
+    await type("@rev");
+    key("Enter");
+    expect(state.value).toBe("@River ");
+    await Promise.resolve();
+    await type("@River @riv");
+    key("ArrowDown");
+    key("Enter");
+    expect(state.value).toBe("@review-2 @river ");
+    core.submit({ text: state.value });
+    expect(sent[0]?.mentions).toEqual(["agent", "user"]);
+  });
+
   it("drops a removed mention even if another name starts with it", () => {
     const { core, sent, state } = setup({ personOf: (id) => ({ id, name: id === "short" ? "Ana" : "Ana Ruiz" }) });
     state.mentions = ["short", "long"];

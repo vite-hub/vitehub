@@ -132,6 +132,12 @@ describe("mentions", () => {
     expect(commentMentionedNames(message({ mentions: ["ben"] }), [ben, { id: "ben", name: "Benito" }])).toEqual([{ id: "ben", name: "Benito" }]);
   });
 
+  it("checks a submitted prefix against a longer stored name missing from the directory", () => {
+    const original = message({ body: "@Ana @Ana Ruiz", mentions: ["short", "long"] });
+    const edit = { body: "@Ana Ruiz", mentions: ["short"], mentionNames: { short: "Ana" } };
+    expect(commentSavedMentions(original, edit, [{ id: "short", name: "Ana" }, { id: "long", name: "Ana Ruiz" }])).toEqual(["long"]);
+  });
+
   it("does not restore a removed name from the start of a new mention", () => {
     const original = message({ body: "Hi @Ana", mentions: ["short"] });
     const edit = { body: "Hi @Ana Ruiz", mentions: ["long"], mentionNames: { long: "Ana Ruiz" } };

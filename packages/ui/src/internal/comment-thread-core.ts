@@ -94,10 +94,11 @@ export function commentMentionedNames(message: CommentMessage, known: readonly C
  * keeps the mentions whose `@name` is still in the text, and adds the ones that the composer picked.
  */
 export function commentSavedMentions(message: CommentMessage, submit: { body: string; mentions: readonly string[]; mentionNames?: Record<string, string> }, names: readonly CommentMentionedName[]): string[] {
-  const candidates = names.map(({ id, name }) => ({ id, names: [name] }));
-  for (const [id, name] of Object.entries(submit.mentionNames ?? {})) candidates.push({ id, names: [name] });
-  const kept = submit.body === message.body ? message.mentions : matchMentionNames(submit.body, candidates).keys();
-  return [...new Set([...kept, ...submit.mentions])];
+  if (submit.body === message.body) return [...new Set([...message.mentions, ...submit.mentions])];
+  const labels = new Map(names.map(({ id, name }) => [id, name]));
+  for (const [id, name] of Object.entries(submit.mentionNames ?? {})) labels.set(id, name);
+  const kept = matchMentionNames(submit.body, Array.from(labels, ([id, name]) => ({ id, names: [name] })));
+  return [...new Set([...kept.keys(), ...submit.mentions.filter((id) => !labels.has(id))])];
 }
 
 /** The people of a thread, once each: the `extra` people, the authors, and the signed-in user. */

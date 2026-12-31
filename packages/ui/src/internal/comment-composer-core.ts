@@ -128,6 +128,7 @@ export function createCommentComposerCore(host: CommentComposerHost) {
   let dismissed: number | undefined;
   let buttonsWidth = 0;
   let origin: Element | null | undefined;
+  const selected = new Map<string, CommentUser>();
   let mirror: HTMLElement | undefined;
   let parts = new WeakMap<File, FileUIPart>();
   const urls = new Set<string>();
@@ -334,14 +335,38 @@ export function createCommentComposerCore(host: CommentComposerHost) {
       return;
     }
     const caret = field.selectionStart;
-    const taken = [...picked].map(([id, chosen]) => ({ id, name: chosen }));
-    const name = mentionName(person, [...current.items, ...taken]);
+    let before = host.value().slice(0, current.start);
+    let after = host.value().slice(caret).replace(/^ /u, "");
+    const taken = Array.from(matchedNames(before + " " + after), ([id, name]) => ({ id, name }));
+    const name = taken.find((item) => item.id === person.id)?.name ?? mentionName(person, [...current.items, ...taken]);
+    const conflict = taken.find((item) => item.id !== person.id && item.name.toLowerCase() === name.toLowerCase());
+    if (conflict) {
+      const earlier = selected.get(conflict.id) ?? host.personOf(conflict.id);
+      const replacement = earlier?.username;
+      if (!replacement || taken.some((item) => item.name.toLowerCase() === replacement.toLowerCase())) {
+        view.hint = "These mentions have the same name. Select one recipient.";
+        setMenu(null);
+        return;
+      }
+      const rewrite = (text: string) => {
+        let offset = 0;
+        return splitMentions(text, taken).map((part) => {
+          const start = offset;
+          offset += typeof part === "string" ? part.length : part.name.length + 1;
+          return typeof part !== "string" && part.id === conflict.id ? `@${replacement}` : text.slice(start, offset);
+        }).join("");
+      };
+      before = rewrite(before);
+      after = rewrite(after);
+      picked.set(conflict.id, replacement);
+    }
     const insert = `@${name} `;
-    const next = host.value().slice(0, current.start) + insert + host.value().slice(caret).replace(/^ /u, "");
+    const next = before + insert + after;
+    selected.set(person.id, person);
     picked.set(person.id, name);
     host.setValue(next);
     if (!host.mentions().includes(person.id)) host.setMentions([...host.mentions(), person.id]);
-    const position = current.start + insert.length;
+    const position = before.length + insert.length;
     setMenu(null);
     void host.settled().then(() => {
       field.setSelectionRange(position, position);
