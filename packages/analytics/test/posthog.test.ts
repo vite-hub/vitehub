@@ -65,3 +65,46 @@ it("names the variable that is missing, and the answer of PostHog when it refuse
   expect(error).toMatchObject({ code: "ANALYTICS_OPERATION_FAILED" })
   expect(error?.why).toContain("HTTP 429 quota exceeded")
 })
+
+it("runs funnels with a single windowFunnel pass and parses step counts", async () => {
+  const since = new Date("2026-12-20T00:00:00.000Z")
+  const until = new Date("2026-12-21T00:00:00.000Z")
+  const steps = ["pageview", "sign'up\\now", "s3", "s4", "s5", "s6", "s7", "s8", "s9", "s10"]
+  const { calls, fetch } = platform([[100, "42", 10, 5, 4, 3, 2, 1, 1, 0]])
+  const instance = createAnalytics(createPostHogAnalyticsDriver({ ...keys, fetch }))
+  const [error, result] = await instance.funnel({ since, until, steps })
+  expect(error).toBeUndefined()
+  expect(result).toEqual([
+    { event: "pageview", visitors: 100 },
+    { event: "sign'up\\now", visitors: 42 },
+    { event: "s3", visitors: 10 },
+    { event: "s4", visitors: 5 },
+    { event: "s5", visitors: 4 },
+    { event: "s6", visitors: 3 },
+    { event: "s7", visitors: 2 },
+    { event: "s8", visitors: 1 },
+    { event: "s9", visitors: 1 },
+    { event: "s10", visitors: 0 },
+  ])
+  const hogql = String(Reflect.get(Object(calls[0]?.body.query), "query"))
+  expect(hogql.match(/\bfrom\s+events\b/gi)).toHaveLength(1)
+  expect(hogql.match(/\bjoin\b/gi)).toBeNull()
+  expect(hogql).toContain("windowFunnel(86400)(timestamp, event = '$pageview', event = 'sign\\'up\\\\now'")
+  expect(hogql).toContain("countIf(level >= 1)")
+  expect(hogql).toContain("countIf(level >= 10)")
+  expect(hogql).toContain("event in ('$pageview', 'sign\\'up\\\\now'")
+  expect(hogql).toContain("properties.$vitehub_visitor is not null group by properties.$vitehub_visitor")
+})
+
+it("clamps PostHog funnel window to at least 1 second and handles empty results", async () => {
+  const since = new Date("2026-12-20T00:00:00.000Z")
+  const until = new Date(since.getTime() + 1)
+  const { calls, fetch } = platform([])
+  const instance = createAnalytics(createPostHogAnalyticsDriver({ ...keys, fetch }))
+  expect(await instance.funnel({ since, until, steps: ["pageview", "signup"] })).toEqual([undefined, [
+    { event: "pageview", visitors: 0 },
+    { event: "signup", visitors: 0 },
+  ]])
+  const hogql = String(Reflect.get(Object(calls[0]?.body.query), "query"))
+  expect(hogql).toContain("windowFunnel(1)(timestamp, event = '$pageview', event = 'signup')")
+})

@@ -195,14 +195,12 @@ export function createDatabaseAnalyticsDriver(database: AnalyticsDatabase | (() 
       ]
       for (const [index, name] of rest.entries()) {
         const previous = ctes[index]!
-        ctes.push(
-          db().$with(alias(index + 1)).as(
-            db().select({ visitor, reached }).from(table)
-              .innerJoin(previous, and(eq(previous.visitor, table.visitor), gte(table.time, previous.reached)))
-              .where(reach(name))
-              .groupBy(table.visitor),
-          ),
-        )
+        const matched = and(eq(table.name, name), eq(table.visitor, previous.visitor), gte(table.time, previous.reached), lt(table.time, query.until))
+        const selection = { visitor: sql<string>`${previous.visitor}`.as("visitor"), reached }
+        const joined = postgres()
+          ? db().select(selection).from(previous).innerJoin(table, and(matched, gte(table.time, query.since)))
+          : db().select(selection).from(previous).crossJoin(table).where(matched)
+        ctes.push(db().$with(alias(index + 1)).as(joined.groupBy(previous.visitor)))
       }
       const fields = Object.fromEntries(
         ctes.map((_, index) => [
