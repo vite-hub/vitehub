@@ -1,3 +1,4 @@
+/** Stores Connections and coordinates secret access, approvals and removal within the owner namespace. */
 import { createEnvBridge } from "@vite-hub/env/bridge"
 import { createDatabaseEnvStore, envSqlRunner, envTableStatements } from "@vite-hub/env/database"
 import type { EnvSqlBatchStatement, EnvStoreRotation } from "@vite-hub/env/database"
@@ -16,6 +17,7 @@ import * as v from "valibot"
 
 import { connectionsErrorDiagnostics } from "./error-diagnostics.ts"
 import { resolveActivityRetention, type ResolvedActivityRetention } from "./internal/activity-retention.ts"
+import { oauthReferences } from "./internal/oauth-references.ts"
 import { ownerRemoval } from "./internal/owner-removal.ts"
 import { refuseClaim } from "./internal/refresh-takeover.ts"
 import { registerConnectedUse, type ConnectedUseInput, type ConnectedUseResult } from "./internal/store-fast-path.ts"
@@ -478,9 +480,10 @@ export function createDatabaseConnectionStore(options: { activityRetention?: Con
     return counts
   }
 
+  const defaultSecretsRead: EnvSecretStore["read"] = withInit((key: string) => envStore.secrets.read(key))
   const secrets: EnvSecretStore = {
     inspect: withInit((key: string) => envStore.secrets.inspect(key)),
-    read: withInit((key: string) => envStore.secrets.read(key)),
+    read: defaultSecretsRead,
     replace: withInit((input: Parameters<EnvSecretStore["replace"]>[0]) => envStore.secrets.replace(input)),
   }
   aliasBatchedAuditRead(envStore.secrets.read, envStore.access.append, secrets.read, access.append)
@@ -598,7 +601,7 @@ export function createDatabaseConnectionStore(options: { activityRetention?: Con
     return { handled: true, value }
   }
 
-  let referencesReady: Promise<void> | undefined
+  const { prepareReferences, removeStale, retain, retainMany } = oauthReferences(db, namespace, initialize)
   async function assertAtomicRemoval() {
     if (db.postgres) return
     const driver = options.db
@@ -623,20 +626,6 @@ export function createDatabaseConnectionStore(options: { activityRetention?: Con
     const results: unknown = await Reflect.apply(batch, driver, [prepared])
     const rows: unknown = Array.isArray(results) ? results.at(-1) : undefined
     return Array.isArray(rows) ? rows : []
-  }
-
-  async function prepareReferences() {
-    await initialize()
-    await (referencesReady ??= db.define(sql`CREATE TABLE IF NOT EXISTS vitehub_connection_oauth_refs (namespace TEXT NOT NULL, name TEXT NOT NULL, key TEXT NOT NULL, revision TEXT NOT NULL, PRIMARY KEY (namespace, key, name))`).catch((error: unknown) => {
-      referencesReady = undefined
-      throw error
-    }))
-  }
-
-  async function retain(name: string, key: string) {
-    if (!key.startsWith("connections-client/") && !key.startsWith("connections-server/")) return
-    await prepareReferences()
-    await db.run(sql`INSERT INTO vitehub_connection_oauth_refs (namespace, name, key, revision) VALUES (${namespace}, ${name}, ${key}, ${crypto.randomUUID()}) ON CONFLICT (namespace, key, name) DO UPDATE SET revision = excluded.revision`)
   }
 
   const noPendingDeadline = "9999-12-31T23:59:59.999Z"
@@ -728,16 +717,25 @@ export function createDatabaseConnectionStore(options: { activityRetention?: Con
         const refs = await db.all(sql`SELECT name, key, revision FROM vitehub_connection_oauth_refs WHERE namespace = ${namespace} AND name <> ${target}`)
         const live = new Set<string>()
         const unresolved = new Set<string>()
+        const toRetain: Array<readonly [string, string]> = []
+        const serverKeys = new Map<string, string | undefined>()
         async function restore(name: string, client?: { key: string }) {
-          const server = await serverKey(name).catch((error: unknown) => {
-            if (name === target) throw error
-            unresolved.add(name)
-            return undefined
-          })
+          let server: string | undefined
+          if (serverKeys.has(name)) {
+            server = serverKeys.get(name)
+          }
+          else {
+            server = await serverKey(name).catch((error: unknown) => {
+              if (name === target) throw error
+              unresolved.add(name)
+              return undefined
+            })
+            serverKeys.set(name, server)
+          }
           for (const key of [client?.key, server]) {
             if (!key) continue
             live.add(JSON.stringify([name, key]))
-            await retain(name, key)
+            toRetain.push([name, key])
           }
         }
         const pending = await db.all(sql`SELECT name, client FROM ${authorizationTable} WHERE ${scope}(expires_at > ${now} OR name = ${target})`)
@@ -745,23 +743,34 @@ export function createDatabaseConnectionStore(options: { activityRetention?: Con
           const { name, client } = v.parse(v.object({ name: identifier, client: v.nullable(v.string()) }), row)
           await restore(name, client ? v.parse(authorizationClientSchema, parseJson(client)) : undefined)
         }
-        const tokens = await db.all(sql`SELECT key FROM vitehub_env_secrets WHERE namespace = ${namespace} AND key LIKE 'connection/%'`)
+        const useBatchedRead = !!joinHelper && secrets.read === defaultSecretsRead
+        const tokens = useBatchedRead
+          ? await db.all(sql`SELECT key, payload, revision FROM vitehub_env_secrets WHERE namespace = ${namespace} AND key LIKE 'connection/%'`)
+          : await db.all(sql`SELECT key FROM vitehub_env_secrets WHERE namespace = ${namespace} AND key LIKE 'connection/%'`)
         for (const row of tokens) {
-          const { key } = v.parse(v.object({ key: identifier }), row)
-          const token = await secrets.read(key).catch((error: unknown) => {
+          const { key, payload, revision } = useBatchedRead
+            ? v.parse(v.object({ key: identifier, payload: v.unknown(), revision: v.unknown() }), row)
+            : { ...v.parse(v.object({ key: identifier }), row), payload: undefined, revision: undefined }
+          const token = await (useBatchedRead ? joinHelper.prepareJoinRead(key).decode({ payload, revision }) : secrets.read(key)).catch((error: unknown) => {
             if (key === `connection/${target}`) throw error
             return null
           })
-          if (token === null) return { preserveDiscovery: true }
+          if (token === null) {
+            await retainMany(toRetain)
+            return { preserveDiscovery: true }
+          }
           if (!token) continue
           const value = v.safeParse(v.pipe(v.string(), v.parseJson(), v.object({ accessToken: v.string(), client: v.optional(authorizationClientSchema) })), token.value)
           if (value.success) await restore(key.slice("connection/".length), value.output.client)
         }
+        await retainMany(toRetain)
+        const stale: Array<{ name: string, key: string, revision: string }> = []
         for (const row of refs) {
           const { name, key, revision } = v.parse(v.object({ name: identifier, key: identifier, revision: identifier }), row)
           if (live.has(JSON.stringify([name, key])) || (unresolved.has(name) && key.startsWith("connections-server/"))) continue
-          await db.run(sql`DELETE FROM vitehub_connection_oauth_refs WHERE namespace = ${namespace} AND name = ${name} AND key = ${key} AND revision = ${revision} AND key IN (SELECT key FROM vitehub_connection_oauth_refs WHERE namespace = ${namespace} AND name = ${target}) AND NOT EXISTS (SELECT 1 FROM ${leaseTable} WHERE ${scope}name = ${name})`)
+          stale.push({ name, key, revision })
         }
+        await removeStale(target, stale, leaseTable, scope)
         return { preserveDiscovery: unresolved.size > 0 }
       },
       async assertLease(name, owner, revision) {
