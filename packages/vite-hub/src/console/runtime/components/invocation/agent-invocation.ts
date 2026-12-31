@@ -836,7 +836,7 @@ function renderPreparationDetail(activity: InvocationActivity, url: string | und
 
 function renderDisclosureChevron(className: string) {
   return h("svg", { "aria-hidden": "true", class: className, fill: "none", viewBox: "0 0 24 24" }, [
-    h("path", { d: "m6 9 6 6 6-6", stroke: "currentColor", "stroke-linecap": "round", "stroke-linejoin": "round", "stroke-width": "2" }),
+    h("path", { d: "m6 9 6 6 6-6", stroke: "currentColor", "stroke-linecap": "round", "stroke-linejoin": "round", "stroke-width": "1.5" }),
   ]);
 }
 

@@ -354,6 +354,27 @@ function scanBoxes(scanFile: (file: string, text: string) => Finding[], exempt: 
     .flatMap(path => scanFile(path, readFileSync(join(repoRoot, path), "utf8")))
 }
 
+const drawingsAndDataLines = [
+  "docs/app/components/landing/",
+  "docs/app/pages/cms.vue",
+  "packages/docs/src/navigation.ts",
+  "packages/ui/registry/line-chart/",
+  "packages/ui/src/motion/",
+  "playground/illustrations/",
+  "packages/vite-hub/src/console/runtime/components/console-database.vue",
+]
+
+function scanIconStrokes(file: string, text: string): Finding[] {
+  const source = cssWithoutComments(file, withoutComments(file, text))
+  return [...source.matchAll(/(?<![\w[-])(?:stroke-width|strokeWidth)\\?["']?\s*[:=]\s*\{?\\?["']?(\d*\.?\d+)/g)]
+    .filter((match) => {
+      const stroke = Number(match[1])
+      const checkbox = stroke === 3 && source.slice(Math.max(0, match.index - 700), match.index).includes("checkbox")
+      return stroke !== 1.5 && stroke <= 3 && !checkbox
+    })
+    .map(match => ({ file, line: source.slice(0, match.index).split("\n").length, rule: "icon stroke", text: match[0] }))
+}
+
 describe("design rules", () => {
   const findings = scan()
 
@@ -428,6 +449,18 @@ describe("design rules", () => {
     ]
     for (const source of flagged) expect(scanIcons("a.vue", source), source).toHaveLength(1)
     expect(scanIcons("a.vue", `<a target="_blank">Docs</a><RouterLink to="/x"><Icon name="i-lucide-arrow-up-right" /></RouterLink>`)).toEqual([])
+  })
+
+  it("draws every icon with a 1.5px stroke", () => {
+    const found = scanBoxes(scanIconStrokes, drawingsAndDataLines).map(finding => `${finding.file}:${finding.line} ${finding.text}`)
+    expect(found, `Leave the stroke to the design system, or use 1.5. See docs/design/components.md#icons.\n${found.join("\n")}`).toEqual([])
+  })
+
+  it("finds icons with another stroke", () => {
+    const flagged = ["svg { stroke-width: 1.75; }", '<Icon stroke-width="2" />', "<Icon strokeWidth={1.75} />", 'h("path", { "stroke-width": "2" })', '"<g stroke-width=\\"2\\">"']
+    for (const source of flagged) expect(scanIconStrokes("a.ts", source), source).toHaveLength(1)
+    expect(scanIconStrokes("a.ts", 'svg { stroke-width: 1.5; } h("path", { "stroke-width": 1.5 })')).toEqual([])
+    expect(scanIconStrokes("a.css", '[data-slot="checkbox-indicator"] > svg { stroke-width: 3; } .other svg { width: 1rem; } .dot { stroke-width: 5; }')).toEqual([])
   })
 
   it("uses only the spaces of the design system", () => {

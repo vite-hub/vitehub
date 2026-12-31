@@ -120,7 +120,7 @@
 
   [data-trace-chevron] svg {
     stroke: currentColor;
-    stroke-width: 2;
+    stroke-width: 1.5;
   }
 
   [data-slot="trace-collapsible-trigger"][aria-expanded="true"] [data-trace-chevron] svg {
