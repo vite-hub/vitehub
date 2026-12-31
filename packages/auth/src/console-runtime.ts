@@ -26,7 +26,7 @@ import { accessPolicyPluginId } from "./access-policy.ts";
 import { membersVariable } from "./members.ts";
 import { readSignUpMode, signUpModePluginId, writeSignUpMode, type SignUpMode } from "./sign-up-mode.ts";
 import { authConsoleActionNames, authConsoleEventGroups } from "./console-types.ts";
-import { parseAuthEventList } from "./events.ts";
+import { aggregateAuthEventsWithActiveUsers, parseAuthEventList } from "./events.ts";
 import type { AuthEventCounts, AuthEventListInput, AuthEventStore } from "./events.ts";
 import type {
   AuthConsoleAction,
@@ -635,7 +635,7 @@ export function createAuthConsole<Options extends BetterAuthOptions>(
     const db = ctx.options.database ? ctx.adapter : undefined;
     const persistedSessions =
       db && (!ctx.options.secondaryStorage || ctx.options.session?.storeSessionInDatabase);
-    const [users, newUsers, activeSessions, approvedAgents, analytics, recent, weekEvents] =
+    const [users, newUsers, activeSessions, approvedAgents, eventSummary, recent] =
       await Promise.all([
         db ? db.count({ model: "user" }) : null,
         db
@@ -654,9 +654,8 @@ export function createAuthConsole<Options extends BetterAuthOptions>(
             })
           : null,
         oauth ? (db ? db.count({ model: "oauthConsent" }) : null) : undefined,
-        events ? events.aggregate(window) : null,
+        events ? aggregateAuthEventsWithActiveUsers(events, window, week.toISOString()) : null,
         activity({ limit: 8 }),
-        events ? events.aggregate({ from: week.toISOString(), to: window.to }) : null,
       ]);
     const counts = (value: AuthEventCounts): AuthEventCounts => ({
       signIns: value.signIns,
@@ -669,13 +668,13 @@ export function createAuthConsole<Options extends BetterAuthOptions>(
       newUsers,
       activeSessions,
       ...(oauth ? { approvedAgents } : {}),
-      activeUsers: weekEvents?.totals.activeUsers ?? null,
+      activeUsers: eventSummary?.activeUsers ?? null,
       window,
       recent,
-      analytics: analytics
+      analytics: eventSummary
         ? {
-            days: analytics.days.map((day) => ({ day: day.day, ...counts(day) })),
-            totals: counts(analytics.totals),
+            days: eventSummary.analytics.days.map((day) => ({ day: day.day, ...counts(day) })),
+            totals: counts(eventSummary.analytics.totals),
           }
         : null,
     };
@@ -722,17 +721,26 @@ export function createAuthConsole<Options extends BetterAuthOptions>(
   async function ids(model: string, field: string, where: Where[] = []): Promise<string[]> {
     const db = await adapter();
     const result = new Set<string>();
+    const useKeyset = db.id !== "memory" && !where.some((clause) => clause.connector === "OR");
+    let lastId: string | undefined;
     for (let offset = 0; ; offset += 500) {
       const rows = await db.findMany<Row>({
         model,
-        where,
+        where: useKeyset && lastId !== undefined
+          ? [...where, { field: "id", operator: "gt", value: lastId, connector: "AND" }]
+          : where,
         select: ["id", field],
-        offset,
+        ...(useKeyset ? {} : { offset }),
         limit: 500,
         sortBy: { field: "id", direction: "asc" },
       });
       for (const row of rows) if (typeof row[field] === "string") result.add(string(row[field]));
       if (rows.length < 500) return [...result].sort();
+      if (useKeyset) {
+        const nextId = rows.at(-1)?.id;
+        if (typeof nextId !== "string" || (lastId !== undefined && nextId === lastId)) return [...result].sort();
+        lastId = nextId;
+      }
     }
   }
   async function users(query: AuthConsoleQuery = {}): Promise<AuthConsoleList<AuthConsoleUser>> {
@@ -822,16 +830,26 @@ export function createAuthConsole<Options extends BetterAuthOptions>(
   async function computedAdminIds(admin: ReturnType<typeof adminPlugin>): Promise<Set<string>> {
     const db = await adapter();
     const result = new Set<string>();
+    const useKeyset = db.id !== "memory";
+    let lastEmail: string | undefined;
     for (let offset = 0; ; offset += 500) {
       const rows = await db.findMany<Row>({
         model: "user",
+        ...(useKeyset && lastEmail !== undefined
+          ? { where: [{ field: "email", operator: "gt", value: lastEmail }] }
+          : {}),
         select: [...publicUserFields, "role"],
-        offset,
+        ...(useKeyset ? {} : { offset }),
         limit: 500,
         sortBy: { field: "email", direction: "asc" },
       });
       for (const [id, role] of await rolesOf(rows)) if (isAdmin(admin, id, role)) result.add(id);
       if (rows.length < 500) return result;
+      if (useKeyset) {
+        const nextEmail = rows.at(-1)?.email;
+        if (typeof nextEmail !== "string" || (lastEmail !== undefined && nextEmail === lastEmail)) return result;
+        lastEmail = nextEmail;
+      }
     }
   }
   async function enrichUsers(rows: Row[], preloadedProviders?: Promise<Map<string, Set<string>> | undefined>): Promise<AuthConsoleUser[]> {

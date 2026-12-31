@@ -6,7 +6,7 @@
  */
 import type { DBAdapter } from "better-auth";
 
-export type ConsoleAdapter = Pick<DBAdapter, "findMany" | "findOne" | "count">;
+export type ConsoleAdapter = Pick<DBAdapter, "findMany" | "findOne" | "count"> & { id?: string };
 export type ConsoleRow = Record<string, unknown>;
 
 export interface ConsoleUserSummary {
