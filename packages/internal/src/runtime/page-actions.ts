@@ -167,7 +167,7 @@ const barStyles = `${viteHubPillButtonStyles}
 [data-icon-only] :not([data-comment-trigger][data-chosen]) > [data-slot=label]{display:none}
 button.icon,[data-icon-only] button{padding:0 7px}
 button:disabled{opacity:.35;cursor:default}
-.count{min-width:16px;padding:0 4px;border-radius:4px;background:var(--vitehub-pill-hover);font-size:10px;line-height:17px;text-align:center;font-variant-numeric:tabular-nums}`
+.count{min-width:16px;padding:0 4px;border-radius:4px;background:var(--vitehub-pill-hover);font-size:12px;line-height:17px;text-align:center;font-variant-numeric:tabular-nums}`
 
 const panelStyles = `.customize{position:fixed;inset:auto;box-sizing:border-box;width:min(340px,var(--menu-width));margin:0;padding:0;overflow:hidden;flex-direction:column;border:1px solid var(--vitehub-pill-line);border-radius:var(--vitehub-pill-radius,12px);background:var(--vitehub-pill-surface,#111);color:var(--vitehub-pill-text);line-height:1.3;box-shadow:var(--vitehub-pill-shadow,0 16px 40px rgb(0 0 0/30%));color-scheme:dark;pointer-events:auto}
 .customize:popover-open{display:flex}
@@ -187,7 +187,7 @@ const panelStyles = `.customize{position:fixed;inset:auto;box-sizing:border-box;
 .customize .grip{min-width:24px;width:24px;padding:0;color:var(--vitehub-pill-muted);cursor:grab;touch-action:none}
 .customize .lifted{z-index:1;background:#2a2a2a;box-shadow:0 8px 20px rgb(0 0 0/40%)}
 .customize .lifted .grip{cursor:grabbing}
-.customize kbd{box-sizing:border-box;display:inline-grid;place-items:center;min-width:18px;height:18px;padding:0 4px;border-radius:4px;background:rgb(255 255 255/8%);font:500 11px/1 ui-sans-serif,system-ui,sans-serif;color:var(--vitehub-pill-muted)}
+.customize kbd{box-sizing:border-box;display:inline-grid;place-items:center;min-width:18px;height:18px;padding:0 4px;border-radius:4px;background:rgb(255 255 255/8%);font:500 12px/1 ui-sans-serif,system-ui,sans-serif;color:var(--vitehub-pill-muted)}
 .customize .aa{font-weight:600}
 .customize .aa:disabled{opacity:.35;cursor:default}
 .customize .foot{display:flex;align-items:center;gap:8px;padding:4px 6px 6px 12px;border-top:1px solid var(--vitehub-pill-line);color:var(--vitehub-pill-muted)}

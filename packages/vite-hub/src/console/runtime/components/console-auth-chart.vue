@@ -41,8 +41,8 @@ const dayLabel = (day: string) =>
         stroke="var(--border)"
         stroke-dasharray="3 4"
       />
-      <text x="0" y="15" font-size="10" fill="var(--muted-foreground)">{{ maximum }}</text>
-      <text x="0" y="160" font-size="10" fill="var(--muted-foreground)">0</text>
+      <text x="0" y="15" font-size="12" fill="var(--muted-foreground)">{{ maximum }}</text>
+      <text x="0" y="160" font-size="12" fill="var(--muted-foreground)">0</text>
       <g v-for="(day, index) in days" :key="day.day">
         <title>
           {{ dayLabel(day.day) }}: {{ day.signIns }} sign-ins, {{ day.signUps }} sign-ups

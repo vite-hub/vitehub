@@ -269,7 +269,7 @@ const touchIconButton = "pointer-coarse:size-11 max-[22.5rem]:pointer-coarse:w-1
   border-bottom: 1px dotted currentcolor;
   color: var(--ui-text-muted);
   font-family: var(--font-mono);
-  font-size: 0.625rem;
+  font-size: 0.75rem;
   font-weight: 500;
   letter-spacing: 0.02em;
   line-height: 1;

@@ -911,7 +911,7 @@ button.vitehub-app-tile:hover,
   box-shadow: inset 0 0 0 1px var(--border);
   color: inherit;
   font: inherit;
-  font-size: 0.6875rem;
+  font-size: 0.75rem;
   margin-right: 0.25rem;
   padding: 0 0.25rem;
 }

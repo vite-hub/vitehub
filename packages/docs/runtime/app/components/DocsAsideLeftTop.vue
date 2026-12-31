@@ -72,7 +72,7 @@ onMounted(focusMounted)
   gap: 0.5rem;
   padding-inline: 1rem;
   color: var(--ui-text-highlighted);
-  font-size: 0.9375rem;
+  font-size: 0.875rem;
   font-weight: 600;
 }
 
@@ -88,7 +88,7 @@ onMounted(focusMounted)
   border-bottom: 1px dotted currentcolor;
   color: var(--ui-text-muted);
   font-family: var(--font-mono);
-  font-size: 0.625rem;
+  font-size: 0.75rem;
   font-weight: 500;
 }
 

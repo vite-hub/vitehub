@@ -79,7 +79,7 @@ a:hover{color:var(--strong)}
 a:focus-visible{outline:2px solid var(--ring);outline-offset:2px;border-radius:6px}
 .button{display:inline-flex;align-items:center;min-height:32px;padding:0 12px;border-radius:6px;background:var(--button);color:var(--button-text);font-weight:500;text-decoration:none}
 .button:hover{color:var(--button-text);opacity:.9}
-code{font:11px/1.4 ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--muted)}
+code{font:12px/1.4 ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--muted)}
 .code{margin-top:16px}`;
 
 /**

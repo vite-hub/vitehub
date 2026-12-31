@@ -692,7 +692,7 @@ watch(editor, (instance) => {
 /* The writing surface shows focus with its caret, as a document does, not with a ring around the whole body. */
 .vitehub-markdown-editor__content {
   color: var(--ui-text);
-  font-size: 0.9375rem;
+  font-size: 0.875rem;
   line-height: 1.6;
   min-height: 40vh;
   outline: none;
@@ -720,7 +720,7 @@ watch(editor, (instance) => {
 .vitehub-markdown-editor__content h1 { font-size: 1.5rem; letter-spacing: -0.02em; line-height: 2rem; margin-top: 2rem; }
 .vitehub-markdown-editor__content h2 { font-size: 1.25rem; letter-spacing: -0.01em; line-height: 1.75rem; margin-top: 1.75rem; }
 .vitehub-markdown-editor__content h3 { font-size: 1.0625rem; line-height: 1.5rem; margin-top: 1.25rem; }
-.vitehub-markdown-editor__content h4 { font-size: 0.9375rem; margin-top: 1rem; }
+.vitehub-markdown-editor__content h4 { font-size: 0.875rem; margin-top: 1rem; }
 
 .vitehub-markdown-editor__content :is(ul, ol) { padding-inline-start: 1.5rem; }
 .vitehub-markdown-editor__content ul { list-style: disc; }
@@ -744,7 +744,7 @@ watch(editor, (instance) => {
   background: var(--muted);
   border-radius: calc(var(--radius) * 1.5);
   font-family: var(--font-mono);
-  font-size: 0.85em;
+  font-size: max(0.85em, 0.75rem);
   padding: 0.1em 0.3em;
 }
 

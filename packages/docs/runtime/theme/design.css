@@ -54,7 +54,7 @@ html:where(.vh-docs).dark .shiki span {
 .docs-content {
   --tw-prose-headings: var(--ui-text-highlighted);
   color: var(--ui-text-muted);
-  font-size: 0.9375rem;
+  font-size: 0.875rem;
   line-height: 1.7;
 }
 
@@ -112,7 +112,7 @@ html:where(.vh-docs).dark .shiki span {
 
 .docs-content h4:not(.not-prose *) {
   margin: 1.5rem 0 0.5rem;
-  font-size: 0.9375rem;
+  font-size: 0.875rem;
   font-weight: 600;
 }
 

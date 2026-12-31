@@ -495,7 +495,7 @@
   }
 
   :is([data-console="tags-item"], [data-console="select-chip"]) {
-    @apply inline-flex items-center gap-0.5 rounded-sm bg-elevated px-1.5 py-0.5 text-[10px]/3 font-medium wrap-anywhere text-default ring ring-accented ring-inset data-disabled:cursor-not-allowed data-disabled:opacity-75 data-highlighted:bg-accented;
+    @apply inline-flex items-center gap-0.5 rounded-sm bg-elevated px-1.5 py-0.5 text-xs/4 font-medium wrap-anywhere text-default ring ring-accented ring-inset data-disabled:cursor-not-allowed data-disabled:opacity-75 data-highlighted:bg-accented;
   }
 
   [data-console="tags-delete"] {

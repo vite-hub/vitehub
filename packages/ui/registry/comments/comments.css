@@ -10,7 +10,7 @@
       border-radius: 4px;
       padding-inline: 4px;
       font: inherit;
-      font-size: 10px;
+      font-size: 12px;
       line-height: 17px;
       font-variant-numeric: tabular-nums;
     }
@@ -48,7 +48,7 @@
     background: color-mix(in oklab, var(--vh-comment-mark), black 10%);
     border-radius: calc(var(--vh-radius) * 0.5);
     color: var(--vh-on-media, white);
-    font: 500 0.6875rem/1rem ui-monospace, SFMono-Regular, Menlo, monospace;
+    font: 500 0.75rem/1rem ui-monospace, SFMono-Regular, Menlo, monospace;
     font-variant-numeric: tabular-nums;
     left: -2px;
     padding: 0.0625rem 0.25rem;
@@ -149,7 +149,7 @@
     background: var(--vh-highlighted);
     border-radius: 9999px;
     color: var(--vh-inverted);
-    font-size: 0.625rem;
+    font-size: 0.75rem;
     font-weight: 600;
     line-height: 1;
     min-width: 1rem;
@@ -989,7 +989,7 @@
     background: color-mix(in oklab, var(--vh-highlighted) 55%, transparent);
     color: var(--vh-inverted);
     display: grid;
-    font-size: 0.9375rem;
+    font-size: 0.875rem;
     font-variant-numeric: tabular-nums;
     font-weight: 500;
     inset: 0;
@@ -1094,7 +1094,7 @@
     border-radius: 9999px;
     box-shadow: 0 0 0 2px var(--vh-bg);
     color: var(--vh-inverted);
-    font-size: 0.6875rem;
+    font-size: 0.75rem;
     font-variant-numeric: tabular-nums;
     font-weight: 600;
     height: 1.125rem;

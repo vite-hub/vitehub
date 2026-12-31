@@ -19,6 +19,15 @@ const surfaces = [
 
 const boxSurfaces = [...surfaces, "packages/ui/registry", "packages/ui/styles"]
 
+const textSurfaces = [
+  ...boxSurfaces,
+  "packages/ui/comment-marks.css",
+  "packages/internal/src/runtime",
+  "packages/comments/src",
+  "packages/connections/src",
+  "packages/vite-hub/src/page",
+]
+
 const allowed = [
   "packages/docs/runtime/theme/vitehub.css",
   "packages/vite-hub/src/console/runtime/client/theme.css",
@@ -336,6 +345,19 @@ function scanSpacing(file: string, text: string): Finding[] {
   return findings
 }
 
+const textSizes = new Set([12, 13, 14, 16])
+
+function scanTextSizes(file: string, text: string): Finding[] {
+  const source = cssWithoutComments(file, withoutComments(file, text))
+  const sizes = /(?<![\w-])(?:font(?:-size|Size)?\s*:\s*["'`]?(?:[1-9]00\s+)?|font-size=["']|text-\[(?:length:)?)(\d*\.?\d+)(rem|px)?(?![\w.%])/g
+  return [...source.matchAll(sizes)].flatMap((match) => {
+    const size = pixels(match[1]!, match[2] ?? "px")
+    const initials = size < 12 && /avatar|logo/.test(file + source.slice(source.lastIndexOf("}", match.index), match.index))
+    if (size === 0 || size > 16 || textSizes.has(Number(size.toFixed(3))) || initials) return []
+    return [{ file, line: source.slice(0, match.index).split("\n").length, rule: "text size", text: match[0] }]
+  })
+}
+
 function scanIcons(file: string, source: string): Finding[] {
   const patterns = [
     /\brotate-cw\b|\bRotateCw\b|\blucide[-:]settings-2\b|\bSettings2\b|↗/g,
@@ -344,8 +366,8 @@ function scanIcons(file: string, source: string): Finding[] {
   return patterns.flatMap(pattern => [...source.matchAll(pattern)].map(match => ({ file, line: source.slice(0, match.index + match[0].length).split("\n").length, rule: "icon", text: match[0].split("\n").at(-1)!.trim() })))
 }
 
-function scanBoxes(scanFile: (file: string, text: string) => Finding[], exempt: string[] = []): Finding[] {
-  const files = new Set(boxSurfaces.flatMap((surface) => {
+function scanBoxes(scanFile: (file: string, text: string) => Finding[], exempt: string[] = [], roots = boxSurfaces): Finding[] {
+  const files = new Set(roots.flatMap((surface) => {
     const root = join(repoRoot, surface)
     return surface.endsWith(".css") ? [root] : walkFiles(root, { ignoreDirs }).filter(file => sourceFile.test(file) || /\.(tsx|svelte)$/.test(file))
   }).map(file => relative(repoRoot, file)))
@@ -449,6 +471,28 @@ describe("design rules", () => {
       "<i class=\"ps-[1.125rem]\" />",
       "<i class=\"ps-[calc(1rem+0.375rem)]\" />",
     ].join("\n")).map(finding => finding.line)).toEqual([2, 3, 6, 9, 10])
+  })
+
+  it("uses only the text sizes of the design system", () => {
+    const found = scanBoxes(scanTextSizes, [], textSurfaces).map(finding => `${finding.file}:${finding.line} ${finding.text}`)
+    expect(found, `Use 12px, 13px, 14px, or 16px. See docs/design/tokens.md#type.\n${found.join("\n")}`).toEqual([])
+  })
+
+  it("finds text sizes off the scale", () => {
+    expect(scanTextSizes("example.vue", [
+      ".a { font-size: 0.75rem }",
+      ".b { font-size: 0.6875rem }",
+      ".c { font: 500 11px/1 sans-serif }",
+      ".d { font-size: 15px }",
+      ".e { font-size: 1.5rem }",
+      ".f { font-size: max(0.85em, 0.75rem) }",
+      ".avatar { font-size: 9px }",
+      ".avatar { font-size: 15px }",
+      "<i class=\"text-[10px]/3\" />",
+      "<i class=\"text-[13px]\" />",
+      "<text font-size=\"10\" />",
+      "{ fontSize: \"12.5px\" }",
+    ].join("\n")).map(finding => finding.line)).toEqual([2, 3, 4, 8, 9, 11, 12])
   })
 
   describe("hand-written motion", () => {
