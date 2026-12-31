@@ -100,7 +100,7 @@ function createTrackedPGliteDatabase(target: PGlite, onQuery?: (text: string) =>
 }
 
 describe("postgres transactional enqueue identity caching", () => {
-  it("caches own identity across transactions and verifies each transaction once", async () => {
+  it("caches own identity across transactions and checks the transaction on each send", async () => {
     const table = `jobs_${++tables}`
     let ownIdentityQueries = 0
     let txIdentityQueries = 0
@@ -144,7 +144,7 @@ describe("postgres transactional enqueue identity caching", () => {
       }
     })
     expect(ownIdentityQueries).toBe(0)
-    expect(txIdentityQueries).toBe(1)
+    expect(txIdentityQueries).toBe(10)
 
     ownIdentityQueries = 0
     txIdentityQueries = 0
@@ -224,6 +224,37 @@ describe("postgres transactional enqueue identity caching", () => {
     const [error] = await client.send({ afterEnd: true }, { transaction: retained })
     expect(error).toMatchObject({ code: "QUEUE_TRANSACTION_DATABASE_MISMATCH", why: expect.stringContaining("already ended") })
     await expect(engine.enqueue("jobs", [], retained)).rejects.toMatchObject({ code: "QUEUE_TRANSACTION_DATABASE_MISMATCH" })
+  })
+
+  it("rejects a second send in the same transaction when a temporary table shadows the jobs table", async () => {
+    const table = `jobs_${++tables}`
+    class PublicSchemaPool extends PGlitePool {
+      override async query(text: string, params?: unknown[]) {
+        const rewritten = text.includes("pg_postmaster_start_time")
+          ? text.replace(`to_regclass('${table}')`, `to_regclass('public."${table}"')`)
+          : text
+        return await super.query(rewritten, params)
+      }
+    }
+
+    const db = createTrackedPGliteDatabase(pglite)
+    engine = createPostgresQueueEngine({
+      connection: { client: new PublicSchemaPool({ pglite }) },
+      load: async () => ({ run: () => {} }),
+      missing: queue => new Error(`No Queue Definition ${queue}`),
+      queues: () => [],
+      table,
+    })
+    const client = createPostgresQueueClient(engine, "jobs")
+    await engine.status()
+
+    await db.transaction(async (tx) => {
+      expect((await client.send({ first: true }, { transaction: tx }))[0]).toBeUndefined()
+      await tx.$query!(`create temp table "${table}" (like public."${table}") on commit drop`, [])
+      const [error] = await client.send({ shadowed: true }, { transaction: tx })
+      expect(error).toMatchObject({ code: "QUEUE_TRANSACTION_DATABASE_MISMATCH" })
+    })
+    expect(await engine.jobs()).toHaveLength(1)
   })
 })
 

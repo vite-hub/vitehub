@@ -579,7 +579,6 @@ export function createPostgresQueueEngine(options: PostgresQueueEngineOptions): 
 
   const identityQuery = `select current_database() as database, extract(epoch from pg_postmaster_start_time())::text as started, to_regclass('${table}')::oid::text as relation`
   let ownIdentity: Promise<Record<string, unknown> | undefined> | undefined
-  const verifiedTxIdentity = new WeakMap<object, Promise<Record<string, unknown> | undefined>>()
 
   function readOwnIdentity(): Promise<Record<string, unknown> | undefined> {
     if (ownIdentity) return ownIdentity
@@ -616,27 +615,11 @@ export function createPostgresQueueEngine(options: PostgresQueueEngineOptions): 
   async function enqueueInTransaction(queue: string, prepared: readonly PreparedJob[], transaction: QueueTransaction) {
     const query = transactionQuery(transaction)
     await ensureTable()
-    if (prepared.length > 0) {
-      const cachedTx = verifiedTxIdentity.get(transaction)
-      if (cachedTx) {
-        const [ours, theirs] = await Promise.all([readOwnIdentity(), cachedTx])
-        if (identitiesMatch(ours, theirs)) return await insertJobs(queue, prepared, query)
-        if (verifiedTxIdentity.get(transaction) === cachedTx) verifiedTxIdentity.delete(transaction)
-      }
-    }
     const cachedOurs = ownIdentity !== undefined
-    const pendingTheirs = query(identityQuery, []).then(([row]) => row)
-    if (prepared.length > 0) {
-      verifiedTxIdentity.set(transaction, pendingTheirs)
-      pendingTheirs.catch(() => {
-        if (verifiedTxIdentity.get(transaction) === pendingTheirs) verifiedTxIdentity.delete(transaction)
-      })
-    }
-    const [ours, theirs] = await Promise.all([readOwnIdentity(), pendingTheirs])
+    const [ours, [theirs]] = await Promise.all([readOwnIdentity(), query(identityQuery, [])])
     if (!identitiesMatch(ours, theirs)) {
       if (cachedOurs) ownIdentity = undefined
       if (!cachedOurs || !identitiesMatch(await readOwnIdentity(), theirs)) {
-        if (verifiedTxIdentity.get(transaction) === pendingTheirs) verifiedTxIdentity.delete(transaction)
         throw queueErrorDiagnostics.QUEUE_TRANSACTION_DATABASE_MISMATCH({ reason: "database" })
       }
     }
