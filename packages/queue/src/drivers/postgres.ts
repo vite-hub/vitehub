@@ -21,7 +21,7 @@ import { delayMs, localQueueDeliveryRules, retryDeadBatchSize } from "./local.ts
 
 import type { LocalQueueClearFilter, LocalQueueDeliveryRules, LocalQueueJob, LocalQueueJobDetail, LocalQueueStatus, PostgresQueueClient, QueueDefinition, QueueDeliveryErrorDetails, QueueJobClaim, QueueJobsFilter, QueueJobStore, QueueRetryDeadResult, QueueTransaction } from "../types.ts"
 import type { LocalQueueEntry } from "./local.ts"
-import type { PostgresQueueDriver, PostgresQueueQuery } from "../internal/postgres-driver.ts"
+import type { PostgresQueueDriver } from "../internal/postgres-driver.ts"
 import type { SqlFragment } from "../internal/postgres-sql.ts"
 import type { QueueRetryLater } from "../internal/retry-later.ts"
 
@@ -154,10 +154,10 @@ export function createPostgresQueueEngine(options: PostgresQueueEngineOptions): 
     if (ownsClient) return db()
     return control ??= db().then(driver => driver.single())
   }
-  async function run(fragment: SqlFragment, query?: PostgresQueueQuery) {
+  async function run(fragment: SqlFragment) {
     const params: unknown[] = []
     const text = compile(fragment, params)
-    return await (query ?? (await db()).query)(text, params)
+    return await (await db()).query(text, params)
   }
   async function jobRows(fragment: SqlFragment): Promise<JobRow[]> {
     // SAFETY: these queue statements select the fixed job columns with timestamps converted to text.
