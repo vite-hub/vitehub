@@ -45,20 +45,28 @@ const startedWork = new WeakMap<RequestLog, Map<string, { count: number, ids: Se
 export function logStartedWork(input: unknown, field: string, keys: { count: string, ids: string }, ids: readonly (string | undefined)[]): void {
   const log = requestLog(input)
   if (!log) return
-  const fields = startedWork.get(log) ?? new Map<string, { count: number, ids: Set<string> }>()
-  startedWork.set(log, fields)
-  const work = fields.get(field) ?? { count: 0, ids: new Set<string>() }
-  fields.set(field, work)
+  let fields = startedWork.get(log)
+  if (!fields) {
+    fields = new Map<string, { count: number, ids: Set<string> }>()
+    startedWork.set(log, fields)
+  }
+  let work = fields.get(field)
+  if (!work) {
+    work = { count: 0, ids: new Set<string>() }
+    fields.set(field, work)
+  }
   const counted = work.count
-  const listed = Math.min(work.ids.size, startedWorkIdLimit)
+  let added: string[] | undefined
   for (const id of ids) {
     if (id !== undefined && work.ids.has(id)) continue
     work.count++
-    if (id !== undefined) work.ids.add(id)
+    if (id !== undefined) {
+      if (work.ids.size < startedWorkIdLimit) (added ??= []).push(id)
+      work.ids.add(id)
+    }
   }
   if (work.count === counted) return
-  const added = [...work.ids].slice(listed, startedWorkIdLimit)
-  log.set({ [field]: { [keys.count]: work.count, ...(added.length ? { [keys.ids]: added } : {}) } })
+  log.set({ [field]: { [keys.count]: work.count, ...(added ? { [keys.ids]: added } : {}) } })
 }
 
 /** The part of evlog's standalone logger that ViteHub uses. evlog's `createLogger` fits it. */
