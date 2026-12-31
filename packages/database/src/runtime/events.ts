@@ -244,6 +244,7 @@ type EventDatabase = IdempotencyDatabase & { batch?: unknown, transaction?: unkn
 
 export function createEvents(db: EventDatabase, outbox: Outbox, { listenerTimeoutMs = defaultListenerTimeoutMs, sources }: CreateEventsOptions = {}): Events {
   let lastPrunedAt: number | undefined
+  let orphanMarkersSwept = false
   async function executeListener(entry: OutboxEntry): Promise<string | undefined> {
     const event = readEvent(entry)
     const name = entry.topic.slice(eventsNamespace.length + 1)
@@ -302,11 +303,24 @@ export function createEvents(db: EventDatabase, outbox: Outbox, { listenerTimeou
     }
     if (lastPrunedAt === undefined || now < lastPrunedAt || now - lastPrunedAt >= pruneIntervalMs) {
       lastPrunedAt = now
+      const prunedKeys = new Set<string>()
       result.pruned = outbox.pruneSweep
-        ? await outbox.pruneSweep({ namespace: eventsNamespace, sentBefore: now - sentRetentionMs, failedBefore: now - failedRetentionMs })
+        ? await outbox.pruneSweep({ namespace: eventsNamespace, sentBefore: now - sentRetentionMs, failedBefore: now - failedRetentionMs, prunedKeys })
         : (await outbox.prune(now - sentRetentionMs, { namespace: eventsNamespace }))
           + (await outbox.prune(now - failedRetentionMs, { namespace: eventsNamespace, state: "failed" }))
-      await outbox.pruneGroups(markerTopic, eventsNamespace)
+      if (!orphanMarkersSwept) {
+        await outbox.pruneGroups(markerTopic, eventsNamespace)
+        orphanMarkersSwept = true
+      }
+      else if (result.pruned > 0) {
+        try {
+          await outbox.pruneGroups(markerTopic, eventsNamespace, prunedKeys.size > 0 ? [...prunedKeys] : undefined)
+        }
+        catch (error) {
+          orphanMarkersSwept = false
+          throw error
+        }
+      }
     }
     return result
   }

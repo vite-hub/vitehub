@@ -261,6 +261,61 @@ describe.each(databases)("events on %s", (_, make) => {
     expect(await outbox.list({ id, namespace: "events" })).toMatchObject([{ payload: null, state: "sent" }])
   })
 
+  it("cleans orphan markers on startup, skips idle pruneGroups cycles, and prunes targeted markers on active cycles", async () => {
+    const { db, outbox } = await open(make)
+    const calls: Array<readonly string[] | undefined> = []
+    const originalPruneGroups = outbox.pruneGroups
+    outbox.pruneGroups = async (topic, namespace, candidateIds) => {
+      calls.push(candidateIds)
+      return await originalPruneGroups(topic, namespace, candidateIds)
+    }
+    const events = createEvents(db, outbox)
+    installEventListeners({ audit: on("note.saved", () => {}) })
+
+    const emitted = await events.emit("note.saved", { note: "n1" }, { key: "k1" })
+    const [delivery] = await events.deliveries({ event: emitted.id })
+    await events.replay(delivery!.id)
+    await db.transaction(async (tx) => {
+      await outbox.stage(tx, { idempotencyKey: "hash-orphan", payload: null, topic: "vitehub-event-keys:key" }, () => {}, { id: "evt_orphan" })
+      await outbox.stage(tx, { idempotencyKey: "hash-neighbor", payload: null, topic: "vitehub-event-keys:key" }, () => {}, { id: `${emitted.id}0` })
+      await outbox.stage(tx, { idempotencyKey: `${emitted.id}0`, payload: { data: { note: "keep" }, emittedAt: Date.now() + 9 * 86_400_000, id: `${emitted.id}0`, name: "note.saved" }, topic: `${eventsNamespace}:audit` }, () => {})
+    })
+    const [neighborClaim] = await outbox.claim({ namespace: eventsNamespace })
+    await outbox.settle(neighborClaim!, { now: Date.now() + 9 * 86_400_000 })
+
+    const t0 = Date.now()
+    expect(await events.sweep({ now: t0 })).toMatchObject({ pruned: 0 })
+    expect(calls).toEqual([undefined])
+    expect((await outbox.list({ namespace: "vitehub-event-keys" })).map(entry => entry.id).sort()).toEqual([emitted.id, `${emitted.id}0`].sort())
+
+    expect(await events.sweep({ now: t0 + 120_000 })).toMatchObject({ pruned: 0 })
+    expect(calls).toHaveLength(1)
+
+    expect(await events.sweep({ now: t0 + 8 * 86_400_000 })).toMatchObject({ pruned: 2 })
+    expect(calls).toHaveLength(2)
+    expect(calls[1]).toContain(emitted.id)
+    expect((await outbox.list({ namespace: "vitehub-event-keys" })).map(entry => entry.id)).toEqual([`${emitted.id}0`])
+
+    const second = await events.emit("note.saved", { note: "n2" }, { key: "k2" })
+    const failOnce = outbox.pruneGroups
+    let shouldFail = true
+    outbox.pruneGroups = async (topic, namespace, candidateIds) => {
+      if (shouldFail) {
+        shouldFail = false
+        calls.push(candidateIds)
+        throw new Error("transient failure")
+      }
+      return await failOnce(topic, namespace, candidateIds)
+    }
+    await expect(events.sweep({ now: t0 + 20 * 86_400_000 })).rejects.toThrow("transient failure")
+    expect(calls).toHaveLength(3)
+    expect(calls[2]).toContain(second.id)
+    expect(await events.sweep({ now: t0 + 21 * 86_400_000 })).toMatchObject({ pruned: 0 })
+    expect(calls).toHaveLength(4)
+    expect(calls[3]).toBeUndefined()
+    expect(await outbox.list({ namespace: "vitehub-event-keys" })).toEqual([])
+  })
+
   it("lets ViteHub packages emit through the seam only when a listener takes the event", async () => {
     const { db, events } = await open(make)
     expect(hasHubEventListeners("forms.submit")).toBe(false)
@@ -520,9 +575,9 @@ it("batches claims and settles in sweep() with ordering and partial-failure isol
 
   let pruneGroupsCalls = 0
   const originalPruneGroups = outbox.pruneGroups
-  outbox.pruneGroups = async (markerTopic, deliveryNamespace) => {
+  outbox.pruneGroups = async (markerTopic, deliveryNamespace, candidateIds) => {
     pruneGroupsCalls++
-    return await originalPruneGroups(markerTopic, deliveryNamespace)
+    return await originalPruneGroups(markerTopic, deliveryNamespace, candidateIds)
   }
   roundTrips = 0
   for (let index = 0; index < 5; index++) {
@@ -533,6 +588,6 @@ it("batches claims and settles in sweep() with ordering and partial-failure isol
   expect(await events.sweep({ now: now + 8 * 86_400_000 })).toMatchObject({ pruned: 11 })
   expect(pruneGroupsCalls).toBe(1)
   expect(await events.sweep({ now: now + 9 * 86_400_000 })).toMatchObject({ pruned: 0 })
-  expect(pruneGroupsCalls).toBe(2)
+  expect(pruneGroupsCalls).toBe(1)
   baseClient.close()
 })
