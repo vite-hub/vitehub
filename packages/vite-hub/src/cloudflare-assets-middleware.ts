@@ -58,7 +58,8 @@ export function resolveCloudflareRunWorkerFirst(
   const project = readProjectWranglerConfig(typeof nitroOptions.rootDir === "string" ? nitroOptions.rootDir : fallbackRootDir)
   const projectAssets = isRecord(project?.assets) ? project.assets : undefined
   const configured = { ...projectAssets, ...wranglerAssets }
-  const markdown = nitroOptions.viteHubMarkdownPages && /^cloudflare[-_](module|durable)$/.test(nitroOptions.preset ?? "")
+  const workerPreset = /^cloudflare[-_](module|durable)$/.test(nitroOptions.preset ?? "")
+  const markdown = workerPreset && nitroOptions.viteHubMarkdownPages
   const generated: Record<string, unknown> = redirectsPolicy || markdown
     ? cloudflareRedirectsAssets(redirectsPolicy, {
         baseURL: nitroOptions.baseURL ?? "/",
@@ -74,7 +75,7 @@ export function resolveCloudflareRunWorkerFirst(
   }
   const assets = { ...configured, ...generated }
   return {
-    workerRulesOverride: markdown && Array.isArray(projectAssets?.run_worker_first) && Array.isArray(wranglerAssets?.run_worker_first)
+    workerRulesOverride: workerPreset && Array.isArray(projectAssets?.run_worker_first) && Array.isArray(wranglerAssets?.run_worker_first)
       ? wranglerAssets.run_worker_first
       : undefined,
     runWorkerFirst: readCloudflareRunWorkerFirst(assets.run_worker_first) ?? false,

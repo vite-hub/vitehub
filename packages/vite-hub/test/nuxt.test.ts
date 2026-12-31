@@ -6040,7 +6040,7 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
     expect(sync).toHaveBeenCalledOnce();
   });
 
-  it.each(["project", "init", "prerender"])("scopes the Cloudflare assets middleware to run_worker_first patterns from %s", async (stage) => {
+  it.each(["project", "init", "prerender", "disabled"])("scopes the Cloudflare assets middleware to run_worker_first patterns from %s", async (stage) => {
     mocks.vitehub.mockReturnValue([]);
     const root = await tempDirectory(resolve(tmpdir(), "vitehub-assets-scoped-"));
     for (const [name, manifest] of Object.entries({
@@ -6072,7 +6072,7 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
     const instance = {
       options: {
         preset: "cloudflare-module",
-        viteHubMarkdownPages: override,
+        viteHubMarkdownPages: override && stage !== "disabled",
         runtimeConfig: { agentDiscovery: {} },
         handlers: [{ handler: "application.mjs", route: "/**", middleware: true }],
         output: { serverDir: resolve(root, "docs/dist/server") },
@@ -6087,7 +6087,7 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
     await fixture.runNitroConfigHook(instance.options);
     if (stage === "init") fixture.nitroInitHooks.unshift(({ options }) => { Object.assign(options, { cloudflare: { wrangler: { assets } } }); });
     for (const hook of fixture.nitroInitHooks) hook(instance);
-    if (stage === "prerender") Object.assign(instance.options, { cloudflare: { wrangler: { assets } } });
+    if (stage === "prerender" || stage === "disabled") Object.assign(instance.options, { cloudflare: { wrangler: { assets } } });
     await callbacks.get("build:before")!();
     const generated = resolve(instance.options.output.serverDir, "wrangler.json");
     const rules = override ? [...assets.run_worker_first, "/*"] : assets.run_worker_first;
