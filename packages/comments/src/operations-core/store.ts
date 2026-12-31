@@ -750,7 +750,7 @@ export function createCommentsStore(database: CommentsDatabase, tables: Comments
       const started = await db.select({ id: threads.id }).from(threads)
         .where(and(eq(threads.authorId, userId), or(isNotNull(threads.authorName), isNotNull(threads.authorImage))))
       const candidates = await db.select({ id: threads.id, resolvedBy: threads.resolvedBy }).from(threads)
-        .where(containsQuotedString(threads.resolvedBy, userId))
+        .where(and(isNotNull(threads.resolvedBy), containsQuotedString(threads.resolvedBy, userId)))
       const resolved = candidates.flatMap(({ id, resolvedBy }) => resolvedBy !== null && parseJson<CommentUser | undefined>(resolvedBy, commentUserSchema, undefined)?.id === userId
         ? [{ id, resolvedBy }]
         : [])
@@ -785,7 +785,7 @@ export function createCommentsStore(database: CommentsDatabase, tables: Comments
       let before: { createdAt: number, messageId: string } | undefined
       while (seen.size < limit) {
         const rows = await candidateAuthors(and(matching, before
-          ? or(lt(messages.createdAt, before.createdAt), and(eq(messages.createdAt, before.createdAt), lt(messages.id, before.messageId)))
+          ? sql`(${messages.createdAt}, ${messages.id}) < (${before.createdAt}, ${before.messageId})`
           : undefined)!, scope).limit(candidateLimit)
         await collectKnownUsers(rows, seen, readable, limit)
         if (rows.length < candidateLimit) break

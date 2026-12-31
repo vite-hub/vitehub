@@ -51,6 +51,7 @@ export function commentsSqliteTables(options: CommentsSqliteTablesOptions) {
     index(`${prefix}_threads_subject_updated`).on(table.subjectKind, table.subjectId, table.updatedAt, table.id),
     index(`${prefix}_threads_scope_subject_updated`).on(table.scope, table.subjectKind, table.subjectId, table.updatedAt, table.id),
     index(`${prefix}_threads_author_updated`).on(table.authorId, table.updatedAt, table.id),
+    index(`${prefix}_threads_resolved_by`).on(table.id, table.resolvedBy).where(sql`resolved_by IS NOT NULL`),
   ])
   const commentMessages = sqliteTable(`${prefix}_messages`, {
     id: text("id").primaryKey(),
@@ -67,6 +68,7 @@ export function commentsSqliteTables(options: CommentsSqliteTablesOptions) {
   }, table => [
     index(`${prefix}_messages_thread`).on(table.threadId, table.createdAt),
     index(`${prefix}_messages_author_created`).on(table.authorId, table.createdAt, table.id),
+    index(`${prefix}_messages_created`).on(table.createdAt, table.id),
     index(`${prefix}_messages_attachments`).on(table.id, table.threadId, table.attachments).where(sql`attachments <> '[]'`),
   ])
   const commentCounters = sqliteTable(`${prefix}_counters`, {
