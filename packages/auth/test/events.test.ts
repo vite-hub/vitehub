@@ -16,6 +16,18 @@ function event(id: string, time = "2026-10-20T10:00:00.000Z", userId = "u1"): Au
 const window = { from: "2026-10-20T00:00:00.000Z", to: "2026-10-23T00:00:00.000Z" }
 
 describe("auth event SQLite store", () => {
+  it("defers database binding access until the first operation", async () => {
+    const { db } = database()
+    let ready = false
+    const store = createDatabaseAuthEventStore({ db: new Proxy(db, {
+      get(target, key) {
+        if (!ready) throw new Error("Missing request binding")
+        return Reflect.get(target, key)
+      },
+    }) })
+    ready = true
+    expect((await store.list()).events).toEqual([])
+  })
   it("persists safe fields, strips extra data, and survives a new store instance", async () => {
     const { db, sqlite } = database()
     const store = createDatabaseAuthEventStore({ db, retention: false })
@@ -468,6 +480,11 @@ describe("auth event SQLite store", () => {
     await stores[0]!.append(event("mid-1", new Date(baseMs + 10_000).toISOString(), "u1"))
     expect(metaCount()).toBe(3)
 
+    for (const recursive of ["OFF", "ON"]) {
+      sqlite.exec(`PRAGMA recursive_triggers = ${recursive}`)
+      sqlite.exec("INSERT OR REPLACE INTO vitehub_auth_events SELECT * FROM vitehub_auth_events WHERE id = 'mid-1'")
+      expect(metaCount()).toBe(3)
+    }
     const rawInsert = sqlite.prepare("INSERT INTO vitehub_auth_events (id, type, time, actor, user_id, method, payload) VALUES (?, ?, ?, ?, ?, ?, ?)")
     for (let i = 0; i < 17; i++) {
       const ev = event(`raw-${String(i).padStart(2, "0")}`, new Date(baseMs + (30 + i) * 1000).toISOString(), i % 2 === 0 ? "u1" : "u2")

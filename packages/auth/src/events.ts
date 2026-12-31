@@ -213,12 +213,12 @@ export function createDatabaseAuthEventStore(options: { db: EnvStoreDatabase, re
     sql`CREATE INDEX IF NOT EXISTS vitehub_auth_events_type_agg ON vitehub_auth_events (type, time, id, user_id, method)`,
     sql`CREATE INDEX IF NOT EXISTS vitehub_auth_events_user ON vitehub_auth_events (user_id, time, id)`,
     sql`CREATE INDEX IF NOT EXISTS vitehub_auth_events_actor ON vitehub_auth_events (actor, time, id)`,
-    sql`CREATE TABLE IF NOT EXISTS vitehub_auth_events_meta (id INTEGER PRIMARY KEY, count BIGINT NOT NULL)`,
   ]
   const seedMeta = sql`INSERT INTO vitehub_auth_events_meta (id, count) SELECT 1, (SELECT COUNT(*) FROM vitehub_auth_events) WHERE NOT EXISTS (SELECT 1 FROM vitehub_auth_events_meta WHERE id = 1) ON CONFLICT (id) DO NOTHING`
-  const ddl = db.postgres
+  const schema = () => db.postgres
     ? [
         ...baseDdl,
+        sql`CREATE TABLE IF NOT EXISTS vitehub_auth_events_meta (id INTEGER PRIMARY KEY, count BIGINT NOT NULL)`,
         sql`DO $$ BEGIN CREATE FUNCTION vitehub_auth_events_meta_inc() RETURNS trigger LANGUAGE plpgsql AS $f$ DECLARE n bigint; BEGIN SELECT COUNT(*) INTO n FROM inserted; IF n > 0 THEN UPDATE vitehub_auth_events_meta SET count = count + n WHERE id = 1; END IF; RETURN NULL; END; $f$; EXCEPTION WHEN duplicate_function OR unique_violation THEN NULL; END $$`,
         sql`DO $$ BEGIN CREATE FUNCTION vitehub_auth_events_meta_dec() RETURNS trigger LANGUAGE plpgsql AS $f$ DECLARE n bigint; BEGIN SELECT COUNT(*) INTO n FROM deleted; IF n > 0 THEN UPDATE vitehub_auth_events_meta SET count = count - n WHERE id = 1; END IF; RETURN NULL; END; $f$; EXCEPTION WHEN duplicate_function OR unique_violation THEN NULL; END $$`,
         sql`DO $$ BEGIN CREATE TRIGGER vitehub_auth_events_ai AFTER INSERT ON vitehub_auth_events REFERENCING NEW TABLE AS inserted FOR EACH STATEMENT EXECUTE FUNCTION vitehub_auth_events_meta_inc(); EXCEPTION WHEN duplicate_object THEN NULL; END $$`,
@@ -227,12 +227,15 @@ export function createDatabaseAuthEventStore(options: { db: EnvStoreDatabase, re
       ]
     : [
         ...baseDdl,
-        sql`CREATE TRIGGER IF NOT EXISTS vitehub_auth_events_ai AFTER INSERT ON vitehub_auth_events BEGIN UPDATE vitehub_auth_events_meta SET count = count + 1 WHERE id = 1; END`,
-        sql`CREATE TRIGGER IF NOT EXISTS vitehub_auth_events_ad AFTER DELETE ON vitehub_auth_events BEGIN UPDATE vitehub_auth_events_meta SET count = count - 1 WHERE id = 1; END`,
+        sql`CREATE TABLE IF NOT EXISTS vitehub_auth_events_meta (id INTEGER PRIMARY KEY, count BIGINT NOT NULL, replacing INTEGER NOT NULL DEFAULT 0)`,
+        sql`CREATE TRIGGER IF NOT EXISTS vitehub_auth_events_bi BEFORE INSERT ON vitehub_auth_events BEGIN UPDATE vitehub_auth_events_meta SET replacing = EXISTS (SELECT 1 FROM vitehub_auth_events WHERE id = NEW.id) WHERE id = 1; END`,
+        sql`CREATE TRIGGER IF NOT EXISTS vitehub_auth_events_ai AFTER INSERT ON vitehub_auth_events BEGIN UPDATE vitehub_auth_events_meta SET count = count + 1 - replacing, replacing = 0 WHERE id = 1; END`,
+        sql`CREATE TRIGGER IF NOT EXISTS vitehub_auth_events_ad AFTER DELETE ON vitehub_auth_events BEGIN UPDATE vitehub_auth_events_meta SET count = count - 1, replacing = 0 WHERE id = 1; END`,
         seedMeta,
       ]
   let ready: Promise<void> | undefined
   const initialize = () => ready ??= (async () => {
+    const ddl = schema()
     const hasBatch = !db.postgres && typeof Reflect.get(database, "batch") === "function"
     if (hasBatch) {
       try {
