@@ -336,6 +336,11 @@ describe("10WH r8 source optimizations", () => {
       expect(firstBatch.map(item => item.key)).toEqual(["docs/sub/a.md", "docs/sub/b.md", "docs/sub/c.md"])
       expect(firstBatch[0]?.path).toBe("content/docs/sub/a.md")
 
+      expect(firstBatch[0]?.metadata).toMatchObject({
+        ...await cached.getMeta!("docs/sub/a.md", ctx),
+        mtime: expect.any(Number),
+      })
+
       await rm(join(root, "docs", "sub"), { recursive: true })
       await symlink(outside, join(root, "docs", "sub"))
 

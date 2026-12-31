@@ -14,6 +14,10 @@ import type { FileSource, SourceContext, SourceFile } from "../core/types.ts"
 const globFollowSymlinksConcurrency = 32
 const globReadConcurrency = 32
 
+function globDigest(info: Stats) {
+  return `${info.size}:${info.mtimeMs}`
+}
+
 let nodeFs: typeof import("node:fs/promises") | undefined
 let nodePath: typeof import("node:path") | undefined
 let nodeFsPromise: Promise<typeof import("node:fs/promises")> | undefined
@@ -224,7 +228,7 @@ export function glob(input: GlobInput): FileSource<string> {
       content: bytes.byteOffset === 0 && bytes.byteLength === bytes.buffer.byteLength
         ? new Uint8Array(bytes.buffer)
         : new Uint8Array(bytes),
-      metadata: { mtime: info.mtimeMs },
+      metadata: { digest: globDigest(info), mtime: info.mtimeMs },
     }
   }
 
@@ -249,7 +253,7 @@ export function glob(input: GlobInput): FileSource<string> {
       const { path, stats } = await resolveGlobFile(key, ctx, paths)
       const info = stats ?? await (nodeFs ?? await loadNodeFs()).stat(path)
       return {
-        digest: `${info.size}:${info.mtimeMs}`,
+        digest: globDigest(info),
       }
     },
     async getItem(key: string, ctx: SourceContext): Promise<SourceFile<string>> {
