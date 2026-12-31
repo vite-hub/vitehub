@@ -515,7 +515,7 @@ export function planRenames(file: string, code: string, rows: readonly RenameRow
       ? matchedModules[0]!.index
       : buildActiveIndex(matchedModules.flatMap(mod => mod.entries).sort((left, right) => left.order - right.order))
 
-  const needsTraverse = hasErrorCode || matchedModules.some(mod => mod.alwaysTraverse || (mod.traversalTokenPattern !== undefined && mod.traversalTokenPattern.test(code)))
+  const needsTraverse = hasErrorCode || /\\[ux]/.test(code) || matchedModules.some(mod => mod.alwaysTraverse || (mod.traversalTokenPattern !== undefined && mod.traversalTokenPattern.test(code)))
   if (!needsTraverse) {
     if (!active.removedExportsByModule.size) return undefined
     const followUps: Planned["followUps"] = []

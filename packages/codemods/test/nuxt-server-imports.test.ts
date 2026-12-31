@@ -196,6 +196,21 @@ describe("nuxt-server-imports", () => {
     expect(run.result.followUps).toEqual([expect.objectContaining({ file: "server/api/a.ts" })])
   })
 
+  it("scans shared branches of a cyclic barrel graph once per entry point", async () => {
+    const files: Record<string, string> = {
+      "server/utils/index.ts": "export * from '../lib/0'\n",
+      "server/lib/30.ts": "export * from './0'\nexport const kv = new Map()\n",
+      "server/lib/31.ts": "export const blob = {}\n",
+      "server/api/a.ts": "export const stores = [kv, blob]\n",
+    }
+    for (let index = 0; index < 30; index++) {
+      files[`server/lib/${index}.ts`] = `export * from './${index + 1}'\nexport * from './${index + 2}'\n`
+    }
+    const { run } = await migrate(files)
+    expect(run.result.edits).toEqual([])
+    expect(run.result.followUps).toEqual([])
+  })
+
   it("skips declaration files, keeps barrel extension precedence, and handles cyclic barrels", async () => {
     const { run: dtsOnly } = await migrate({
       "server/utils/index.ts": "export * from '../lib/types-only'\n",

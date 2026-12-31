@@ -53,6 +53,14 @@ describe("primitives: engine", () => {
     ].join("\n"))
   })
 
+  it("matches escaped option keys when the source lacks the literal token", () => {
+    const code = 'import { defineQueue } from "vite-hub/queue"\ndefineQueue({ "hand\\u006cer": fn })\n'
+    const result = planRenames("queue.ts", code, [
+      { kind: "renamed-option", module: "queue", call: "defineQueue", from: "handler", to: "run" },
+    ])
+    expect(result?.after).toContain("defineQueue({ run: fn })")
+  })
+
   it("handles custom rows with aliased imports, non-actionable rows, and removed-export ordering", () => {
     const nonActionable: RenameRow[] = [
       { kind: "tuple-result", module: "auth/server", use: "checkCaller" },

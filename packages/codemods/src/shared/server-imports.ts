@@ -262,7 +262,6 @@ async function exportNames(
   const program = await parseSourceCached(cwd, file, caches)
   if (!program) {
     unknown.add(file)
-    seen.delete(file)
     return names
   }
   const localCycle = { hit: false }
@@ -291,7 +290,6 @@ async function exportNames(
       if (name) names.add(name)
     }
   }
-  seen.delete(file)
   if (localCycle.hit) cycleState.hit = true
   else caches.exports.set(file, names)
   return names
