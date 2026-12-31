@@ -803,6 +803,7 @@ Renders a `div` with `data-slot="comment-composer"`, `data-layout`, `data-size`,
 | Prop | Type | Default | Description |
 | --- | --- | --- | --- |
 | `modelValue` | `string` | `""` | The text. Use `v-model`. |
+| `initialMentionNames` | `Record<string, string>` | | Maps each mentioned user ID to the name saved with the message when an edit starts. |
 | `mentions` | `string[]` | `[]` | The ids of the people mentioned. Use `v-model:mentions`. |
 | `files` | `File[]` | | The attached files. Use `v-model:files` to clear them after a send. Without it, the box keeps its own list. |
 | `user` | `CommentUser` | | Who writes. They are not in the mention menu. |

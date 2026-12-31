@@ -2184,6 +2184,11 @@
           "default": "true"
         },
         {
+          "name": "initialMentionNames",
+          "type": "Record<string, string> | undefined",
+          "required": false
+        },
+        {
           "name": "label",
           "type": "string | undefined",
           "required": false
