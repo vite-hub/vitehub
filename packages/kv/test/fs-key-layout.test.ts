@@ -158,3 +158,104 @@ it.skipIf(process.platform !== "win32")("reopens legacy Unicode filenames over 2
   await expect(storage.getItem(key)).resolves.toBeNull()
   expect(await readdir(base)).not.toContain(`key-${key}`)
 })
+
+it("clears plain keys, hashed keys, and sidecars selectively by prefix and completely without prefix", async () => {
+  const { base, storage } = await fsLiteStore("vitehub-kv-clear-sidecars-")
+  const layout = join(base, ".unstorage-tmp-vitehub-flat-v1")
+  const keysDir = join(layout, "keys")
+  const expiresDir = join(layout, "expires")
+  const metadataDir = join(layout, "metadata")
+
+  const userPlain = "user:plain"
+  const userWithSidecars = "user:rich"
+  const userLong = `user:long:${"a".repeat(300)}`
+  const otherPlain = "other:plain"
+  const otherLong = `other:long:${"b".repeat(300)}`
+  const orphanHash = `hash-${"0".repeat(64)}`
+
+  await storage.setItem(userPlain, "plain")
+  await storage.setItem(userWithSidecars, "rich", { ttl: 60, metadata: { role: "admin" } })
+  await storage.setItem(userLong, "long-user", { ttl: 60, metadata: { kind: "hashed" } })
+  await storage.setItem(otherPlain, "keep-plain", { ttl: 60, metadata: { role: "member" } })
+  await storage.setItem(otherLong, "keep-long", { ttl: 60, metadata: { kind: "hashed-keep" } })
+  await writeFile(join(base, orphanHash), "orphan")
+  await writeFile(join(base, "notes.txt"), "stray")
+
+  const otherPlainDigest = createHash("sha256").update(otherPlain).digest("hex")
+  const otherLongDigest = createHash("sha256").update(otherLong).digest("hex")
+  const expectedOtherDigests = [otherPlainDigest, otherLongDigest].sort()
+
+  await storage.clear("user:")
+
+  expect((await storage.getKeys()).sort()).toEqual([otherLong, otherPlain].sort())
+  await expect(storage.getItem(userPlain)).resolves.toBeNull()
+  await expect(storage.getItem(userWithSidecars)).resolves.toBeNull()
+  await expect(storage.getItem(userLong)).resolves.toBeNull()
+  await expect(storage.getItem(otherPlain)).resolves.toBe("keep-plain")
+  await expect(storage.getItem(otherLong)).resolves.toBe("keep-long")
+  expect((await storage.listKeys({ limit: 10 })).details?.get(otherLong)?.metadata).toEqual({ kind: "hashed-keep" })
+  expect(await readdir(keysDir)).toEqual([otherLongDigest])
+  expect((await readdir(expiresDir)).sort()).toEqual(expectedOtherDigests)
+  expect((await readdir(metadataDir)).sort()).toEqual(expectedOtherDigests)
+  expect(await readdir(base)).toContain(orphanHash)
+  expect(await readdir(base)).toContain("notes.txt")
+
+  await storage.clear()
+
+  await expect(storage.getKeys()).resolves.toEqual([])
+  expect(await readdir(keysDir)).toEqual([])
+  expect(await readdir(expiresDir)).toEqual([])
+  expect(await readdir(metadataDir)).toEqual([])
+  expect(await readdir(base)).toContain(orphanHash)
+  expect(await readdir(base)).toContain("notes.txt")
+
+  await storage.setItem("after:clear", "works")
+  await expect(storage.getItem("after:clear")).resolves.toBe("works")
+})
+
+it("falls back to recursive removal when clear encounters a nested directory inside the store root", async () => {
+  const { base, storage } = await fsLiteStore("vitehub-kv-clear-nested-dir-")
+  await storage.setItem("user:file", "value")
+  await mkdir(join(base, "key-user%3Anested", "deep"), { recursive: true })
+  await writeFile(join(base, "key-user%3Anested", "deep", "child.txt"), "nested")
+  await mkdir(join(base, "key-other%3Anested", "deep"), { recursive: true })
+  await writeFile(join(base, "key-other%3Anested", "deep", "keep.txt"), "keep")
+  await mkdir(join(base, "stray-dir"), { recursive: true })
+  await writeFile(join(base, "stray-dir", "keep.txt"), "stray")
+
+  await storage.clear("user:")
+
+  const afterPrefix = await readdir(base)
+  expect(afterPrefix).not.toContain("key-user%3Afile")
+  expect(afterPrefix).not.toContain("key-user%3Anested")
+  expect(afterPrefix).toContain("key-other%3Anested")
+  expect(afterPrefix).toContain("stray-dir")
+
+  await storage.clear()
+
+  const afterFull = await readdir(base)
+  expect(afterFull).not.toContain("key-other%3Anested")
+  expect(afterFull).toContain("stray-dir")
+  expect(afterFull).toContain(".unstorage-tmp-vitehub-flat-v1")
+})
+
+it("clears plain keys cleanly when no sidecar directories exist", async () => {
+  const { base, storage } = await fsLiteStore("vitehub-kv-clear-no-sidecars-")
+  const layout = join(base, ".unstorage-tmp-vitehub-flat-v1")
+  for (let index = 0; index < 40; index++) {
+    await storage.setItem(index % 2 === 0 ? `user:${index}` : `other:${index}`, `v-${index}`)
+  }
+  const layoutEntries = await readdir(layout)
+  expect(layoutEntries).not.toContain("expires")
+  expect(layoutEntries).not.toContain("metadata")
+  expect(layoutEntries).not.toContain("keys")
+
+  await storage.clear("user:")
+  expect((await storage.getKeys()).every(key => key.startsWith("other:"))).toBe(true)
+  expect(await storage.getKeys()).toHaveLength(20)
+
+  await storage.clear()
+  await expect(storage.getKeys()).resolves.toEqual([])
+  await storage.setItem("reused", "ok")
+  await expect(storage.getItem("reused")).resolves.toBe("ok")
+})
