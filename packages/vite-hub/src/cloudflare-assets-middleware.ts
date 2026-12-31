@@ -47,6 +47,17 @@ function readCloudflareRunWorkerFirst(value: unknown): CloudflareRunWorkerFirst 
   return rules.some(rule => !rule.startsWith("!")) ? rules : false
 }
 
+export function restoreMarkdownRouting({ options }: { options: CloudflareAssetsNitroOptions }) {
+  if (!options.viteHubMarkdownPages || options.preset !== "cloudflare-module" || !options.runtimeConfig?.agentDiscovery) return
+  const original = options._c12?.config
+  const wrangler = isRecord(options.cloudflare) ? options.cloudflare.wrangler : undefined
+  const assets = isRecord(wrangler) ? wrangler.assets : undefined
+  if (!original || !isRecord(assets) || !Array.isArray(assets.run_worker_first)) return
+  const rule = original.cloudflare?.wrangler?.assets?.run_worker_first
+  if (rule === undefined) delete assets.run_worker_first
+  else assets.run_worker_first = rule
+}
+
 /** Resolves whether Cloudflare Workers routes static assets through the Worker first. */
 export function resolveCloudflareRunWorkerFirst(
   nitroOptions: CloudflareAssetsNitroOptions,
@@ -59,12 +70,6 @@ export function resolveCloudflareRunWorkerFirst(
   const project = readProjectWranglerConfig(typeof nitroOptions.rootDir === "string" ? nitroOptions.rootDir : fallbackRootDir)
   const projectAssets = isRecord(project?.assets) ? project.assets : undefined
   const configured = { ...projectAssets, ...wranglerAssets }
-  const discovery = nitroOptions.viteHubMarkdownPages && nitroOptions.preset === "cloudflare-module"
-    && Boolean(nitroOptions.runtimeConfig?.agentDiscovery) && nitroOptions._c12?.config
-  if (discovery) {
-    configured.run_worker_first = discovery.cloudflare?.wrangler?.assets?.run_worker_first ?? projectAssets?.run_worker_first
-    if (configured.run_worker_first === undefined) delete configured.run_worker_first
-  }
   const generated: Record<string, unknown> = redirectsPolicy || nitroOptions.viteHubMarkdownPages
     ? cloudflareRedirectsAssets(redirectsPolicy, {
         baseURL: nitroOptions.baseURL ?? "/",
@@ -72,7 +77,7 @@ export function resolveCloudflareRunWorkerFirst(
       }, configured)
     : {}
   const assets = { ...generated, ...configured }
-  if (nitroOptions.viteHubMarkdownPages && (discovery || generated.run_worker_first !== undefined)) {
+  if (nitroOptions.viteHubMarkdownPages && generated.run_worker_first !== undefined) {
     const target = cloudflare ?? {}
     const config = wrangler ?? {}
     config.assets = { ...wranglerAssets, run_worker_first: assets.run_worker_first }

@@ -6024,9 +6024,11 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
         },
       },
     };
+    if (markdown) fixture.nitroInitHooks.push(({ options }) => {
+      Object.assign(options, { cloudflare: { wrangler: { assets: { run_worker_first: ["/docs/*"] } } } });
+    });
     await fixture.runNitroConfigHook(instance.options);
     for (const hook of fixture.nitroInitHooks) hook(instance);
-    if (markdown) Object.assign(instance.options, { cloudflare: { wrangler: { assets: { run_worker_first: ["/docs/*"] } } } });
     await callbacks.get("build:before")!();
     if (enabled) {
       expect(instance.options).toMatchObject({ cloudflare: { wrangler: { assets: { run_worker_first: ["/*", "!/_nuxt/*"] } } } });
@@ -6034,12 +6036,12 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
       expect(sync).not.toHaveBeenCalled();
       return;
     }
-    if (markdown) expect(instance.options).toMatchObject({ cloudflare: { wrangler: { assets: { run_worker_first: false } } } });
+
     expect(instance.options.handlers).toEqual([{ handler: "application.mjs", route: "/**", middleware: true }]);
     expect(sync).toHaveBeenCalledOnce();
   });
 
-  it("scopes the Cloudflare assets middleware to run_worker_first patterns and skips internal ViteHub routes", async () => {
+  it.each([false, true])("scopes the Cloudflare assets middleware to run_worker_first patterns with a late override set to %s", async (override) => {
     mocks.vitehub.mockReturnValue([]);
     const root = await tempDirectory(resolve(tmpdir(), "vitehub-assets-scoped-"));
     for (const [name, manifest] of Object.entries({
@@ -6053,9 +6055,10 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
       );
     }
     await mkdir(resolve(root, "docs"));
+    const assets = { run_worker_first: ["/", "/docs/*", "!/_nuxt/*", "!/docs/private/*"] };
     await writeFile(
       resolve(root, "wrangler.jsonc"),
-      JSON.stringify({ name: "fixture", assets: { run_worker_first: ["/", "/docs/*", "!/_nuxt/*", "!/docs/private/*"] } }),
+      JSON.stringify({ name: "fixture", assets: override ? { run_worker_first: ["/*"] } : assets }),
     );
     const fixture = createNuxt();
     Object.assign(fixture.nuxt.options, {
@@ -6067,6 +6070,10 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
     const callbacks = new Map<string, () => Promise<void>>();
     const instance = {
       options: {
+        preset: "cloudflare-module",
+        viteHubMarkdownPages: override,
+        runtimeConfig: { agentDiscovery: {} },
+        _c12: { config: {} },
         handlers: [{ handler: "application.mjs", route: "/**", middleware: true }],
         output: { serverDir: resolve(root, "docs/dist/server") },
         rootDir: resolve(root, "docs"),
@@ -6079,6 +6086,7 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
     };
     await fixture.runNitroConfigHook(instance.options);
     for (const hook of fixture.nitroInitHooks) hook(instance);
+    if (override) Object.assign(instance.options, { cloudflare: { wrangler: { assets } } });
     await callbacks.get("build:before")!();
     const handler = instance.options.handlers.at(-1)!.handler;
     expect(handler).toMatch(/cloudflare-assets\.mjs$/);
