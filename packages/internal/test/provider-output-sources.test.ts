@@ -7,6 +7,7 @@ import { dirname, join, relative, sep } from "node:path"
 import { expect, it, vi } from "vitest"
 
 import { createTempDir, writeFiles } from "../test-utils/temp-files.ts"
+import { traceComputedModuleSources } from "../src/build/provider-output-computed-sources.ts"
 import { bundleEsmEntry } from "../src/build/rolldown.ts"
 import { copyRetainedSourceTree, runBounded } from "../src/build/runtime-package-files.ts"
 import { providerOutputAliasSources, publishProviderSourcesToDeploymentOutputs, rebasePublishedProviderSourceLinks, replaceProviderOutputDir, retainProviderOutputAliases, retainProviderOutputSources, rewriteRetainedProviderSourcePaths } from "../src/build/provider-output-sources.ts"
@@ -2405,6 +2406,11 @@ it("drains active source writes and skips queued work after a failure", async ()
     completed.push(item)
   })).rejects.toThrow("copy failed")
   expect(completed).toEqual([2])
+})
+
+it("skips static imports after consecutive CRLF line comments", () => {
+  const comments = "// comment\r\n".repeat(30)
+  expect(traceComputedModuleSources("entry.mjs", `import ${comments}value from "pkg"`)).toEqual([])
 })
 
 it("retains computed imports with adjacent comments, split import.meta.resolve, and aliased destructured createRequire", async () => {

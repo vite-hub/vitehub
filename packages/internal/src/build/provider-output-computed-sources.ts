@@ -54,7 +54,7 @@ function splitTopLevel(source: string, masked: string, start: number, end: numbe
   return parts
 }
 
-const computedModuleSourceTrivia = String.raw`(?:\s|\/\*(?:[^*]|\*(?!\/))*\*\/|\/\/[^\r\n\u2028\u2029]*(?:\r\n|[\r\n\u2028\u2029]|$))*`
+const computedModuleSourceTrivia = String.raw`(?:\s|\/\*(?:[^*]|\*(?!\/))*\*\/|\/\/[^\r\n\u2028\u2029]*(?:[\r\n\u2028\u2029]|$))*`
 const computedModuleSourceHint = new RegExp(
   String.raw`\b(?:(?:create)?require\b|import${computedModuleSourceTrivia}(?:\(|\.${computedModuleSourceTrivia}meta${computedModuleSourceTrivia}\.${computedModuleSourceTrivia}resolve\b))`,
   "i",
