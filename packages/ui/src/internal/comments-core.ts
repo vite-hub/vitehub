@@ -62,6 +62,7 @@ export interface CommentDraft {
   point: AnchorPoint;
   body: string;
   mentions: string[];
+  mentionNames?: Record<string, string>;
   /** Attachment keys, such as Blob keys, that the comment sends. */
   attachments: string[];
   /** Files that the composer starts with, such as a screenshot. They upload with the comment, as picked files do. */
@@ -504,6 +505,7 @@ export function createCommentsCore(host: CommentsCoreHost) {
       anchor: host.plain(current.anchor),
       body,
       mentions,
+      ...(current.mentionNames ? { mentionNames: host.plain(current.mentionNames) } : {}),
       ...(attachments.length > 0 ? { attachments } : {}),
       ...(hasFiles ? { files } : {}),
     };
@@ -758,7 +760,7 @@ export function createCommentsCore(host: CommentsCoreHost) {
     },
     retry: async (id?: string): Promise<void> => client.outbox?.retry(id),
     dismiss: async (id: string): Promise<boolean> => (await client.outbox?.dismiss(id)) ?? false,
-    edit: async (id: string, body: string, mentions?: string[]): Promise<boolean> => (await client.outbox?.edit(id, body, mentions)) ?? false,
+    edit: async (id: string, body: string, mentions?: string[], mentionNames?: Record<string, string>): Promise<boolean> => (await client.outbox?.edit(id, body, mentions, mentionNames)) ?? false,
   };
 
   const actions = {
@@ -774,17 +776,17 @@ export function createCommentsCore(host: CommentsCoreHost) {
     send,
     open,
     close,
-    async create({ anchor = { kind: "page" }, attachments, body, files, mentions }: { body: string; mentions?: string[]; attachments?: string[]; files?: Blob[] | Promise<Blob[]>; anchor?: CommentAnchor }): Promise<CommentThread> {
-      const thread = await client.create({ subject: host.subject(), anchor, body, mentions, ...(attachments?.length ? { attachments } : {}), ...(someFiles(files) ? { files } : {}) });
+    async create({ anchor = { kind: "page" }, attachments, body, files, mentions, mentionNames }: { body: string; mentions?: string[]; mentionNames?: Record<string, string>; attachments?: string[]; files?: Blob[] | Promise<Blob[]>; anchor?: CommentAnchor }): Promise<CommentThread> {
+      const thread = await client.create({ subject: host.subject(), anchor, body, mentions, ...(mentionNames ? { mentionNames } : {}), ...(attachments?.length ? { attachments } : {}), ...(someFiles(files) ? { files } : {}) });
       flash(thread.id);
       return thread;
     },
-    async reply(threadId: string, body: string, mentions?: string[], attachments?: string[], files?: Blob[] | Promise<Blob[]>): Promise<CommentThread> {
-      const thread = await client.reply({ threadId, body, mentions, ...(attachments?.length ? { attachments } : {}), ...(someFiles(files) ? { files } : {}) });
+    async reply(threadId: string, body: string, mentions?: string[], attachments?: string[], files?: Blob[] | Promise<Blob[]>, mentionNames?: Record<string, string>): Promise<CommentThread> {
+      const thread = await client.reply({ threadId, body, mentions, ...(mentionNames ? { mentionNames } : {}), ...(attachments?.length ? { attachments } : {}), ...(someFiles(files) ? { files } : {}) });
       flash(threadId);
       return thread;
     },
-    edit: (threadId: string, messageId: string, body: string, mentions?: string[]): Promise<CommentThread> => client.edit({ threadId, messageId, body, mentions }),
+    edit: (threadId: string, messageId: string, body: string, mentions?: string[], mentionNames?: Record<string, string>): Promise<CommentThread> => client.edit({ threadId, messageId, body, mentions, ...(mentionNames ? { mentionNames } : {}) }),
     async remove(threadId: string, messageId?: string): Promise<CommentThread | null> {
       const next = await client.delete({ threadId, messageId });
       if (!next && view.openId === threadId) {

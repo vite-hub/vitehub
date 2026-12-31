@@ -32,7 +32,7 @@ export default quiet([
       await page.waitForSelector(`${open} [data-slot="comment-composer-mentions"][role="listbox"]`)
       await page.locator(field).first().press("ArrowDown")
       await page.locator(field).first().press("Enter")
-      await page.waitForFunction(selector => document.querySelector(selector)?.value.startsWith("Hi @cy"), field)
+      await page.waitForFunction(selector => document.querySelector(selector)?.value.startsWith("Hi @Cy Lindqvist"), field)
       assert.equal(await page.locator(`${open} [data-slot="comment-composer-mentions"]`).count(), 0)
     },
   },
@@ -40,9 +40,9 @@ export default quiet([
     name: "send: the reply lands with a mention chip",
     run: async (page) => {
       await page.locator(field).first().press("Enter")
-      await log(page, "Replied: Hi @cy")
+      await log(page, "Replied: Hi @Cy Lindqvist")
       await page.waitForFunction(selector => document.querySelectorAll(selector).length === 3, replies)
-      assert.equal(await page.locator(`${replies} [data-slot="comment-mention"]`).innerText(), "@cy")
+      assert.equal(await page.locator(`${replies} [data-slot="comment-mention"]`).innerText(), "@Cy Lindqvist")
       assert.equal(await page.locator(field).first().inputValue(), "")
       await counts(page, "calls 1, closes 0")
     },
