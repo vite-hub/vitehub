@@ -195,4 +195,33 @@ describe("nuxt-server-imports", () => {
     const { run } = await migrate({ "server/api/a.ts": "export default { fetch: () => kv.get(\"a\" }\n" })
     expect(run.result.followUps).toEqual([expect.objectContaining({ file: "server/api/a.ts" })])
   })
+
+  it("skips declaration files, keeps barrel extension precedence, and handles cyclic barrels", async () => {
+    const { run: dtsOnly } = await migrate({
+      "server/utils/index.ts": "export * from '../lib/types-only'\n",
+      "server/lib/types-only.d.ts": "export declare const kv: unknown\n",
+      "server/api/a.ts": "export const store = kv\n",
+    })
+    expect(dtsOnly.result.edits).toEqual([])
+    expect(dtsOnly.result.followUps).toEqual([expect.objectContaining({ file: "server/api/a.ts", message: expect.stringContaining("types-only") })])
+
+    const { run: precedence, after } = await migrate({
+      "server/utils/a-barrel.ts": "export * from '../lib/store'\nexport * from '../lib/exact.js'\nexport * from '../lib/cycle-a'\n",
+      "server/utils/z-dup.ts": "export const kv = new Map()\n",
+      "server/lib/store.d.ts": "export declare const blob: unknown\n",
+      "server/lib/store.ts": "export const kv = new Map()\n",
+      "server/lib/store.js": "export const db = new Map()\n",
+      "server/lib/exact.js": "export const schema = {}\n",
+      "server/lib/exact.ts": "export const blob = {}\n",
+      "server/lib/cycle-a.ts": "export * from './cycle-b'\nexport const useQueue = () => {}\n",
+      "server/lib/cycle-b.ts": "export * from './cycle-a'\nexport const useWorkflow = () => {}\n",
+      "server/api/a.ts": "export const all = [kv, db, schema, blob, useQueue, useWorkflow]\n",
+    })
+    expect(after("server/api/a.ts")).toContain('import { blob } from "vite-hub/blob"')
+    expect(after("server/api/a.ts")).toContain('import { db } from "vite-hub/database"')
+    expect(after("server/api/a.ts")).not.toContain("vite-hub/kv")
+    expect(after("server/api/a.ts")).not.toContain("vite-hub/queue")
+    expect(after("server/api/a.ts")).not.toContain("vite-hub/workflow")
+    expect(precedence.result.notes.join("\n")).toContain("server/utils/a-barrel.ts gives `kv`")
+  })
 })
