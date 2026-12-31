@@ -20,7 +20,7 @@ import { tempDirSync, writeFilesSync } from "./support/temp.ts"
 type Hook = (...args: never[]) => unknown
 const hooks = new Map<string, Hook[]>()
 const templates = new Map<string, () => string>()
-const handlers: Array<{ route?: string, method?: string, handler?: string, middleware?: boolean }> = []
+const handlers: Array<{ route?: string, method?: string, handler?: string, middleware?: boolean, lazy?: boolean }> = []
 let templateDir = "/build"
 const updateTemplates = vi.hoisted(() => vi.fn<(options: { filter: (template: { filename: string }) => boolean }) => Promise<void>>())
 const logger = vi.hoisted(() => ({ error: vi.fn(), warn: vi.fn(), info: vi.fn() }))
@@ -148,6 +148,15 @@ async function callHook(name: string, ...args: unknown[]) {
 }
 
 describe("docs in an existing app", () => {
+  it("loads the code of its routes on the first request to them, so a server start does not pay for it", async () => {
+    await setupDocs({})
+    const nitro = { handlers: [] as typeof handlers }
+    await callHook("nitro:config", nitro)
+    const routes = [...handlers, ...nitro.handlers].filter(handler => handler.route)
+    expect(routes.map(handler => handler.route)).toEqual(expect.arrayContaining(["/api/_docs/page/**", "/api/_docs/search.json", "/sitemap.xml", "/llms.txt", "/mcp", "/raw/**"]))
+    expect(routes.filter(handler => !handler.lazy)).toEqual([])
+  })
+
   it("serves the content folder's docs/ folder at /docs, and a folder without one at the site root", async () => {
     const app = appWithDocs({ "docs/guide/index.md": "Guide" })
     expect((await setupDocs({ dir: app.dir })).runtimeConfig.public.docs.base).toBe("/docs")
