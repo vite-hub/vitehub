@@ -238,6 +238,26 @@ export async function preloadUncachedPaths(
   if (missing.length) await opened.view.preload(missing)
 }
 
+export async function validateScheduledDocuments<TIssue>(input: {
+  opened: OpenedRevision | undefined
+  expect: readonly { collection: string, id: string }[]
+  resolve: (name: string, id: string) => { path: string, parse: (opened: OpenedRevision, entry: StatusEntry) => Promise<{ issues?: TIssue }> }
+  preload: (opened: OpenedRevision, paths: readonly string[]) => Promise<void>
+}): Promise<Array<{ collection: string, id: string, path: string, issues: TIssue }>> {
+  const targets = input.expect.flatMap(({ collection, id }) => {
+    const { path, parse } = input.resolve(collection, id)
+    const digest = input.opened?.files.get(path)
+    return input.opened && digest !== undefined ? [{ collection, id, path, digest, parse }] : []
+  })
+  if (!targets.length || !input.opened) return []
+  const opened = input.opened
+  await input.preload(opened, targets.map(target => target.path))
+  return (await mapWithLimit(targets, 8, async ({ collection, id, path, digest, parse }) => {
+    const { issues } = await parse(opened, { path, digest })
+    return issues ? [{ collection, id, path, issues }] : []
+  })).flat()
+}
+
 export async function readPublishEntries<TTarget extends { path: string }, TParsed>(
   draft: OpenedRevision,
   draftFiles: ReadonlyMap<string, string>,

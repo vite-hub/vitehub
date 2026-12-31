@@ -5,7 +5,7 @@
   import Globe from "@lucide/svelte/icons/globe";
   import LoaderCircle from "@lucide/svelte/icons/loader-circle";
   import Monitor from "@lucide/svelte/icons/monitor";
-  import RotateCw from "@lucide/svelte/icons/rotate-cw";
+  import RefreshCw from "@lucide/svelte/icons/refresh-cw";
   import Ruler from "@lucide/svelte/icons/ruler";
   import Smartphone from "@lucide/svelte/icons/smartphone";
   import type { SvelteProps } from "../../core/svelte/props.ts";
@@ -64,7 +64,7 @@
       {@render start?.()}
       {#if has("reload")}
         <BrowserFrameButton label={reloadLabel} {loading} onclick={() => loading || onReload?.()}>
-          {#if loading}<LoaderCircle aria-hidden="true" data-slot="browser-frame-spinner" strokeWidth={1.75} />{:else}<RotateCw aria-hidden="true" strokeWidth={1.75} />{/if}
+          {#if loading}<LoaderCircle aria-hidden="true" data-slot="browser-frame-spinner" strokeWidth={1.75} />{:else}<RefreshCw aria-hidden="true" strokeWidth={1.75} />{/if}
         </BrowserFrameButton>
       {/if}
       {#if has("address")}

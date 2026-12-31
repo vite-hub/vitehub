@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import { link, mkdir, readFile, rename, rm, rmdir, stat, writeFile } from "node:fs/promises";
 import { hostname } from "node:os";
 import { join } from "node:path";
 
@@ -8,51 +8,64 @@ import { runtimeRecord } from "./runtime-type.ts";
 
 /**
  * Acquire a cross-process lock directory. A lock whose owner process is gone
- * on this host, or whose owner record stays unreadable, is treated as stale.
+ * on this host, or whose owner record stays missing or malformed, is treated as stale.
  */
 export async function acquireFileLock(
   path: string,
   abortSignal?: AbortSignal,
+  options: { rename?: typeof rename; rm?: typeof rm; rmdir?: typeof rmdir; writeFile?: typeof writeFile } = {},
 ): Promise<() => Promise<void>> {
+  const moveLock = options.rename ?? rename;
+  const removeLock = options.rmdir ?? rmdir;
+  const writeOwner = options.writeFile ?? writeFile;
   const token = randomUUID();
-  while (true) {
-    abortSignal?.throwIfAborted();
-    const acquired = await mkdir(path, { mode: 0o700 }).then(
-      () => true,
-      async (error: NodeJS.ErrnoException) => {
-        if (error.code !== "EEXIST") throw error;
-        const staleToken = await staleLock(path);
-        if (staleToken) {
-          const tombstone = `${path}.stale-${staleToken}`;
-          await rename(path, tombstone).then(
-            () => true,
-            () => false,
-          );
-          return false;
-        }
-        return false;
-      },
+  const pending = `${path}.pending-${token}`;
+  abortSignal?.throwIfAborted();
+  const record = join(pending, "owner.json");
+  await mkdir(pending, { mode: 0o700 });
+  try {
+    await writeOwner(
+      record,
+      JSON.stringify({ host: hostname(), pid: process.pid, token }),
+      { flag: "wx", mode: 0o600 },
     );
-    if (acquired) {
+    while (true) {
+      abortSignal?.throwIfAborted();
+      let created = false;
       try {
-        await writeFile(
-          join(path, "owner.json"),
-          JSON.stringify({ host: hostname(), pid: process.pid, token }),
-          { mode: 0o600 },
-        );
+        await mkdir(path, { mode: 0o700 });
+        created = true;
+        await link(record, join(path, "owner.json"));
+        break;
       } catch (error) {
-        await rm(path, { force: true, recursive: true }).catch(() => undefined);
-        throw error;
+        if (!(error instanceof Error && "code" in error)) throw error;
+        if (created && error.code === "ENOENT") continue;
+        if (error.code !== "EEXIST") throw error;
       }
-      let released = false;
-      return async () => {
-        if (released) return;
-        await rm(path, { force: true, recursive: true });
-        released = true;
-      };
+      const staleToken = await staleLock(path);
+      if (staleToken && (await staleLock(path)) === staleToken) {
+        await removeLock(path).catch(async () => {
+          if ((await staleLock(path)) === staleToken)
+            await moveLock(path, `${path}.stale-${staleToken}`);
+        }).catch(() => undefined);
+      }
+      await abortable(new Promise((resolvePromise) => setTimeout(resolvePromise, 25)), abortSignal);
     }
-    await abortable(new Promise((resolvePromise) => setTimeout(resolvePromise, 25)), abortSignal);
+  } catch (error) {
+    await rm(pending, { force: true, recursive: true }).catch(() => undefined);
+    throw error;
   }
+  let detached = false;
+  let released = false;
+  return async () => {
+    if (released) return;
+    if (!detached) {
+      await rename(path, join(pending, "released"));
+      detached = true;
+    }
+    await (options.rm ?? rm)(pending, { force: true, recursive: true });
+    released = true;
+  };
 }
 
 async function staleLock(path: string) {
@@ -64,8 +77,9 @@ async function staleLock(path: string) {
         return undefined;
       }
     },
-    () => undefined,
+    (error: NodeJS.ErrnoException) => error.code === "ENOENT" ? undefined : null,
   );
+  if (owner === null) return undefined;
   if (!owner) {
     const item = await stat(path).catch(() => undefined);
     return item && Date.now() - item.mtimeMs > 5_000

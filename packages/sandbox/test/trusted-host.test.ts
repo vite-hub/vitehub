@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { chmod, mkdir, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
+import { chmod, mkdir, readFile, rename, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { join, relative } from "node:path";
 
 import { describe, expect, it, onTestFinished, vi } from "vitest";
@@ -23,7 +23,7 @@ const resolveTrustedHost = (
 
 vi.mock("node:fs/promises", async (importOriginal) => {
   const fs = await importOriginal<typeof import("node:fs/promises")>();
-  return { ...fs, rm: vi.fn(fs.rm) };
+  return { ...fs, rename: vi.fn(fs.rename), rm: vi.fn(fs.rm) };
 });
 
 describe("createTrustedHostRuntime", () => {
@@ -501,18 +501,18 @@ describe("createTrustedHostRuntime", () => {
       runtime: createTrustedHostRuntime({ stateRoot }),
     }, {});
     const session = await sandboxProvider(sandbox).createSession();
-    const remove = vi.mocked(rm);
-    const originalRemove = remove.getMockImplementation()!;
+    const move = vi.mocked(rename);
+    const originalRename = move.getMockImplementation()!;
     let failRelease = true;
-    remove.mockImplementation(async (path, options) => {
+    move.mockImplementation(async (path, destination) => {
       if (path === lock && failRelease) {
         failRelease = false;
         throw new Error("lock removal failed");
       }
-      return originalRemove(path, options);
+      return originalRename(path, destination);
     });
     onTestFinished(async () => {
-      remove.mockImplementation(originalRemove);
+      move.mockImplementation(originalRename);
       await session.destroy().catch(() => undefined);
     });
     await expect(session.destroy()).rejects.toThrow("lock removal failed");
@@ -532,17 +532,17 @@ describe("createTrustedHostRuntime", () => {
       home: { state: { ".acme": { key } } },
       runtime: createTrustedHostRuntime({ stateRoot }),
     }, {});
-    const remove = vi.mocked(rm);
-    const originalRemove = remove.getMockImplementation()!;
+    const move = vi.mocked(rename);
+    const originalRename = move.getMockImplementation()!;
     const initError = new Error("initialization failed");
     const leaseError = Object.assign(new Error("lock removal busy"), { code: "EBUSY" });
     let busy = true;
-    remove.mockImplementation(async (path, options) => {
+    move.mockImplementation(async (path, destination) => {
       if (path === lock && busy) throw leaseError;
-      return originalRemove(path, options);
+      return originalRename(path, destination);
     });
     onTestFinished(() => {
-      remove.mockImplementation(originalRemove);
+      move.mockImplementation(originalRename);
     });
     const failure = await sandbox.open({
       async initialize() { throw initError; },

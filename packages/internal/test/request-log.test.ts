@@ -42,6 +42,24 @@ describe("logStartedWork", () => {
     ])
   })
 
+  it("deduplicates ids beyond the 20-id cap and counts undefined ids without re-listing", () => {
+    const log = evlogLogger()
+    const request = Object.assign(new Request("https://shop.example/orders"), { context: { log } })
+
+    for (let index = 0; index < 25; index++) {
+      logStartedWork(request, "queue", keys, [`job-${index}`])
+    }
+    logStartedWork(request, "queue", keys, ["job-5", "job-24"])
+    logStartedWork(request, "queue", keys, [undefined, "job-24", undefined])
+    logStartedWork(request, "queue", keys, ["job-25", "job-25"])
+
+    expect(log.set.mock.calls).toHaveLength(27)
+    const listedIds = log.set.mock.calls.flatMap(([fields]) => (fields as { queue: { jobIds?: string[] } }).queue.jobIds ?? [])
+    expect(listedIds).toEqual(Array.from({ length: 20 }, (_, index) => `job-${index}`))
+    expect(log.set.mock.calls.at(-2)).toEqual([{ queue: { enqueued: 27 } }])
+    expect(log.set.mock.calls.at(-1)).toEqual([{ queue: { enqueued: 28 } }])
+  })
+
   it("does nothing without evlog", () => {
     expect(() => logStartedWork(new Request("https://shop.example/orders"), "queue", keys, ["job-0"])).not.toThrow()
     expect(() => logStartedWork(undefined, "queue", keys, ["job-0"])).not.toThrow()

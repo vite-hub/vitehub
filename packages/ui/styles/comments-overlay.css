@@ -13,5 +13,6 @@
 @import "../registry/comments/comments.css";
 @import "./tokens.css";
 @import "./comment-remove-badge.css";
+@import "./comment-image-editor.css";
 @import "./image.css";
 @import "./visually-hidden.css";

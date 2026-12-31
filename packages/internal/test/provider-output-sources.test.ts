@@ -7,6 +7,7 @@ import { dirname, join, relative, sep } from "node:path"
 import { expect, it, vi } from "vitest"
 
 import { createTempDir, writeFiles } from "../test-utils/temp-files.ts"
+import { traceComputedModuleSources } from "../src/build/provider-output-computed-sources.ts"
 import { bundleEsmEntry } from "../src/build/rolldown.ts"
 import { copyRetainedSourceTree, runBounded } from "../src/build/runtime-package-files.ts"
 import { providerOutputAliasSources, publishProviderSourcesToDeploymentOutputs, rebasePublishedProviderSourceLinks, replaceProviderOutputDir, retainProviderOutputAliases, retainProviderOutputSources, rewriteRetainedProviderSourcePaths } from "../src/build/provider-output-sources.ts"
@@ -2405,4 +2406,68 @@ it("drains active source writes and skips queued work after a failure", async ()
     completed.push(item)
   })).rejects.toThrow("copy failed")
   expect(completed).toEqual([2])
+})
+
+it("skips static imports after consecutive CRLF line comments", () => {
+  const comments = "// comment\r\n".repeat(30)
+  expect(traceComputedModuleSources("entry.mjs", `import ${comments}value from "pkg"`)).toEqual([])
+})
+
+it("retains computed imports with adjacent comments, split import.meta.resolve, and aliased destructured createRequire", async () => {
+  const rootDir = await createTempDir("vitehub-provider-comment-and-alias-trace-")
+  const handler = join(rootDir, "server", "workflow.mjs")
+  const cjsHandler = join(rootDir, "server", "cjs-workflow.cjs")
+  const blockTarget = join(rootDir, "block-worktree", "mod.mjs")
+  const lineTarget = join(rootDir, "line-worktree", "mod.mjs")
+  const metaTarget = join(rootDir, "meta-worktree", "mod.mjs")
+  const destructuredTarget = join(rootDir, "destructured-worktree", "mod.cjs")
+  const resolveTarget = join(rootDir, "resolve-worktree", "mod.cjs")
+  await writeFiles([
+    [join(rootDir, ".git"), "gitdir: /tmp/root.git\n"],
+    [handler, [
+      'const blockSpec = "../block-worktree/mod.mjs"',
+      'const lineSpec = "../line-worktree/mod.mjs"',
+      'const metaSpec = "../meta-worktree/mod.mjs"',
+      "export const load = async () => ({",
+      "  block: await import/*comment*/(blockSpec),",
+      "  line: await import // line comment",
+      "    (lineSpec),",
+      "  meta: import/*a*/./*b*/meta/*c*/./*d*/resolve(metaSpec),",
+      "})",
+      "",
+    ].join("\n")],
+    [cjsHandler, [
+      'const { createRequire: makeReq } = require("node:module")',
+      "const { resolve: locate } = makeReq(__filename)",
+      'const destructuredSpec = "../destructured-worktree/mod.cjs"',
+      'const resolveSpec = "../resolve-worktree/mod.cjs"',
+      "exports.locate = () => ({ destructured: locate(destructuredSpec), direct: require.resolve(resolveSpec) })",
+      "",
+    ].join("\n")],
+    [join(dirname(blockTarget), ".git"), "gitdir: /tmp/block.git\n"],
+    [blockTarget, 'export const value = "block"\n'],
+    [join(dirname(lineTarget), ".git"), "gitdir: /tmp/line.git\n"],
+    [lineTarget, 'export const value = "line"\n'],
+    [join(dirname(metaTarget), ".git"), "gitdir: /tmp/meta.git\n"],
+    [metaTarget, 'export const value = "meta"\n'],
+    [join(dirname(destructuredTarget), ".git"), "gitdir: /tmp/destructured.git\n"],
+    [destructuredTarget, 'module.exports = "destructured"\n'],
+    [join(dirname(resolveTarget), ".git"), "gitdir: /tmp/resolve.git\n"],
+    [resolveTarget, 'module.exports = "resolve"\n'],
+  ])
+
+  const retained = await retainSources(rootDir, [handler, cjsHandler])
+
+  const esm = await import(pathToFileURL(retained.resolve(handler)).href) as {
+    load: () => Promise<{ block: { value: string }, line: { value: string }, meta: string }>
+  }
+  const loaded = await esm.load()
+  expect(loaded.block.value).toBe("block")
+  expect(loaded.line.value).toBe("line")
+  await expect(import(loaded.meta)).resolves.toMatchObject({ value: "meta" })
+  expect(spawnSync(process.execPath, [
+    "-e",
+    "const r = require(process.argv[1]).locate(); if (require(r.destructured) !== 'destructured' || require(r.direct) !== 'resolve') process.exit(1)",
+    retained.resolve(cjsHandler),
+  ], { encoding: "utf8" })).toMatchObject({ status: 0, stderr: "" })
 })

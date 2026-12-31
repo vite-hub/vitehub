@@ -1,7 +1,8 @@
-import { readFile } from "node:fs/promises"
+import { readFile, stat } from "node:fs/promises"
 import { basename, dirname, extname, join, posix, relative, resolve } from "node:path"
 
 import { end, isReference, keyName, parseProgram, quoteString, walk } from "@vite-hub/internal/ast"
+import { mapWithLimit } from "@vite-hub/internal/concurrency"
 import { viteHubServerImportSources } from "@vite-hub/internal/nuxt-server-imports"
 import { glob } from "tinyglobby"
 
@@ -105,21 +106,37 @@ function offsetAfterShebang(code: string): number {
 
 const sourceFile = /\.[cm]?[jt]sx?$/
 const declarationFile = /\.d\.[cm]?ts$/
+const barrelExtensions = [".ts", ".mts", ".cts", ".js", ".mjs", ".cjs", ".tsx", ".jsx"]
+const ioConcurrency = 32
+
+interface ServerImportCaches {
+  parsed: Map<string, Promise<File | undefined>>
+  barrels: Map<string, Promise<string | undefined>>
+  exports: Map<string, Set<string>>
+}
 
 export async function appServerImports(cwd: string, layout: NuxtServerLayout) {
   const names = new Map<string, string>()
   const unknown = new Set<string>()
   if (layout.injection === false) return { names, unknown }
   for (const source of layout.unknownLayers) unknown.add(source)
+  const caches: ServerImportCaches = {
+    parsed: new Map(),
+    barrels: new Map(),
+    exports: new Map(),
+  }
   const add = (name: string, from: string) => {
     if (!names.has(name)) names.set(name, from)
   }
   const scan = async (directory: string) => {
     const pattern = /[*?[{]/.test(directory) ? directory : `${directory}/*`
-    for (const file of (await glob(pattern, { cwd, onlyFiles: true })).sort()) {
-      if (!sourceFile.test(file) || declarationFile.test(file)) continue
-      const exports = await exportNames(cwd, file, unknown)
-      for (const name of exports) add(name === "default" ? defaultExportName(file) : name, file)
+    const files = (await glob(pattern, { cwd, onlyFiles: true }))
+      .filter(file => sourceFile.test(file) && !declarationFile.test(file))
+      .sort()
+    const fileExports = await mapWithLimit(files, ioConcurrency, file => exportNames(cwd, file, unknown, caches))
+    for (let index = 0; index < files.length; index++) {
+      const file = files[index]!
+      for (const name of fileExports[index]!) add(name === "default" ? defaultExportName(file) : name, file)
     }
   }
   const scanSetting = layout.effective("imports", "scan")
@@ -214,26 +231,48 @@ function patternExports(node: Node | null | undefined): string[] {
   return []
 }
 
-async function exportNames(cwd: string, file: string, unknown: Set<string>, seen = new Set<string>()): Promise<Set<string>> {
-  const names = new Set<string>()
-  if (seen.has(file)) return names
-  seen.add(file)
-  let program: File
-  try {
-    program = parseProgram(await readFile(join(cwd, file), "utf8"), { jsx: file.endsWith("x"), typescript: /\.[cm]?tsx?$/.test(file) })
+function parseSourceCached(cwd: string, file: string, caches: ServerImportCaches): Promise<File | undefined> {
+  let pending = caches.parsed.get(file)
+  if (!pending) {
+    pending = readFile(join(cwd, file), "utf8").then(
+      code => parseProgram(code, { jsx: file.endsWith("x"), typescript: /\.[cm]?tsx?$/.test(file) }),
+      () => undefined,
+    ).catch(() => undefined)
+    caches.parsed.set(file, pending)
   }
-  catch {
+  return pending
+}
+
+async function exportNames(
+  cwd: string,
+  file: string,
+  unknown: Set<string>,
+  caches: ServerImportCaches,
+  seen = new Set<string>(),
+  cycleState = { hit: false },
+): Promise<Set<string>> {
+  const cached = caches.exports.get(file)
+  if (cached) return cached
+  const names = new Set<string>()
+  if (seen.has(file)) {
+    cycleState.hit = true
+    return names
+  }
+  seen.add(file)
+  const program = await parseSourceCached(cwd, file, caches)
+  if (!program) {
     unknown.add(file)
     return names
   }
+  const localCycle = { hit: false }
   for (const statement of program.program.body) {
     if (statement.type === "ExportDefaultDeclaration" && !["TSInterfaceDeclaration", "TSDeclareFunction"].includes(statement.declaration.type)) names.add("default")
     if (statement.type === "ExportAllDeclaration" && statement.exportKind !== "type") {
       const specifier = statement.source.value
       const base = posix.join(posix.dirname(file), specifier)
-      const target = specifier.startsWith(".") ? await resolveBarrel(cwd, base) : undefined
+      const target = specifier.startsWith(".") ? await resolveBarrel(cwd, base, caches.barrels) : undefined
       if (!target) unknown.add(`${file} (export * from ${JSON.stringify(specifier)})`)
-      else for (const name of await exportNames(cwd, target, unknown, seen)) if (name !== "default") names.add(name)
+      else for (const name of await exportNames(cwd, target, unknown, caches, seen, localCycle)) if (name !== "default") names.add(name)
     }
     if (statement.type !== "ExportNamedDeclaration" || statement.exportKind === "type") continue
     const declaration = statement.declaration
@@ -251,15 +290,41 @@ async function exportNames(cwd: string, file: string, unknown: Set<string>, seen
       if (name) names.add(name)
     }
   }
+  if (localCycle.hit) cycleState.hit = true
+  else caches.exports.set(file, names)
   return names
 }
 
-async function resolveBarrel(cwd: string, base: string): Promise<string | undefined> {
+function resolveBarrel(cwd: string, base: string, cache?: Map<string, Promise<string | undefined>>): Promise<string | undefined> {
+  const cached = cache?.get(base)
+  if (cached) return cached
+  const pending = resolveBarrelUncached(cwd, base)
+  cache?.set(base, pending)
+  return pending
+}
+
+async function resolveBarrelUncached(cwd: string, base: string): Promise<string | undefined> {
   const source = base.replace(/\.[cm]?js$/, "")
-  const extensions = [".ts", ".mts", ".cts", ".js", ".mjs", ".cjs", ".tsx", ".jsx"]
-  const paths = [base, ...extensions.map(extension => `${source}${extension}`), ...extensions.map(extension => `${base}/index${extension}`)]
-  const files = new Set(await glob(paths, { cwd, onlyFiles: true }))
-  return paths.find(file => files.has(file) && sourceFile.test(file) && !declarationFile.test(file))
+  const seen = new Set<string>()
+  const candidates: string[] = []
+  const push = (candidate: string) => {
+    if (!seen.has(candidate) && sourceFile.test(candidate) && !declarationFile.test(candidate)) {
+      seen.add(candidate)
+      candidates.push(candidate)
+    }
+  }
+  push(base)
+  for (const extension of barrelExtensions) push(`${source}${extension}`)
+  for (const extension of barrelExtensions) push(`${base}/index${extension}`)
+  for (const candidate of candidates) {
+    try {
+      if ((await stat(join(cwd, candidate))).isFile()) return candidate
+    }
+    catch {
+      continue
+    }
+  }
+  return undefined
 }
 
 function defaultExportName(file: string): string {

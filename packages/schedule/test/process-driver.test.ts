@@ -237,6 +237,7 @@ describe("Process Schedule Runtime", () => {
       has: async key => kv.has(key),
       keys,
       set: async (key, value) => { kv.set(key, value) },
+      setMany(entries) { for (const [key, value] of entries) kv.set(key, value) },
     } })
     const oldTime = new Date("2026-11-08T09:00:00.000Z")
     const unfinishedTime = new Date("2026-11-09T09:50:00.000Z")
@@ -266,10 +267,200 @@ describe("Process Schedule Runtime", () => {
 
     const recoveryCalls = getMany.mock.calls.filter(([ids]) => ids.length > 0 && ids.every(id => id.includes("/schedule-runs/")))
     const newestCalls = getMany.mock.calls.filter(([ids]) => ids.length > 0 && ids.every(id => id.includes("/newest-run/")))
-    expect(recoveryCalls.map(([ids]) => ids.length)).toEqual([16, 16, 16, 12, 16, 16, 16, 12, 1])
+    expect(recoveryCalls.map(([ids]) => ids.length)).toEqual([1, 50])
     expect(newestCalls.map(([ids]) => ids.length)).toEqual([2])
-    expect(new Set(recoveryCalls.flatMap(([ids]) => ids)).size).toBe(120)
+    expect(recoveryCalls.flatMap(([ids]) => ids).some(id => id.includes("srun_static_beta_"))).toBe(false)
+    expect(new Set(recoveryCalls.flatMap(([ids]) => ids)).size).toBe(51)
     expect(keys).not.toHaveBeenCalled()
+  })
+
+  it("skips idle and stale schedules during startup recovery and reuses newest runs for catch-up", async () => {
+    const kv = new Map<string, unknown>()
+    const getMany = vi.fn(async (keys: readonly string[]) => keys.map(key => kv.get(key)))
+    const baseStore = createKVScheduleRunStore({ kvStore: {
+      delete: async key => { kv.delete(key) },
+      get: async key => kv.get(key),
+      getMany,
+      has: async key => kv.has(key),
+      keys: async (prefix?: string) => [...kv.keys()].filter(key => !prefix || key.startsWith(prefix)),
+      set: async (key, value) => { kv.set(key, value) },
+      setMany(entries) { for (const [key, value] of entries) kv.set(key, value) },
+    } })
+    const staleTime = new Date("2026-11-08T09:00:00.000Z")
+    const queuedTime = new Date("2026-11-09T09:20:00.000Z")
+    const runningTime = new Date("2026-11-09T09:50:00.000Z")
+    await baseStore.createRun({ attemptCount: 1, createdAt: staleTime, id: toRunId("static", "stale", staleTime), scheduleId: "stale", scheduledAt: staleTime, status: "completed", target: "stale", updatedAt: staleTime })
+    await baseStore.createRun({ attemptCount: 0, createdAt: queuedTime, id: toRunId("static", "active", queuedTime), scheduleId: "active", scheduledAt: queuedTime, status: "queued", target: "active", updatedAt: queuedTime })
+    await baseStore.createRun({ attemptCount: 1, createdAt: runningTime, id: toRunId("static", "active", runningTime), scheduleId: "active", scheduledAt: runningTime, status: "running", target: "active", updatedAt: runningTime })
+
+    const activeCalls: string[] = []
+    const staleCalls: string[] = []
+    const idleRun = vi.fn()
+    const controller = await installProcessScheduleRuntime({
+      catchUp: "1h",
+      concurrency: 4,
+      now: () => new Date("2026-11-09T10:00:20.000Z"),
+      registry: {
+        active: async () => ({ cron: "*/10 * * * *", run: ({ scheduledAt }) => { activeCalls.push(scheduledAt.toISOString()) } }),
+        idle: async () => ({ cron: "* * * * *", run: idleRun }),
+        stale: async () => ({ cron: "0 * * * *", run: ({ scheduledAt }) => { staleCalls.push(scheduledAt.toISOString()) } }),
+      },
+      scheduleRunStore: baseStore,
+      timings: {
+        active: { cron: "*/10 * * * *" },
+        idle: { cron: "* * * * *" },
+        stale: { cron: "0 * * * *" },
+      },
+    })
+    try {
+      await vi.waitFor(() => {
+        expect(activeCalls).toContain(queuedTime.toISOString())
+        expect(activeCalls).toContain(runningTime.toISOString())
+        expect(staleCalls).toContain("2026-11-09T09:00:00.000Z")
+      })
+    }
+    finally {
+      await controller.close()
+    }
+
+    const newestCalls = getMany.mock.calls.filter(([ids]) => ids.length > 0 && ids.every(id => id.includes("/newest-run/")))
+    const recoveryProbes = getMany.mock.calls.filter(([ids]) => ids.length > 0 && ids.every(id => id.includes("/schedule-runs/")))
+    expect(newestCalls).toHaveLength(1)
+    expect(newestCalls[0]![0]).toHaveLength(3)
+    const probedIds = recoveryProbes.flatMap(([ids]) => ids)
+    expect(probedIds.some(id => id.includes("srun_static_idle_"))).toBe(false)
+    expect(probedIds.filter(id => id.includes("srun_static_stale_"))).toHaveLength(1)
+    expect(idleRun).toHaveBeenCalledWith(expect.objectContaining({ scheduledAt: new Date("2026-11-09T10:00:00.000Z") }))
+  })
+
+  it.each(["failed lookup", "missing checkpoint", "failed lookup and missing checkpoint", "failed lookup and failed retry", "stale checkpoint"])("scans the full recovery window after a %s", async (scenario) => {
+    const kv = new Map<string, unknown>()
+    const baseStore = createKVScheduleRunStore({ kvStore: {
+      delete: async key => { kv.delete(key) },
+      get: async key => kv.get(key),
+      getMany: async keys => keys.map(key => kv.get(key)),
+      has: async key => kv.has(key),
+      keys: async (prefix?: string) => [...kv.keys()].filter(key => !prefix || key.startsWith(prefix)),
+      set: async (key, value) => { kv.set(key, value) },
+    } })
+    const unfinishedTime = new Date("2026-11-09T09:20:00.000Z")
+    await baseStore.createRun({ attemptCount: 1, createdAt: unfinishedTime, id: toRunId("static", "alpha", unfinishedTime), scheduleId: "alpha", scheduledAt: unfinishedTime, status: "running", target: "alpha", updatedAt: unfinishedTime })
+
+    const failLookup = scenario.includes("failed lookup")
+    if (scenario === "stale checkpoint") {
+      const checkpoint = [...kv].filter(([key]) => key.includes("/newest-run/"))
+      const scheduledAt = new Date("2026-11-09T09:40:00.000Z")
+      await baseStore.createRun({ attemptCount: 1, createdAt: scheduledAt, id: toRunId("static", "alpha", scheduledAt), scheduleId: "alpha", scheduledAt, status: "running", target: "alpha", updatedAt: scheduledAt })
+      for (const [key, value] of checkpoint) kv.set(key, value)
+    }
+    if (scenario.includes("missing checkpoint")) {
+      for (const key of kv.keys()) {
+        if (key.includes("/newest-run/")) kv.delete(key)
+      }
+    }
+    const retryFailure = new Error("listRuns unavailable")
+    const batchFailure = new Error("listRunsBatch unavailable")
+    const onError = vi.fn()
+    const run = vi.fn()
+    const controller = await installProcessScheduleRuntime({
+      catchUp: "1h",
+      now: () => new Date("2026-11-09T10:00:20.000Z"),
+      onError,
+      registry: { alpha: async () => ({ cron: "*/10 * * * *", run }) },
+      scheduleRunStore: !failLookup ? baseStore : {
+        ...baseStore,
+        async listRuns(options) {
+          if (scenario.includes("failed retry")) throw retryFailure
+          return baseStore.listRuns(options)
+        },
+        async listRunsBatch() {
+          throw batchFailure
+        },
+      },
+      timings: { alpha: { cron: "*/10 * * * *" } },
+    })
+    try {
+      await vi.waitFor(() => {
+        for (const minute of [20, 30, 40, 50]) {
+          const scheduledAt = new Date(`2026-11-09T09:${minute}:00.000Z`)
+          expect(run).toHaveBeenCalledWith(expect.objectContaining({ scheduledAt }))
+        }
+      })
+    }
+    finally {
+      await controller.close()
+    }
+
+    if (scenario.includes("failed retry")) expect(onError).toHaveBeenCalledWith(retryFailure)
+    if (failLookup) expect(onError).toHaveBeenCalledWith(batchFailure)
+  })
+
+  it("pools candidate recovery IDs across multiple active schedules into 100-key concurrent batches", async () => {
+    const kv = new Map<string, unknown>()
+    let activeBatches = 0
+    let maxConcurrentBatches = 0
+    const batchSizes: number[] = []
+    let trackBatches = false
+    const baseStore = createKVScheduleRunStore({ kvStore: {
+      delete: async key => { kv.delete(key) },
+      get: async key => kv.get(key),
+      getMany: async (keys) => {
+        const isRunBatch = trackBatches && keys.length > 4 && keys.every(key => key.includes("/schedule-runs/"))
+        if (isRunBatch) {
+          batchSizes.push(keys.length)
+          activeBatches++
+          if (activeBatches > maxConcurrentBatches) maxConcurrentBatches = activeBatches
+          await new Promise(resolve => setTimeout(resolve, 10))
+        }
+        try {
+          return keys.map(key => kv.get(key))
+        }
+        finally {
+          if (isRunBatch) activeBatches--
+        }
+      },
+      has: async key => kv.has(key),
+      keys: async (prefix?: string) => [...kv.keys()].filter(key => !prefix || key.startsWith(prefix)),
+      set: async (key, value) => { kv.set(key, value) },
+      setMany(entries) { for (const [key, value] of entries) kv.set(key, value) },
+    } })
+
+    const names = ["s1", "s2", "s3", "s4"]
+    const latestTime = new Date("2026-11-09T09:55:00.000Z")
+    const olderUnfinished = new Date("2026-11-09T09:10:00.000Z")
+    for (const name of names) {
+      await baseStore.createRun({ attemptCount: 1, createdAt: olderUnfinished, id: toRunId("static", name, olderUnfinished), scheduleId: name, scheduledAt: olderUnfinished, status: "running", target: name, updatedAt: olderUnfinished })
+      await baseStore.createRun({ attemptCount: 1, createdAt: latestTime, id: toRunId("static", name, latestTime), scheduleId: name, scheduledAt: latestTime, status: "completed", target: name, updatedAt: latestTime })
+    }
+
+    const recovered: string[] = []
+    const registry = Object.fromEntries(names.map(name => [
+      name,
+      async () => ({ cron: "* * * * *", run: ({ scheduledAt }: { scheduledAt: Date }) => {
+        if (scheduledAt.getTime() === olderUnfinished.getTime()) recovered.push(name)
+      } }),
+    ]))
+    const timings = Object.fromEntries(names.map(name => [name, { cron: "* * * * *" }]))
+
+    trackBatches = true
+    const controller = await installProcessScheduleRuntime({
+      catchUp: "1h",
+      concurrency: 4,
+      now: () => new Date("2026-11-09T10:00:20.000Z"),
+      registry,
+      scheduleRunStore: baseStore,
+      timings,
+    })
+    trackBatches = false
+    try {
+      await vi.waitFor(() => expect(recovered.toSorted()).toEqual(names))
+    }
+    finally {
+      await controller.close()
+    }
+
+    expect(batchSizes).toEqual([100, 100, 20])
+    expect(maxConcurrentBatches).toBeGreaterThan(1)
   })
 
   it.each([

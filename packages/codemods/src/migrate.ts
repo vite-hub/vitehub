@@ -94,9 +94,10 @@ export async function runMigration(options: RunMigrationOptions = {}): Promise<M
     const { codemod: entry, detection } = singleMatch
     const codemod = await resolveCodemod(entry)
     let result: CodemodResult
+    const checkedDirs = new Set<string>()
     try {
       result = await codemod.run({ cwd })
-      for (const edit of result.edits) await checkEditPath(cwd, edit.path)
+      for (const edit of result.edits) await checkEditPath(cwd, edit.path, checkedDirs)
       steps.push({ codemod, detection, result })
     }
     catch (error) {
@@ -110,7 +111,7 @@ export async function runMigration(options: RunMigrationOptions = {}): Promise<M
     const nitro3 = result.requiresNitro3 ? await planNitro3(cwd, [codemod.name], options.nuxtNightly ?? false) : undefined
     if (nitro3) {
       const path = "package.json"
-      await checkEditPath(cwd, path)
+      await checkEditPath(cwd, path, checkedDirs)
       const existing = edits.find(edit => edit.path === path && edit.after !== null)
       if (existing && existing.after !== null) {
         edits = edits.map(edit => edit === existing ? { ...edit, after: nitro3.update(existing.after!) } : edit)
@@ -148,7 +149,8 @@ export async function runMigration(options: RunMigrationOptions = {}): Promise<M
           notes: planned.notes.map(unscratch),
           nextSteps: planned.nextSteps.map(unscratch),
         }
-        for (const edit of result.edits) await checkEditPath(scratch, edit.path)
+        const checkedDirs = new Set<string>()
+        for (const edit of result.edits) await checkEditPath(scratch, edit.path, checkedDirs)
         for (const edit of result.edits) {
           await applyEdit(scratch, edit)
           touched.add(edit.path)

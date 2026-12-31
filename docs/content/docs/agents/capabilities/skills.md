@@ -17,22 +17,7 @@ A Skill for one Agent needs no Capability. See [Bundle Skills with one Agent](#b
 Give an Agent of this app a Skill with the `skills()` Capability, and keep its other Capabilities. Follow https://vitehub.dev/docs/agents/capabilities/skills#configure-a-skill
 ::
 
-The default path is `skills/SKILL.md`. Pass `path` for another location.
-
-```ts [server/agents/support.ts] fragment
-import { defineAgent } from 'vite-hub/agent'
-import { skills } from 'vite-hub/agent/capabilities'
-
-export default defineAgent({
-  driver: { model },
-  workspace,
-  capabilities: [
-    skills(),
-  ],
-})
-```
-
-Mount a remote Source when the Skill is outside the project:
+Add `skills()` to `capabilities`. The default path is `skills/SKILL.md`. Pass `path` for another location, or mount a remote Source when the Skill is outside the project:
 
 ```ts [server/agents/review/browser.ts] fragment
 import { defineAgent } from 'vite-hub/agent'
@@ -92,21 +77,12 @@ To let someone with write access to **Skills** change the revision, add `revisio
 
 ```ts [server/agents/review.ts] fragment
 import { kv } from 'vite-hub/kv'
-import { skillSource } from 'vite-hub/skills'
 
-const source = skillSource({
-  name: 'release',
-  revision: 'v3',
-  revisions: {
-    agent: 'review',
-    store: kv,
-    list: () => listReleaseIds(),
-  },
-  async load({ revision, signal }) {
-    const result = await readRelease(revision, { signal })
-    return { revision: result.id, files: result.files }
-  },
-})
+revisions: {
+  agent: 'review',
+  store: kv,
+  list: () => listReleaseIds(),
+}
 ```
 
 Select a revision and click **Apply**. ViteHub checks the list again and validates the whole folder before saving the selection. **Roll back** restores the previous revision if the library still lists it. New Workspace readers use the saved revision. Existing readers and installed snapshots can keep the earlier files.
@@ -192,21 +168,7 @@ export default defineAgent({
 })
 ```
 
-Start the Vite development server and inspect the Capability:
-
-```bash [Terminal]
-pnpm vitehub agent get support --json \
-  | jq '.capabilities[] | select(.id == "skills") | .metadata'
-```
-
-The output has the normalized paths:
-
-```json
-{
-  "path": "skills/review",
-  "skillPath": "skills/review/SKILL.md"
-}
-```
+Start the Vite development server and run `pnpm vitehub agent get support --json | jq '.capabilities[] | select(.id == "skills") | .metadata'` to check that it returns `{ "path": "skills/review", "skillPath": "skills/review/SKILL.md" }`.
 
 Delete `.vitehub/workspaces/support/skills/review/SKILL.md` and run `pnpm vitehub agent dev --agent support --prompt "check"`. It must stop before the model runs with `skills() requires workspace path skills/review/SKILL.md`.
 
@@ -220,10 +182,4 @@ Delete `.vitehub/workspaces/support/skills/review/SKILL.md` and run `pnpm vitehu
 | `source` | `WorkspaceSourceInput` | none | Source to mount at the Skill folder. |
 | `sourceKey` | `string` | derived from `path` | Source key, such as `skill.agent-browser` for `skills/agent-browser`. |
 
-## Related pages
-
-- [Workspace primitive](/docs/workspace)
-- [Source primitive](/docs/source)
-- [Agent instructions](/docs/agents/instructions)
-- [workspaceShell()](/docs/workspace/agent-capability)
-- [Official Capabilities](/docs/agents/capabilities/official)
+See [Workspace primitive](/docs/workspace), [Source primitive](/docs/source), [Agent instructions](/docs/agents/instructions), [`workspaceShell()`](/docs/workspace/agent-capability), and [Official Capabilities](/docs/agents/capabilities/official).

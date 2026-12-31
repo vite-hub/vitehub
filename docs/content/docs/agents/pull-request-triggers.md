@@ -10,10 +10,7 @@ navigation.kind: Guide
 
 ## Run code on pull request comments and reviews
 
-A `reconcile.triggers` entry always starts the Agent. To run your own code instead, such as a notification to another service, put a `githubPullRequestTrigger()` in the Channel's `triggers`. Its `invoke` gets the matched delivery and answers like every [Channel trigger](/docs/agents/triggers):
-
-- `ignored(reason)` finishes without an Invocation.
-- `{ input }` starts the Agent on the pull request.
+A `reconcile.triggers` entry always starts the Agent. To run your own code instead, such as a notification to another service, put a `githubPullRequestTrigger()` in the Channel's `triggers`. Its `invoke` gets the matched delivery and returns `ignored(reason)` to finish without an Invocation, or `{ input }` to start the Agent on the pull request, like every [Channel trigger](/docs/agents/triggers):
 
 ```ts [server/agents/reviewer.ts]
 import { codexDriver, defineAgent } from 'vite-hub/agent'
@@ -178,15 +175,3 @@ if (error) throw error
 | Terminal state | On every exit. |
 
 `data-agent-plan` events update the task list, so harnesses with normalized plans, such as Codex, need no GitHub code. ViteHub reports delivery failures, but they never replace the Agent result.
-
-## Next steps
-
-::card-group
-:::card{title="GitHub pull requests" icon="i-lucide-git-branch" to="/docs/agents/github-pull-requests"}
-Reconcile pull request events, hosted CI, and the pull request Workspace.
-:::
-
-:::card{title="Triggers" icon="i-lucide-route" to="/docs/agents/triggers"}
-Turn product events into Agent input.
-:::
-::

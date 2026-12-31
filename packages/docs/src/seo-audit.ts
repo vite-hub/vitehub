@@ -1,5 +1,5 @@
 import { detachString } from "@vite-hub/internal/strings"
-import { ELEMENT_NODE, parse, walkSync } from "ultrahtml"
+import { COMMENT_NODE, DOCTYPE_NODE, ELEMENT_NODE, TEXT_NODE, parse, type Node } from "ultrahtml"
 
 import { docsErrorDiagnostics } from "./error-diagnostics.ts"
 import type { Diagnostic } from "nostics"
@@ -49,47 +49,332 @@ export interface DocsSeoPage {
   links: string[]
 }
 
-const hiddenElements = /<(script|style|noscript|svg|template)\b[^>]*>[\s\S]*?<\/\1>/gi
-const hiddenTagNames = /^(?:script|style|noscript|svg|template|head)$/i
-const linkSrcTags = /^(?:audio|embed|iframe|img|input|script|source|track|video)$/
-const blockTags = /<\/?(?:address|article|aside|blockquote|br|caption|dd|details|dialog|div|dl|dt|fieldset|figcaption|figure|footer|form|h[1-6]|header|hgroup|hr|li|main|nav|ol|p|pre|section|summary|table|td|th|tr|ul)\b[^>]*>/gi
+const charAmp = 38
+const charDot = 46
+const charSlash = 47
+const charZero = 48
+const charQuestion = 63
+const charHash = 35
+const charLowerH = 104
 
-function buildSeoPage(path: string, html: string, origin: string, levels: number[]): DocsSeoPage {
+function pushGrouped<K, V>(map: Map<K, V[]>, key: K, value: V): void {
+  let list = map.get(key)
+  if (!list) {
+    list = []
+    map.set(key, list)
+  }
+  list.push(value)
+}
+
+function isSimplePathChar(code: number, prevSlash: boolean): boolean {
+  if (code <= 32 || code >= 127) return false
+  if (code === charDot && prevSlash) return false
+  return code !== 34 && code !== 37 && code !== 60 && code !== 62 && code !== 92 && code !== 94 && code !== 96 && code !== 123 && code !== 125
+}
+
+const hiddenTagNames = new Set(["script", "style", "noscript", "svg", "template"])
+const linkSrcTags = new Set(["audio", "embed", "iframe", "img", "input", "script", "source", "track", "video"])
+const blockTagNames = new Set([
+  "address", "article", "aside", "blockquote", "br", "caption", "dd", "details", "dialog", "div", "dl", "dt",
+  "fieldset", "figcaption", "figure", "footer", "form", "h1", "h2", "h3", "h4", "h5", "h6", "header", "hgroup",
+  "hr", "li", "main", "nav", "ol", "p", "pre", "section", "summary", "table", "td", "th", "tr", "ul",
+])
+
+function isWhitespaceCode(code: number): boolean {
+  if (code <= 32) return code === 32 || (code >= 9 && code <= 13)
+  if (code < 0xa0) return false
+  return code === 0xa0
+    || code === 0x1680
+    || (code >= 0x2000 && code <= 0x200a)
+    || code === 0x2028
+    || code === 0x2029
+    || code === 0x202f
+    || code === 0x205f
+    || code === 0x3000
+    || code === 0xfeff
+}
+
+function hasClassToken(value: string | undefined, token: string): boolean {
+  if (!value) return false
+  let index = value.indexOf(token)
+  while (index !== -1) {
+    const before = index === 0 || isWhitespaceCode(value.charCodeAt(index - 1))
+    const afterIndex = index + token.length
+    const after = afterIndex === value.length || isWhitespaceCode(value.charCodeAt(afterIndex))
+    if (before && after) return true
+    index = value.indexOf(token, index + 1)
+  }
+  return false
+}
+
+function getAttr(attrs: Record<string, string>, name: string): string | undefined {
+  const direct = attrs[name]
+  if (direct !== undefined) return direct
+  const len = name.length
+  for (const key in attrs) {
+    if (key.length === len && key.toLowerCase() === name) return attrs[key]
+  }
+  return undefined
+}
+
+function hasBodyElement(node: Node): boolean {
+  if (node.type === ELEMENT_NODE) {
+    const name = node.name.toLowerCase()
+    if (name === "body") return true
+    if (name === "head" || hiddenTagNames.has(name)) return false
+  }
+  if ("children" in node && Array.isArray(node.children)) {
+    for (let i = 0; i < node.children.length; i += 1) {
+      if (hasBodyElement(node.children[i]!)) return true
+    }
+  }
+  return false
+}
+
+function childEndOffset(node: Node): number | undefined {
+  if (node.type === ELEMENT_NODE) return node.loc?.[1]?.end
+  if (node.type === COMMENT_NODE || node.type === DOCTYPE_NODE) return node.loc?.[1]?.end
+  return undefined
+}
+
+function parseDocsSeo(path: string, html: string, origin: string, collectLinks: boolean): { seo: DocsSeoPage, links: DocsLinkDocument } {
   const site = parseSiteOrigin(origin)
   const pageBase = new URL(`${site.origin}${site.base}${path}`)
-  const head = html.match(/<head\b[^>]*>([\s\S]*?)<\/head>/i)?.[1] ?? ""
-  const body = (html.match(/<body\b[^>]*>([\s\S]*)<\/body>/i)?.[1] ?? html).replace(hiddenElements, " ")
-  const meta = (name: string) => attribute(head.match(new RegExp(`<meta\\b[^>]*\\b(?:name|http-equiv)=["']${name}["'][^>]*>`, "i"))?.[0], "content")
-  const canonical = attribute(head.match(/<link\b[^>]*\brel=["']canonical["'][^>]*>/i)?.[0], "href")
+  const doc = parse(html)
+  const hasBody = hasBodyElement(doc)
+
   const openGraph = new Set<string>()
-  for (const [tag] of head.matchAll(/<meta\b[^>]*>/gi)) {
-    const property = attribute(tag, "property")
-    if (property && attribute(tag, "content")?.trim()) openGraph.add(property.toLowerCase())
+  const seoLinks = new Set<string>()
+  const ids = new Set<string>()
+  const docLinks: string[] = []
+  let base: string | undefined
+
+  let seenHead = false
+  let seenTitle = false
+  let titleRaw = ""
+  let seenDescription = false
+  let descriptionRaw = ""
+  let seenRobots = false
+  let robotsRaw = ""
+  let seenRefresh = false
+  let redirect = false
+  let seenTwitterCard = false
+  let twitterCardRaw: string | undefined
+  let seenCanonical = false
+  let canonicalRaw: string | undefined
+
+  let h1 = 0
+  let prevHeadingLevel = 0
+  let headingSkip: string | null = null
+  let words = 0
+  let inWord = false
+
+  const countWordsInText = (text: string) => {
+    const value = text.includes("&") ? decode(text) : text
+    for (let i = 0; i < value.length; i += 1) {
+      if (isWhitespaceCode(value.charCodeAt(i))) inWord = false
+      else if (!inWord) {
+        words += 1
+        inWord = true
+      }
+    }
   }
-  const skip = levels.findIndex((level, index) => index > 0 && level > levels[index - 1]! + 1)
-  const text = decode(body.replace(blockTags, " ").replace(/<[^>]+>/g, ""))
-  const links = new Set<string>()
-  for (const match of body.matchAll(/<a\b[^>]*>/gi)) {
-    const link = appPath(attribute(match[0], "href"), pageBase, site)
-    if (link) links.add(detachString(link))
+
+  const countWordsInRange = (start: number, end: number) => {
+    let hasAmp = false
+    for (let i = start; i < end; i += 1) {
+      if (html.charCodeAt(i) === charAmp) {
+        hasAmp = true
+        break
+      }
+    }
+    if (hasAmp) {
+      countWordsInText(html.slice(start, end))
+      return
+    }
+    for (let i = start; i < end; i += 1) {
+      if (isWhitespaceCode(html.charCodeAt(i))) inWord = false
+      else if (!inWord) {
+        words += 1
+        inWord = true
+      }
+    }
   }
-  const canonicalPath = canonical === undefined ? null : appPath(canonical, pageBase, site) ?? canonical
-  const twitterCard = meta("twitter:card")?.trim() || null
-  return {
+
+  const countTextBeforeNonElementNode = (parent: Node, children: Node[], index: number, child: Node) => {
+    const prevEnd = index === 0
+      ? (parent.type === ELEMENT_NODE ? parent.loc?.[0]?.end : 0)
+      : childEndOffset(children[index - 1]!)
+    const start = child.loc?.[0]?.start
+    if (prevEnd !== undefined && start !== undefined && start > prevEnd) {
+      countWordsInRange(prevEnd, start)
+    }
+  }
+
+  const visitChildren = (parent: Node, inHead: boolean, inBody: boolean, inHidden: boolean, inPreview: boolean) => {
+    if (!("children" in parent) || !Array.isArray(parent.children)) return
+    const children = parent.children
+    for (let i = 0; i < children.length; i += 1) {
+      const child = children[i]!
+      if (child.type === TEXT_NODE) {
+        if (inBody && !inHidden) countWordsInText(child.value)
+      }
+      else if (child.type === ELEMENT_NODE) {
+        visitElement(child, inHead, inBody, inHidden, inPreview)
+      }
+      else if ((child.type === COMMENT_NODE || child.type === DOCTYPE_NODE) && inBody && !inHidden) {
+        countTextBeforeNonElementNode(parent, children, i, child)
+      }
+    }
+  }
+
+  const visitElement = (node: Node & { type: typeof ELEMENT_NODE }, inHead: boolean, inBody: boolean, inHidden: boolean, inPreview: boolean) => {
+    const attrs = node.attributes
+    if (collectLinks) {
+      if (attrs.id) {
+        const id = decodeLink(attrs.id)
+        if (!ids.has(id)) ids.add(detachString(id))
+      }
+      if (attrs.name) {
+        const name = decodeLink(attrs.name)
+        if (!ids.has(name)) ids.add(detachString(name))
+      }
+      if (node.name === "base" && attrs.href && !base) base = decodeLink(attrs.href)
+      if (node.name !== "base" && attrs.href) docLinks.push(decodeLink(attrs.href))
+      if (linkSrcTags.has(node.name) && attrs.src) docLinks.push(decodeLink(attrs.src))
+    }
+
+    const tagName = node.name.toLowerCase()
+    const isHidden = hiddenTagNames.has(tagName)
+    if (isHidden) {
+      if (inBody && !inHidden) inWord = false
+      if (collectLinks && node.children.length > 0) visitChildren(node, inHead, inBody, true, inPreview)
+      return
+    }
+
+    if (tagName === "head") {
+      if (!inHidden && !seenHead) {
+        seenHead = true
+        visitChildren(node, true, false, false, false)
+      }
+      else if (collectLinks && node.children.length > 0) {
+        visitChildren(node, false, false, true, false)
+      }
+      return
+    }
+
+    if (tagName === "body") {
+      visitChildren(node, false, true, inHidden, inPreview)
+      return
+    }
+
+    if (inHead && !inHidden) {
+      if (tagName === "title" && !seenTitle) {
+        seenTitle = true
+        if (node.loc && node.loc.length >= 2) {
+          titleRaw = html.slice(node.loc[0]!.end, node.loc[1]!.start)
+        }
+        else {
+          let text = ""
+          for (let i = 0; i < node.children.length; i += 1) {
+            const c = node.children[i]!
+            if (c.type === TEXT_NODE) text += c.value
+          }
+          titleRaw = text
+        }
+      }
+      else if (tagName === "meta") {
+        const nameAttr = getAttr(attrs, "name") ?? getAttr(attrs, "http-equiv")
+        if (nameAttr !== undefined) {
+          const metaName = decode(nameAttr).toLowerCase()
+          if (metaName === "description" && !seenDescription) {
+            seenDescription = true
+            const content = getAttr(attrs, "content")
+            if (content !== undefined) descriptionRaw = decode(content)
+          }
+          else if (metaName === "robots" && !seenRobots) {
+            seenRobots = true
+            const content = getAttr(attrs, "content")
+            if (content !== undefined) robotsRaw = decode(content)
+          }
+          else if (metaName === "refresh" && !seenRefresh) {
+            seenRefresh = true
+            if (getAttr(attrs, "content") !== undefined) redirect = true
+          }
+          else if (metaName === "twitter:card" && !seenTwitterCard) {
+            seenTwitterCard = true
+            const content = getAttr(attrs, "content")
+            if (content !== undefined) twitterCardRaw = decode(content)
+          }
+        }
+        const propertyAttr = getAttr(attrs, "property")
+        if (propertyAttr !== undefined) {
+          const content = getAttr(attrs, "content")
+          if (content !== undefined && decode(content).trim()) {
+            openGraph.add(decode(propertyAttr).toLowerCase())
+          }
+        }
+      }
+      else if (tagName === "link" && !seenCanonical) {
+        const rel = getAttr(attrs, "rel")
+        if (rel !== undefined && decode(rel).toLowerCase() === "canonical") {
+          seenCanonical = true
+          const href = getAttr(attrs, "href")
+          if (href !== undefined) canonicalRaw = decode(href)
+        }
+      }
+    }
+
+    let nextPreview = inPreview
+    if (inBody && !inHidden) {
+      if (tagName === "a") {
+        const href = getAttr(attrs, "href")
+        if (href !== undefined) {
+          const link = appPath(decode(href), pageBase, site)
+          if (link && !seoLinks.has(link)) seoLinks.add(detachString(link))
+        }
+      }
+      else if (!inPreview && tagName.length === 2 && tagName.charCodeAt(0) === charLowerH) {
+        const level = tagName.charCodeAt(1) - charZero
+        if (level >= 1 && level <= 6) {
+          if (level === 1) h1 += 1
+          if (headingSkip === null && prevHeadingLevel > 0 && level > prevHeadingLevel + 1) {
+            headingSkip = `h${prevHeadingLevel} → h${level}`
+          }
+          prevHeadingLevel = level
+        }
+      }
+      if (!nextPreview && hasClassToken(getAttr(attrs, "class"), "docs-example-preview")) {
+        nextPreview = true
+      }
+    }
+
+    const isBlock = inBody && !inHidden && blockTagNames.has(tagName)
+    if (isBlock) inWord = false
+    if (node.children.length > 0) visitChildren(node, inHead, inBody, inHidden, nextPreview)
+    if (isBlock) inWord = false
+  }
+
+  visitChildren(doc, false, !hasBody, false, false)
+
+  const canonicalPath = canonicalRaw === undefined ? null : appPath(canonicalRaw, pageBase, site) ?? canonicalRaw
+  const twitterCard = twitterCardRaw?.trim() || null
+  const seo: DocsSeoPage = {
     path,
-    title: detachString(decode(head.match(/<title\b[^>]*>([\s\S]*?)<\/title>/i)?.[1] ?? "").trim()),
-    description: detachString((meta("description") ?? "").trim()),
+    title: detachString(decode(titleRaw).trim()),
+    description: detachString(descriptionRaw.trim()),
     canonical: canonicalPath === null ? null : detachString(canonicalPath),
-    noindex: /\bnoindex\b/i.test(meta("robots") ?? ""),
-    redirect: meta("refresh") !== undefined,
+    noindex: /\bnoindex\b/i.test(robotsRaw),
+    redirect,
     bytes: Buffer.byteLength(html),
     openGraphMissing: docsOpenGraphTags.filter(tag => !openGraph.has(tag)),
     twitterCard: twitterCard === null ? null : detachString(twitterCard),
-    h1: levels.filter(level => level === 1).length,
-    headingSkip: skip > 0 ? `h${levels[skip - 1]} → h${levels[skip]}` : null,
-    words: text.split(/\s+/).filter(Boolean).length,
-    links: [...links],
+    h1,
+    headingSkip,
+    words,
+    links: [...seoLinks],
   }
+  return { seo, links: { ids, links: docLinks, base } }
 }
 
 /**
@@ -97,45 +382,14 @@ function buildSeoPage(path: string, html: string, origin: string, levels: number
  * `https://acme.dev/help`, so links and the canonical link turn into app paths too.
  */
 export function readDocsSeoPage(path: string, html: string, origin: string): DocsSeoPage {
-  const body = (html.match(/<body\b[^>]*>([\s\S]*)<\/body>/i)?.[1] ?? html).replace(hiddenElements, " ")
-  const levels: number[] = []
-  walkSync(parse(body), (node, parent) => {
-    if (node.type !== ELEMENT_NODE || !/^h[1-6]$/i.test(node.name)) return
-    for (let ancestor = parent; ancestor; ancestor = ancestor.parent) {
-      if (ancestor.type === ELEMENT_NODE && ancestor.attributes.class?.split(/\s+/).includes("docs-example-preview")) return
-    }
-    levels.push(Number(node.name[1]))
-  })
-  return buildSeoPage(path, html, origin, levels)
+  return parseDocsSeo(path, html, origin, false).seo
 }
 
 /**
  * Parses one prerendered HTML page once to produce both its SEO audit record and its link-check document.
  */
 export function readDocsSeoAndLinks(path: string, html: string, origin: string): { seo: DocsSeoPage, links: DocsLinkDocument } {
-  const hasBody = /<body\b/i.test(html)
-  const levels: number[] = []
-  const ids = new Set<string>()
-  const links: string[] = []
-  let base: string | undefined
-  walkSync(parse(html), (node, parent) => {
-    if (node.type !== ELEMENT_NODE) return
-    if (node.attributes.id) ids.add(detachString(decodeLink(node.attributes.id)))
-    if (node.attributes.name) ids.add(detachString(decodeLink(node.attributes.name)))
-    if (node.name === "base" && node.attributes.href && !base) base = decodeLink(node.attributes.href)
-    if (node.name !== "base" && node.attributes.href) links.push(decodeLink(node.attributes.href))
-    if (linkSrcTags.test(node.name) && node.attributes.src) links.push(decodeLink(node.attributes.src))
-    if (!/^h[1-6]$/i.test(node.name)) return
-    let inBody = !hasBody
-    for (let ancestor = parent; ancestor; ancestor = ancestor.parent) {
-      if (ancestor.type !== ELEMENT_NODE) continue
-      if (hiddenTagNames.test(ancestor.name)) return
-      if (ancestor.attributes.class?.split(/\s+/).includes("docs-example-preview")) return
-      if (/^body$/i.test(ancestor.name)) inBody = true
-    }
-    if (inBody) levels.push(Number(node.name[1]))
-  })
-  return { seo: buildSeoPage(path, html, origin, levels), links: { ids, links, base } }
+  return parseDocsSeo(path, html, origin, true)
 }
 
 /** The app paths of a sitemap. `origin` is the site URL with the app base, as for {@link readDocsSeoPage}. */
@@ -198,7 +452,7 @@ export function docsSeoProblems(pages: readonly DocsSeoPage[], sitemap: readonly
   for (const page of pages) {
     if (page.redirect) continue
     for (const link of page.links) {
-      if (redirects.has(link) || endpoints.has(link)) linkedFrom.set(link, [...linkedFrom.get(link) ?? [], page.path])
+      if (redirects.has(link) || endpoints.has(link)) pushGrouped(linkedFrom, link, page.path)
     }
   }
   for (const [link, from] of linkedFrom) {
@@ -231,7 +485,9 @@ export function docsSeoProblems(pages: readonly DocsSeoPage[], sitemap: readonly
   }
   for (const [field, code] of [["title", "DOCS_SEO_TITLE_INVALID"], ["description", "DOCS_SEO_DESCRIPTION_INVALID"]] as const) {
     const groups = new Map<string, string[]>()
-    for (const page of indexed) if (page[field]) groups.set(page[field], [...groups.get(page[field]) ?? [], page.path])
+    for (const page of indexed) {
+      if (page[field]) pushGrouped(groups, page[field], page.path)
+    }
     for (const [value, paths] of groups) {
       if (paths.length > 1) add(code, `${paths.join(", ")} share the ${field} "${value}". Give each page its own.`)
     }
@@ -254,14 +510,8 @@ export function docsSeoError(problems: readonly DocsSeoProblem[]): Diagnostic & 
 /** One hint for each code of the problems, with the problems of that code, for `seoAudit: "warn"`. */
 export function docsSeoHints(problems: readonly DocsSeoProblem[]): Diagnostic[] {
   const byCode = new Map<DocsSeoCode, string[]>()
-  for (const problem of problems) byCode.set(problem.code, [...byCode.get(problem.code) ?? [], problem.message])
+  for (const problem of problems) pushGrouped(byCode, problem.code, problem.message)
   return [...byCode].map(([code, messages]) => docsErrorDiagnostics[code]({ problems: messages }))
-}
-
-function attribute(tag: string | undefined, name: string): string | undefined {
-  if (!tag) return undefined
-  const value = tag.match(new RegExp(`\\s${name}=(?:"([^"]*)"|'([^']*)'|([^\\s>]+))`, "i"))
-  return value ? decode(value[1] ?? value[2] ?? value[3] ?? "") : undefined
 }
 
 interface SiteOrigin {
@@ -274,17 +524,43 @@ function parseSiteOrigin(origin: string): SiteOrigin {
   return { origin: site.origin, base: site.pathname.replace(/\/+$/, "") }
 }
 
+function simpleRootPathname(href: string): string | null {
+  if (href.charCodeAt(0) !== charSlash || href.charCodeAt(1) === charSlash) return null
+  let end = href.length
+  let prevSlash = true
+  for (let i = 1; i < href.length; i += 1) {
+    const code = href.charCodeAt(i)
+    if (code === charQuestion || code === charHash) {
+      end = i
+      break
+    }
+    if (!isSimplePathChar(code, prevSlash)) return null
+    prevSlash = code === charSlash
+  }
+  return end === href.length ? href : href.slice(0, end)
+}
+
 function appPath(href: string | undefined, pageBase: URL, site: SiteOrigin): string | null {
-  if (!href || /^(?:[a-z][a-z\d+.-]*:(?!\/\/)|#)/i.test(href)) return null
-  let url: URL
-  try {
-    url = new URL(href, pageBase)
+  if (!href) return null
+  const simplePath = simpleRootPathname(href)
+  let pathname: string
+  if (simplePath !== null) {
+    pathname = simplePath
   }
-  catch {
-    return null
+  else {
+    if (/^(?:[a-z][a-z\d+.-]*:(?!\/\/)|#)/i.test(href)) return null
+    let url: URL
+    try {
+      url = new URL(href, pageBase)
+    }
+    catch {
+      return null
+    }
+    if (url.origin !== site.origin) return null
+    pathname = url.pathname
   }
-  if (url.origin !== site.origin || (site.base && url.pathname !== site.base && !url.pathname.startsWith(`${site.base}/`))) return null
-  const path = url.pathname.slice(site.base.length) || "/"
+  if (site.base && pathname !== site.base && !pathname.startsWith(`${site.base}/`)) return null
+  const path = pathname.slice(site.base.length) || "/"
   return path.length > 1 ? path.replace(/\/+$/, "") : path
 }
 
@@ -292,6 +568,7 @@ const entities: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: "\"
 const linkEntities = new Map<string, string>([["amp", "&"], ["lt", "<"], ["gt", ">"], ["quot", "\""], ["apos", "'"], ["nbsp", "\u00a0"]])
 
 function decode(value: string): string {
+  if (!value.includes("&")) return value
   return value.replace(/&(#x[\da-f]+|#\d+|[a-z]+);/gi, (match, entity: string) => {
     if (entity[0] !== "#") return entities[entity.toLowerCase()] ?? match
     const code = entity[1] === "x" || entity[1] === "X" ? Number.parseInt(entity.slice(2), 16) : Number(entity.slice(1))
@@ -300,6 +577,7 @@ function decode(value: string): string {
 }
 
 function decodeLink(value: string): string {
+  if (!value.includes("&")) return value
   return value.replace(/&(#x[\da-f]+|#\d+|amp|quot|apos|lt|gt|nbsp);/gi, (entity, code: string) => {
     if (!code.startsWith("#")) return linkEntities.get(code.toLowerCase()) ?? entity
     const valueCode = code[1]?.toLowerCase() === "x" ? Number.parseInt(code.slice(2), 16) : Number(code.slice(1))

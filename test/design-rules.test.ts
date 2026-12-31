@@ -336,6 +336,14 @@ function scanSpacing(file: string, text: string): Finding[] {
   return findings
 }
 
+function scanIcons(file: string, source: string): Finding[] {
+  const patterns = [
+    /\brotate-cw\b|\bRotateCw\b|\blucide[-:]settings-2\b|\bSettings2\b|↗/g,
+    /\btarget(?:=|:\s*)["']_blank["'](?:(?!<\/(?:a|Button|NuxtLink)>|[{}]\s*,|\n\s*\}).)*?(?:arrow-up-right|ArrowUpRight)/gs,
+  ]
+  return patterns.flatMap(pattern => [...source.matchAll(pattern)].map(match => ({ file, line: source.slice(0, match.index + match[0].length).split("\n").length, rule: "icon", text: match[0].split("\n").at(-1)!.trim() })))
+}
+
 function scanBoxes(scanFile: (file: string, text: string) => Finding[], exempt: string[] = []): Finding[] {
   const files = new Set(boxSurfaces.flatMap((surface) => {
     const root = join(repoRoot, surface)
@@ -404,6 +412,22 @@ describe("design rules", () => {
       ".a { border-top: 1px solid color-mix(in oklab, var(--vh-border) 60%, transparent) }",
       ".b { border: 1px solid color-mix(in oklab, var(--vh-error) 28%, var(--vh-border)) }",
     ].join("\n")).map(finding => finding.line)).toEqual([1])
+  })
+
+  it("uses one icon for one action", () => {
+    const found = [...scanBoxes(scanIcons), ...walkFiles(join(repoRoot, "docs/app/examples"), { ignoreDirs }).flatMap(file => scanIcons(relative(repoRoot, file), readFileSync(file, "utf8")))].map(finding => `${finding.file}:${finding.line} ${finding.text}`)
+    expect(found, `See the icon table in docs/design/components.md.\n${found.join("\n")}`).toEqual([])
+  })
+
+  it("finds a second icon for the same action", () => {
+    const flagged = [
+      `<Icon name="i-lucide-rotate-cw" />`,
+      `icon: "i-lucide-settings-2"`,
+      `<a href="/x" target="_blank">\n  Docs <Icon name="i-lucide-arrow-up-right" />\n</a>`,
+      `{ to: url, target: "_blank", trailingIcon: "i-lucide-arrow-up-right" }`,
+    ]
+    for (const source of flagged) expect(scanIcons("a.vue", source), source).toHaveLength(1)
+    expect(scanIcons("a.vue", `<a target="_blank">Docs</a><RouterLink to="/x"><Icon name="i-lucide-arrow-up-right" /></RouterLink>`)).toEqual([])
   })
 
   it("uses only the spaces of the design system", () => {

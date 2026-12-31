@@ -16,7 +16,8 @@ import type {
   ResolvedSandboxPlan,
   ResolvedSandboxRequirementInput,
 } from "../index.ts"
-import { listCommandFiles } from "./file-listing.ts"
+import { listCommandFiles, statCommandFile } from "./file-listing.ts"
+import { mapWithLimit } from "@vite-hub/internal/concurrency"
 import { materializeGitCheckout } from "./git-checkout.ts"
 import {
   sandboxRequirementError,
@@ -641,7 +642,27 @@ async function acquireRemoteState(
     ...releaseCommands.map((command) => `  ${command}`),
     `  rm -f -- ${shellQuote(owner)}`,
     "}",
-    "trap release_vitehub_state EXIT HUP INT TERM",
+    "recovering=0",
+    "stop_status=0",
+    "stop_vitehub_state() {",
+    '  if [ "$recovering" = 0 ]; then exit "$1"; fi',
+    "  stop_status=$1",
+    "}",
+    "trap release_vitehub_state EXIT",
+    "trap 'stop_vitehub_state 129' HUP",
+    "trap 'stop_vitehub_state 130' INT",
+    "trap 'stop_vitehub_state 143' TERM",
+    "recover_vitehub_lock() {",
+    "  recovering=1",
+    "  (",
+    "    trap '' HUP INT TERM",
+    '    if [ -n "$lock_token" ] && ln -- "$1" "$stale_lock" 2>/dev/null; then',
+    `      if [ "$(sed -n '2p' "$1" 2>/dev/null || true)" = "$lock_token" ]; then rm -f -- "$1"; fi`,
+    "    fi",
+    "  )",
+    "  recovering=0",
+    '  if [ "$stop_status" != 0 ]; then exit "$stop_status"; fi',
+    "}",
   ];
   for (const lock of locks) {
     script.push(
@@ -654,14 +675,10 @@ async function acquireRemoteState(
       "    ''|*[!0-9]*)",
       `      lock_time=$(stat -c %Y ${shellQuote(lock)} 2>/dev/null || date +%s)`,
       "      now=$(date +%s)",
-      `      if [ $((now - lock_time)) -gt 5 ] && [ -n "$lock_token" ] && ln -- ${shellQuote(lock)} "$stale_lock" 2>/dev/null; then`,
-      `        if [ "$(sed -n '2p' ${shellQuote(lock)} 2>/dev/null || true)" = "$lock_token" ]; then rm -f -- ${shellQuote(lock)}; fi`,
-      "      fi",
+      `      if [ $((now - lock_time)) -gt 5 ]; then recover_vitehub_lock ${shellQuote(lock)}; fi`,
       "      ;;",
       "    *)",
-      `      if ! kill -0 "$lock_pid" 2>/dev/null && [ -n "$lock_token" ] && ln -- ${shellQuote(lock)} "$stale_lock" 2>/dev/null; then`,
-      `        if [ "$(sed -n '2p' ${shellQuote(lock)} 2>/dev/null || true)" = "$lock_token" ]; then rm -f -- ${shellQuote(lock)}; fi`,
-      "      fi",
+      `      if ! kill -0 "$lock_pid" 2>/dev/null; then recover_vitehub_lock ${shellQuote(lock)}; fi`,
       "      ;;",
       "  esac",
       "  sleep 0.05",
@@ -898,6 +915,14 @@ function createCrabboxSession(state: CrabboxSessionState, sessionId: string | un
     },
     async spawn(runOptions: CrabboxRunOptions) {
       return spawnCrabboxRun(state, runOptions)
+    },
+    async statFile({ abortSignal, path }: { abortSignal?: AbortSignal, path: string }) {
+      const target = resolveSessionPath(state.root, path)
+      return await statCommandFile(
+        options => this.run(options),
+        { abortSignal: stateAbortSignal(state, abortSignal), path: target },
+        result => crabboxError(`stat ${path}`, result),
+      )
     },
     async stop() {
       for (const { child } of state.tunnels.values()) child.kill()
@@ -1361,17 +1386,25 @@ export async function rejectSymlinkedArchiveParents(workspace: string, archivePa
   await rejectSymlinkedParents(workspace, (await listArchiveEntries(archivePath)).map(entry => entry.path))
 }
 
+const parentCheckConcurrency = 32
+
 async function rejectSymlinkedParents(workspace: string, entries: readonly string[]) {
-  const checked = new Set<string>()
+  const parents = new Set<string>()
   for (const entry of entries) {
     const parts = entry.split("/")
     for (let length = 1; length < parts.length; length++) {
-      const path = parts.slice(0, length).join("/")
-      if (checked.has(path)) continue
-      checked.add(path)
-      const item = await lstat(join(workspace, path)).catch(() => undefined)
-      if (item?.isSymbolicLink()) throw sandboxErrorDiagnostics.SANDBOX_R0115({ message: `[vitehub] Crabbox workspace archive conflicts with local symlink: ${path}` })
+      parents.add(parts.slice(0, length).join("/"))
     }
+  }
+  if (!parents.size) return
+  const paths = [...parents]
+  const symlinkFlags = await mapWithLimit(paths, parentCheckConcurrency, async (path) => {
+    const item = await lstat(join(workspace, path)).catch(() => undefined)
+    return item?.isSymbolicLink() ?? false
+  })
+  const conflictIndex = symlinkFlags.indexOf(true)
+  if (conflictIndex !== -1) {
+    throw sandboxErrorDiagnostics.SANDBOX_R0115({ message: `[vitehub] Crabbox workspace archive conflicts with local symlink: ${paths[conflictIndex]}` })
   }
 }
 

@@ -1,6 +1,7 @@
 import { rm } from "node:fs/promises"
 import { join } from "node:path"
 
+import { glob } from "@vite-hub/source"
 import { expect, it, onTestFinished, vi } from "vitest"
 
 import { sha256 } from "../src/core/path.ts"
@@ -310,6 +311,27 @@ it.each(["enumeration", "item"])("preserves unowned legacy files after failed %s
   const ready = await readCurrentSourceSnapshot(restarted, definition.name, source)
   expect(ready?.items?.["kept.txt"]).not.toHaveProperty("migrationPending")
   expect(ready?.items).not.toHaveProperty("removed.txt")
+})
+
+it("reuses wrapped glob items using upstream metadata", async () => {
+  const store = createMemoryWorkspaceStore()
+  const getItem = vi.fn(async (key: string) => ({ key, content: "docs", metadata: { digest: "local" } }))
+  const getMeta = vi.fn(async () => ({ etag: "stable", digest: "upstream" }))
+  const definition = {
+    name: "wrapped-glob",
+    sources: { docs: {
+      ...glob("*.md"),
+      materialize: "startup" as const,
+      async prepare() {},
+      async getKeys() { return ["guide.md"] },
+      getItem,
+      getMeta,
+    } },
+  }
+  await materializeWorkspaceSources(definition, store)
+  await materializeWorkspaceSources(definition, store)
+  expect(getMeta).toHaveBeenCalledTimes(2)
+  expect(getItem).toHaveBeenCalledTimes(1)
 })
 
 it("refreshes keyed items after another Workspace replaces their content", async () => {

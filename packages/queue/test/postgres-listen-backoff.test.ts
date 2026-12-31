@@ -82,7 +82,13 @@ class TrackedPool extends PGlitePool {
   override async query(text: string, params?: unknown[]) {
     const normalized = text.replace(/\s+/g, " ").trim().toLowerCase()
     if (normalized.includes("next_jobs")) {
-      this.claims.push(String(params?.[0]))
+      if (normalized.includes("jsonb_to_recordset")) {
+        const entries = JSON.parse(String(params?.[0] ?? "[]")) as { queue: string }[]
+        for (const entry of entries) this.claims.push(entry.queue)
+      }
+      else {
+        this.claims.push(String(params?.[0]))
+      }
     }
     else if (normalized.startsWith("select") && !normalized.includes("to_regclass") && !normalized.includes("pg_advisory") && !normalized.includes("pg_notify")) {
       this.pollReads++

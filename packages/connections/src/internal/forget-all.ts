@@ -2,6 +2,8 @@
  * Removes everything that a store holds for its owner. A Connection that no Connection Definition names any more
  * has no provider to ask, so it is removed from the store only.
  */
+import { mapWithLimit } from "@vite-hub/internal/concurrency"
+
 import { connectionsErrorDiagnostics } from "../error-diagnostics.ts"
 import { isConnectionError } from "../errors.ts"
 import { isFederatedProvider } from "../federated.ts"
@@ -9,6 +11,8 @@ import { forgetChatgptHostId } from "./chatgpt-host.ts"
 
 import type { ConnectionStore } from "../store.ts"
 import type { ConnectionDefinition } from "../types.ts"
+
+const FORGET_ALL_CONCURRENCY = 5
 
 export async function forgetAll(connections: ConnectionStore, options: {
   definition: (name: string) => Promise<ConnectionDefinition>
@@ -28,15 +32,20 @@ export async function forgetAll(connections: ConnectionStore, options: {
     }
   }
 
-  const forgotten: Array<{ confirmed: boolean, name: string }> = []
-  let failure: { error: unknown } | undefined
-  for (const { name } of await removal.names()) {
+  const entries = await removal.names()
+  const outcomes = await mapWithLimit(entries, FORGET_ALL_CONCURRENCY, async ({ name }) => {
     try {
-      forgotten.push({ confirmed: await options.forget(name, await storedDefinition(name)), name })
+      return { confirmed: await options.forget(name, await storedDefinition(name)), name, ok: true as const }
     }
     catch (error) {
-      failure ??= { error }
+      return { error, ok: false as const }
     }
+  })
+  const forgotten: Array<{ confirmed: boolean, name: string }> = []
+  let failure: { error: unknown } | undefined
+  for (const outcome of outcomes) {
+    if (outcome.ok) forgotten.push({ confirmed: outcome.confirmed, name: outcome.name })
+    else failure ??= { error: outcome.error }
   }
   if (failure) throw failure.error
   const names = removal.names

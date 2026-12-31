@@ -1022,7 +1022,7 @@ function scopedWorkspaceSource(
           },
         }
       : {}),
-    ...(source.source.getItems
+    ...(source.source.getItems && !Reflect.get(source.source.getItems, Symbol.for("vitehub.source.glob.getItems"))
       ? {
           getItems: async ctx => (await source.source.getItems!(ctx))
             .filter(item => selectedScopeCanRead(scope, sourceItemWorkspacePath(source, item.path || item.key))),

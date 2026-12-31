@@ -94,7 +94,7 @@ const metadata = v.object({
 })
 const eventSchema = v.object({ id: text, type: v.picklist(authEventTypes), time: timestamp, actor, userId: v.nullable(text), metadata })
 const rowSchema = v.object({ payload: v.string() })
-const aggregateCountSchema = v.object({ day: v.nullable(v.string()), signUps: v.nullable(v.number()), signIns: v.nullable(v.number()), activeUsers: v.number() })
+const aggregateCountSchema = v.object({ day: v.nullable(v.string()), signUps: v.nullable(v.number()), signIns: v.nullable(v.number()), activeUsers: v.number(), sinceActiveUsers: v.optional(v.nullable(v.number())) })
 const aggregateMethodSchema = v.object({ day: v.string(), method: v.nullable(v.string()), count: v.number() })
 const cursorSchema = v.tuple([queryTimestamp, text])
 const listSchema = v.object({
@@ -126,7 +126,11 @@ const maxPruneBatchSize = 500
 const maxAgePruneIntervalMs = 60_000
 
 const appendWithEvent = Symbol.for("vitehub.auth.append-with-event")
+const aggregateWithSince = Symbol.for("vitehub.auth.aggregate-with-since")
 type DatabaseAppend = AuthEventStore["append"] & { [appendWithEvent]?: (event: AuthEvent) => Promise<boolean> }
+type DatabaseAggregate = AuthEventStore["aggregate"] & {
+  [aggregateWithSince]?: (window: AuthEventWindow, activeUsersSince: string) => Promise<AuthEventAggregates & { activeUsersSince: number }>
+}
 
 /**
  * Auth calls this after a mutation. Manual imports through `store.append()` never notify listeners. If staging fails,
@@ -137,6 +141,24 @@ export async function appendAuthEvent(store: AuthEventStore, event: AuthEvent): 
   if (append[appendWithEvent]) return await append[appendWithEvent](event)
   await store.append(event)
   return false
+}
+
+/** Reads window aggregates and distinct active users since `activeUsersSince` in one query when the store supports it. */
+export async function aggregateAuthEventsWithActiveUsers(
+  store: AuthEventStore,
+  window: AuthEventWindow,
+  activeUsersSince: string,
+): Promise<{ analytics: AuthEventAggregates, activeUsers: number }> {
+  const aggregate: DatabaseAggregate = store.aggregate
+  if (aggregate[aggregateWithSince]) {
+    const result = await aggregate[aggregateWithSince](window, activeUsersSince)
+    return { analytics: { days: result.days, totals: result.totals }, activeUsers: result.activeUsersSince }
+  }
+  const [analytics, recent] = await Promise.all([
+    store.aggregate(window),
+    store.aggregate({ from: activeUsersSince, to: window.to }),
+  ])
+  return { analytics, activeUsers: recent.totals.activeUsers }
 }
 
 export function authEventData({ type, userId }: AuthEvent): BuiltinHubEvents["auth.event"] {
@@ -184,15 +206,39 @@ export function createDatabaseAuthEventStore(options: { db: EnvStoreDatabase, re
   if (retention && Object.values(retention).some(value => !Number.isSafeInteger(value) || value < 1)) {
     throw authErrorDiagnostics.AUTH_EVENT_RETENTION_INVALID()
   }
-  const ddl = [
+  const baseDdl = [
     sql`CREATE TABLE IF NOT EXISTS vitehub_auth_events (id TEXT PRIMARY KEY, type TEXT NOT NULL, time TEXT NOT NULL, actor TEXT NOT NULL, user_id TEXT, method TEXT, payload TEXT NOT NULL)`,
     sql`CREATE INDEX IF NOT EXISTS vitehub_auth_events_time ON vitehub_auth_events (time, id)`,
     sql`CREATE INDEX IF NOT EXISTS vitehub_auth_events_type ON vitehub_auth_events (type, time, id)`,
+    sql`CREATE INDEX IF NOT EXISTS vitehub_auth_events_type_agg ON vitehub_auth_events (type, time, id, user_id, method)`,
     sql`CREATE INDEX IF NOT EXISTS vitehub_auth_events_user ON vitehub_auth_events (user_id, time, id)`,
     sql`CREATE INDEX IF NOT EXISTS vitehub_auth_events_actor ON vitehub_auth_events (actor, time, id)`,
   ]
+  const seedMeta = sql`INSERT INTO vitehub_auth_events_meta (id, count) SELECT 1, (SELECT COUNT(*) FROM vitehub_auth_events) WHERE NOT EXISTS (SELECT 1 FROM vitehub_auth_events_meta WHERE id = 1) ON CONFLICT (id) DO NOTHING`
+  const schema = () => db.postgres
+    ? [
+        ...baseDdl,
+        sql`CREATE TABLE IF NOT EXISTS vitehub_auth_events_meta (id INTEGER PRIMARY KEY, count BIGINT NOT NULL)`,
+        sql`DO $$ BEGIN CREATE FUNCTION vitehub_auth_events_meta_inc() RETURNS trigger LANGUAGE plpgsql AS $f$ DECLARE n bigint; BEGIN SELECT COUNT(*) INTO n FROM inserted; IF n > 0 THEN UPDATE vitehub_auth_events_meta SET count = count + n WHERE id = 1; END IF; RETURN NULL; END; $f$; EXCEPTION WHEN duplicate_function OR unique_violation THEN NULL; END $$`,
+        sql`DO $$ BEGIN CREATE FUNCTION vitehub_auth_events_meta_dec() RETURNS trigger LANGUAGE plpgsql AS $f$ DECLARE n bigint; BEGIN SELECT COUNT(*) INTO n FROM deleted; IF n > 0 THEN UPDATE vitehub_auth_events_meta SET count = count - n WHERE id = 1; END IF; RETURN NULL; END; $f$; EXCEPTION WHEN duplicate_function OR unique_violation THEN NULL; END $$`,
+        sql`DO $$ BEGIN CREATE TRIGGER vitehub_auth_events_ai AFTER INSERT ON vitehub_auth_events REFERENCING NEW TABLE AS inserted FOR EACH STATEMENT EXECUTE FUNCTION vitehub_auth_events_meta_inc(); EXCEPTION WHEN duplicate_object THEN NULL; END $$`,
+        sql`DO $$ BEGIN CREATE TRIGGER vitehub_auth_events_ad AFTER DELETE ON vitehub_auth_events REFERENCING OLD TABLE AS deleted FOR EACH STATEMENT EXECUTE FUNCTION vitehub_auth_events_meta_dec(); EXCEPTION WHEN duplicate_object THEN NULL; END $$`,
+        sql`DO $$ BEGIN CREATE FUNCTION vitehub_auth_events_meta_reset() RETURNS trigger LANGUAGE plpgsql AS $f$ BEGIN UPDATE vitehub_auth_events_meta SET count = 0 WHERE id = 1; RETURN NULL; END; $f$; EXCEPTION WHEN duplicate_function OR unique_violation THEN NULL; END $$`,
+        sql`DO $$ BEGIN CREATE TRIGGER vitehub_auth_events_at AFTER TRUNCATE ON vitehub_auth_events FOR EACH STATEMENT EXECUTE FUNCTION vitehub_auth_events_meta_reset(); EXCEPTION WHEN duplicate_object THEN NULL; END $$`,
+        sql`DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM vitehub_auth_events_meta WHERE id = 1) THEN LOCK TABLE vitehub_auth_events IN SHARE MODE; ${seedMeta}; END IF; END $$`,
+      ]
+    : [
+        ...baseDdl,
+        sql`CREATE TABLE IF NOT EXISTS vitehub_auth_events_meta (id INTEGER PRIMARY KEY, count BIGINT NOT NULL, replacing INTEGER NOT NULL DEFAULT 0)`,
+        sql`CREATE TRIGGER IF NOT EXISTS vitehub_auth_events_bi BEFORE INSERT ON vitehub_auth_events BEGIN UPDATE vitehub_auth_events_meta SET replacing = EXISTS (SELECT 1 FROM vitehub_auth_events WHERE id = NEW.id) WHERE id = 1; END`,
+        sql`CREATE TRIGGER IF NOT EXISTS vitehub_auth_events_ai AFTER INSERT ON vitehub_auth_events BEGIN UPDATE vitehub_auth_events_meta SET count = count + 1 - replacing, replacing = 0 WHERE id = 1; END`,
+        sql`CREATE TRIGGER IF NOT EXISTS vitehub_auth_events_ad AFTER DELETE ON vitehub_auth_events BEGIN UPDATE vitehub_auth_events_meta SET count = count - 1, replacing = 0 WHERE id = 1; END`,
+        sql`CREATE TRIGGER IF NOT EXISTS vitehub_auth_events_au AFTER UPDATE OF id ON vitehub_auth_events WHEN OLD.id <> NEW.id BEGIN UPDATE vitehub_auth_events_meta SET count = (SELECT COUNT(*) FROM vitehub_auth_events), replacing = 0 WHERE id = 1; END`,
+        seedMeta,
+      ]
   let ready: Promise<void> | undefined
   const initialize = () => ready ??= (async () => {
+    const ddl = schema()
     const hasBatch = !db.postgres && typeof Reflect.get(database, "batch") === "function"
     if (hasBatch) {
       try {
@@ -207,9 +253,29 @@ export function createDatabaseAuthEventStore(options: { db: EnvStoreDatabase, re
     await db.define(...ddl)
   })().catch((error: unknown) => { ready = undefined; throw error })
   const cutoff = (now = Date.now()) => new Date(Math.max(0, now - (retention ? retention.maxAgeMs : now))).toISOString()
-  const withRetentionCap = () => retention
-    ? sql`WITH vitehub_auth_events_cap AS (SELECT time, id FROM vitehub_auth_events ORDER BY time DESC, id DESC LIMIT 1 OFFSET ${retention.maxRecords})`
-    : sql``
+  const withRetentionCap = () => {
+    if (!retention) return sql``
+    const max = retention.maxRecords
+    const doubleMax = max <= Math.floor(Number.MAX_SAFE_INTEGER / 2) ? max * 2 : Number.MAX_SAFE_INTEGER
+    return sql`WITH vitehub_auth_events_cap AS MATERIALIZED (
+      SELECT time, id FROM (
+        SELECT time, id FROM vitehub_auth_events
+        WHERE (SELECT count FROM vitehub_auth_events_meta WHERE id = 1) > ${max}
+          AND (SELECT count FROM vitehub_auth_events_meta WHERE id = 1) <= ${doubleMax}
+        ORDER BY time ASC, id ASC
+        LIMIT (SELECT CASE WHEN count > ${max} AND count <= ${doubleMax} THEN 1 ELSE 0 END FROM vitehub_auth_events_meta WHERE id = 1)
+        OFFSET (SELECT CASE WHEN count > ${max} THEN count - ${max} - 1 ELSE 0 END FROM vitehub_auth_events_meta WHERE id = 1)
+      ) AS vitehub_auth_events_cap_asc
+      UNION ALL
+      SELECT time, id FROM (
+        SELECT time, id FROM vitehub_auth_events
+        WHERE (SELECT count FROM vitehub_auth_events_meta WHERE id = 1) > ${doubleMax}
+        ORDER BY time DESC, id DESC
+        LIMIT (SELECT CASE WHEN count > ${doubleMax} THEN 1 ELSE 0 END FROM vitehub_auth_events_meta WHERE id = 1)
+        OFFSET ${max}
+      ) AS vitehub_auth_events_cap_desc
+    )`
+  }
   const visible = () => retention
     ? sql`time >= ${cutoff()} AND (time, id) > (COALESCE((SELECT time FROM vitehub_auth_events_cap), ''), COALESCE((SELECT id FROM vitehub_auth_events_cap), ''))`
     : sql`1 = 1`
@@ -230,7 +296,12 @@ export function createDatabaseAuthEventStore(options: { db: EnvStoreDatabase, re
 
   async function pruneByCount(): Promise<void> {
     if (!retention) return
-    await db.run(sql`DELETE FROM vitehub_auth_events WHERE id IN (SELECT id FROM vitehub_auth_events WHERE (time, id) <= (SELECT time, id FROM vitehub_auth_events ORDER BY time DESC, id DESC LIMIT 1 OFFSET ${retention.maxRecords}) ORDER BY time ASC, id ASC LIMIT ${maxPruneBatchSize})`)
+    const [meta] = await db.all(sql`SELECT count FROM vitehub_auth_events_meta WHERE id = 1`)
+    const raw: unknown = typeof meta === "object" && meta !== null ? Reflect.get(meta, "count") : undefined
+    const count = typeof raw === "bigint" ? Number(raw) : typeof raw === "number" ? raw : typeof raw === "string" ? Number(raw) : 0
+    if (!Number.isFinite(count) || count <= retention.maxRecords) return
+    const excess = Math.min(count - retention.maxRecords, maxPruneBatchSize)
+    await db.run(sql`DELETE FROM vitehub_auth_events WHERE id IN (SELECT id FROM vitehub_auth_events ORDER BY time ASC, id ASC LIMIT (SELECT CASE WHEN count >= ${count} THEN ${excess} ELSE 0 END FROM vitehub_auth_events_meta WHERE id = 1))`)
   }
 
   async function append(input: AuthEvent, notify: boolean) {
@@ -260,6 +331,62 @@ export function createDatabaseAuthEventStore(options: { db: EnvStoreDatabase, re
     return result === "saved" || alreadySaved
   }
 
+  async function runAggregate(window: AuthEventWindow, activeUsersSince?: string): Promise<AuthEventAggregates & { activeUsersSince: number }> {
+    const { from, to } = parseAuthEventWindow(window)
+    const since = activeUsersSince !== undefined ? parseAuthEventWindow({ from: activeUsersSince, to }).from : undefined
+    const inlineSince = since !== undefined && since >= from ? since : undefined
+    await initialize()
+    const empty = (): AuthEventCounts => ({ signUps: 0, signIns: 0, activeUsers: 0, methods: {} })
+    const days = new Map<string, AuthEventCounts>()
+    for (let time = Date.parse(`${from.slice(0, 10)}T00:00:00.000Z`); time < Date.parse(to); time += 86400_000) days.set(new Date(time).toISOString().slice(0, 10), empty())
+
+    const rangeWhere = sql`${visible()} AND time >= ${from} AND time < ${to}`
+    const where = sql`${rangeWhere} AND type IN ('user.signed_up', 'user.signed_in')`
+    const signInWhere = sql`${rangeWhere} AND type = 'user.signed_in'`
+    const dailyCounts = sql`CAST(SUM(CASE WHEN type = 'user.signed_up' THEN 1 ELSE 0 END) AS INTEGER) AS "signUps", CAST(SUM(CASE WHEN type = 'user.signed_in' THEN 1 ELSE 0 END) AS INTEGER) AS "signIns", CAST(COUNT(DISTINCT CASE WHEN type = 'user.signed_in' THEN user_id END) AS INTEGER) AS "activeUsers"`
+    const none = sql`CAST(NULL AS TEXT) AS method, CAST(NULL AS INTEGER) AS count`
+    const sinceColumn = inlineSince ? sql`, CAST(NULL AS INTEGER) AS "sinceActiveUsers"` : sql``
+    const sinceAggregate = inlineSince ? sql`, CAST(COUNT(DISTINCT CASE WHEN time >= ${inlineSince} THEN user_id END) AS INTEGER) AS "sinceActiveUsers"` : sql``
+    const rows = await db.all(sql`${withRetentionCap()} SELECT substr(time, 1, 10) AS day, ${dailyCounts}, ${none}${sinceColumn} FROM vitehub_auth_events WHERE ${where} GROUP BY substr(time, 1, 10)
+      UNION ALL SELECT CAST(NULL AS TEXT) AS day, CAST(NULL AS INTEGER) AS "signUps", CAST(NULL AS INTEGER) AS "signIns", CAST(COUNT(DISTINCT user_id) AS INTEGER) AS "activeUsers", ${none}${sinceAggregate} FROM vitehub_auth_events WHERE ${signInWhere}
+      UNION ALL SELECT substr(time, 1, 10) AS day, CAST(NULL AS INTEGER) AS "signUps", CAST(NULL AS INTEGER) AS "signIns", CAST(NULL AS INTEGER) AS "activeUsers", method, CAST(COUNT(*) AS INTEGER) AS count${sinceColumn} FROM vitehub_auth_events WHERE ${signInWhere} GROUP BY substr(time, 1, 10), method`)
+
+    const totals = empty()
+    let sinceActiveUsers = 0
+    const methods: unknown[] = []
+    for (const row of rows) {
+      const count: unknown = typeof row === "object" && row !== null ? Reflect.get(row, "count") : undefined
+      if (count !== null) {
+        methods.push(row)
+      }
+      else {
+        const item = v.parse(aggregateCountSchema, row)
+        if (item.day) {
+          const signUps = item.signUps ?? 0
+          const signIns = item.signIns ?? 0
+          totals.signUps += signUps
+          totals.signIns += signIns
+          days.set(item.day, { signUps, signIns, activeUsers: item.activeUsers, methods: {} })
+        }
+        else {
+          totals.activeUsers = item.activeUsers
+          sinceActiveUsers = item.sinceActiveUsers ?? 0
+        }
+      }
+    }
+    for (const row of methods) {
+      const item = v.parse(aggregateMethodSchema, row)
+      const method = item.method ?? "unknown"
+      const day = days.get(item.day)
+      if (day) Object.defineProperty(day.methods, method, { value: item.count, enumerable: true, configurable: true })
+      Object.defineProperty(totals.methods, method, { value: (Object.hasOwn(totals.methods, method) ? totals.methods[method]! : 0) + item.count, enumerable: true, configurable: true })
+    }
+    if (since !== undefined && inlineSince === undefined) {
+      sinceActiveUsers = (await runAggregate({ from: since, to })).totals.activeUsers
+    }
+    return { days: [...days].map(([day, value]) => ({ day, ...value })), totals, activeUsersSince: sinceActiveUsers }
+  }
+
   return {
     append: Object.assign(async (event: AuthEvent) => { await append(event, false) }, { [appendWithEvent]: (event: AuthEvent) => append(event, true) }),
     async list(input = {}) {
@@ -280,51 +407,12 @@ export function createDatabaseAuthEventStore(options: { db: EnvStoreDatabase, re
       const last = events.at(-1)
       return { events, ...(rows.length > limit && last ? { nextCursor: encodeURIComponent(JSON.stringify([last.time, last.id])) } : {}) }
     },
-    async aggregate(window) {
-      const { from, to } = parseAuthEventWindow(window)
-      await initialize()
-      const empty = (): AuthEventCounts => ({ signUps: 0, signIns: 0, activeUsers: 0, methods: {} })
-      const days = new Map<string, AuthEventCounts>()
-      for (let time = Date.parse(`${from.slice(0, 10)}T00:00:00.000Z`); time < Date.parse(to); time += 86400_000) days.set(new Date(time).toISOString().slice(0, 10), empty())
-
-      const rangeWhere = sql`${visible()} AND time >= ${from} AND time < ${to}`
-      const where = sql`${rangeWhere} AND type IN ('user.signed_up', 'user.signed_in')`
-      const signInWhere = sql`${rangeWhere} AND type = 'user.signed_in'`
-      const dailyCounts = sql`CAST(SUM(CASE WHEN type = 'user.signed_up' THEN 1 ELSE 0 END) AS INTEGER) AS "signUps", CAST(SUM(CASE WHEN type = 'user.signed_in' THEN 1 ELSE 0 END) AS INTEGER) AS "signIns", CAST(COUNT(DISTINCT CASE WHEN type = 'user.signed_in' THEN user_id END) AS INTEGER) AS "activeUsers"`
-      const none = sql`CAST(NULL AS TEXT) AS method, CAST(NULL AS INTEGER) AS count`
-      const rows = await db.all(sql`${withRetentionCap()} SELECT substr(time, 1, 10) AS day, ${dailyCounts}, ${none} FROM vitehub_auth_events WHERE ${where} GROUP BY substr(time, 1, 10)
-        UNION ALL SELECT CAST(NULL AS TEXT) AS day, CAST(NULL AS INTEGER) AS "signUps", CAST(NULL AS INTEGER) AS "signIns", CAST(COUNT(DISTINCT user_id) AS INTEGER) AS "activeUsers", ${none} FROM vitehub_auth_events WHERE ${signInWhere}
-        UNION ALL SELECT substr(time, 1, 10) AS day, CAST(NULL AS INTEGER) AS "signUps", CAST(NULL AS INTEGER) AS "signIns", CAST(NULL AS INTEGER) AS "activeUsers", method, CAST(COUNT(*) AS INTEGER) AS count FROM vitehub_auth_events WHERE ${signInWhere} GROUP BY substr(time, 1, 10), method`)
-
-      const totals = empty()
-      const methods: unknown[] = []
-      for (const row of rows) {
-        const count: unknown = typeof row === "object" && row !== null ? Reflect.get(row, "count") : undefined
-        if (count !== null) {
-          methods.push(row)
-        }
-        else {
-          const item = v.parse(aggregateCountSchema, row)
-          if (item.day) {
-            const signUps = item.signUps ?? 0
-            const signIns = item.signIns ?? 0
-            totals.signUps += signUps
-            totals.signIns += signIns
-            days.set(item.day, { signUps, signIns, activeUsers: item.activeUsers, methods: {} })
-          }
-          else {
-            totals.activeUsers = item.activeUsers
-          }
-        }
-      }
-      for (const row of methods) {
-        const item = v.parse(aggregateMethodSchema, row)
-        const method = item.method ?? "unknown"
-        const day = days.get(item.day)
-        if (day) Object.defineProperty(day.methods, method, { value: item.count, enumerable: true, configurable: true })
-        Object.defineProperty(totals.methods, method, { value: (Object.hasOwn(totals.methods, method) ? totals.methods[method]! : 0) + item.count, enumerable: true, configurable: true })
-      }
-      return { days: [...days].map(([day, value]) => ({ day, ...value })), totals }
-    },
+    aggregate: Object.assign(
+      async (window: AuthEventWindow) => {
+        const { days, totals } = await runAggregate(window)
+        return { days, totals }
+      },
+      { [aggregateWithSince]: runAggregate },
+    ),
   }
 }

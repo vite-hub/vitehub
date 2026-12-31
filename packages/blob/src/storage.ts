@@ -1,6 +1,7 @@
 import { literal, object, parse, string } from "valibot"
 
 import { toArray } from "@vite-hub/internal/arrays"
+import { mapWithLimit } from "@vite-hub/internal/concurrency"
 import { vitehubOwnedPrefix } from "@vite-hub/internal/owned-paths"
 import { logFailure } from "@vite-hub/internal/runtime/request-log"
 
@@ -296,7 +297,7 @@ export function createBlobStorage(hostDriver: BlobDriverAdapter<any>, store: str
       for (let index = 0; index < paths.length; index += deleteBatchSize) {
         const batch = paths.slice(index, index + deleteBatchSize)
         await driver.delete(batch)
-        if (checkDerived) await Promise.all(batch.map(clearDerived))
+        if (checkDerived) await mapWithLimit(batch, 16, clearDerived)
       }
       return { deleted: paths.length }
     })
@@ -315,7 +316,7 @@ export function createBlobStorage(hostDriver: BlobDriverAdapter<any>, store: str
       await driver.delete(normalizedPathnames)
       if (!normalizedPathnames.length) return
       if (normalizedPathnames.length === 1 || await mayHaveDerivedObjects()) {
-        await Promise.all(normalizedPathnames.map(clearDerived))
+        await mapWithLimit(normalizedPathnames, 16, clearDerived)
       }
     })
   }

@@ -96,7 +96,7 @@ import { isProviderHarness, providerHarnessProfiles } from "../src/internal/prov
 import { createProviderAgentAdapter, inspectAgentProvider, localWorkspaceHost } from "../src/provider-agent.ts"
 import { anthropic, chatgpt, cliproxy, defineAiGateway, google, vercel } from "@vite-hub/gateways"
 import * as chatgptGateway from "../src/internal/chatgpt-gateway.ts"
-import { codexConfigArg } from "../src/internal/codex-launch-args.ts"
+import { codexConfigArg, parseCodexArgs } from "../src/internal/codex-launch-args.ts"
 import type { AiGatewayContext } from "@vite-hub/gateways"
 import { grantWorkspaceAccessScope } from "../src/access-runtime.ts"
 import { agentWithSkills, claudeCodeDriver, codexDriver, defineAgent, geminiDriver, runAgent } from "../src/index.ts"
@@ -4941,6 +4941,45 @@ cli_auth_credentials_store = "keyring"
     }) as never)
 
     expect(provider.start).toHaveBeenCalledWith(expect.objectContaining({ text: "Inspect the attached image." }))
+  })
+
+  it("makes Claude Code enforce an object output schema", async () => {
+    const jsonSchema = {
+      $schema: "https://json-schema.org/draft/2020-12/schema",
+      type: "object",
+      properties: {
+        format: { type: "string", format: "custom", description: "It's a \"short\" name" },
+        range: { type: "array", items: [{ type: "number" }, { type: "number" }], minItems: 2 },
+        verdict: { oneOf: [{ const: "pass" }, { type: "string", pattern: "^fail" }] },
+      },
+      required: ["format"],
+      "x-owner": "review",
+    }
+    const launchArgs = async (provider: "claude-code" | "codex", schema: unknown, overrides = {}) => {
+      runtime("thread-output", [{ type: "terminal", outcome: "completed" }])
+      const output = { schema: { "~standard": { jsonSchema: { input: () => schema }, validate: (value: unknown) => ({ value }), vendor: "test", version: 1 } } }
+      await createProviderAgentAdapter({ provider }).generate(context("thread-output", { output, ...overrides }) as never)
+      return parseCodexArgs(String(connectHarness.mock.lastCall?.[0].settings?.launchArgs ?? "")).tokens
+    }
+
+    const args = await launchArgs("claude-code", jsonSchema)
+    expect(JSON.parse(args[args.indexOf("--json-schema") + 1]!)).toEqual({
+      type: "object",
+      properties: {
+        format: { type: "string", description: "It's a \"short\" name" },
+        range: { type: "array", minItems: 2 },
+        verdict: { anyOf: [{ const: "pass" }, { type: "string" }] },
+      },
+      required: ["format"],
+    })
+    expect(await launchArgs("claude-code", { type: "object", properties: { "first name": { type: "string" } } })).not.toContain("--json-schema")
+    expect(await launchArgs("claude-code", { type: "object", oneOf: [{ required: ["a"] }, { required: ["b"] }] })).not.toContain("--json-schema")
+    const node = { type: "object", properties: { next: { $ref: "#/definitions/node" } } }
+    expect(await launchArgs("claude-code", { ...node, definitions: { node } })).toContain("--json-schema")
+    expect(await launchArgs("claude-code", { type: "object", properties: { a: { oneOf: [{ type: "string" }] }, b: { $ref: "#/properties/a/oneOf/0" } } })).not.toContain("--json-schema")
+    expect(await launchArgs("claude-code", { type: "string" })).not.toContain("--json-schema")
+    expect(await launchArgs("claude-code", jsonSchema, { nativeStructuredOutput: false })).not.toContain("--json-schema")
+    expect(await launchArgs("codex", jsonSchema)).not.toContain("--json-schema")
   })
 
   it("sends a PDF to Claude Code and rejects it for Codex", async () => {

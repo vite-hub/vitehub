@@ -43,16 +43,7 @@ With `cli`, one Capability CLI tool replaces them, with one subcommand per opera
 
 ## Select operations
 
-Always pass the allowed operations; none are exposed by default.
-
-```ts [server/agents/support.ts] fragment
-openapi({
-  spec: 'https://billing.example.com/openapi.json',
-  operations: ['billingListCustomers', 'billingGetInvoice'],
-})
-```
-
-Only selected operations are read, so others may use unsupported methods, repeat an `operationId`, or have invalid tool names. In v1, selected operations can use `GET`, `HEAD`, or `POST`.
+Always pass the allowed operations; none are exposed by default. Only selected operations are read, so others may use unsupported methods, repeat an `operationId`, or have invalid tool names. In v1, selected operations can use `GET`, `HEAD`, or `POST`.
 
 ### Name operations
 
@@ -129,13 +120,7 @@ openapi({
 > [!NOTE]
 > With a Connection, the body must be a string, stored so the request can be resent after approval. JSON bodies are converted for you. A hook that supplies `URLSearchParams`, `FormData`, or binary data must convert it, or the request fails before sending.
 
-Credentials are added after `hooks.request`, so hooks never see the token. Requests go through the Connection client as the `fetch` action. `GET` and `HEAD` are reads, other methods are writes, and writes are denied without a matching `fetch` rule:
-
-```ts [server/connections/billing.ts] fragment
-access: {
-  'agent:support': { read: true, write: ['fetch'] },
-},
-```
+Credentials are added after `hooks.request`, so hooks never see the token. Requests go through the Connection client as the `fetch` action (`GET` and `HEAD` are reads; other methods are writes). Writes are denied without a matching `fetch` rule, such as `access: { 'agent:support': { read: true, write: ['fetch'] } }` in the Connection file.
 
 Access is checked before a tool runs:
 
@@ -157,20 +142,7 @@ openapi({
 
 ## Generate a Capability CLI
 
-`cli` gives Agents and developers the operations as commands.
-
-```ts [server/agents/support.ts] fragment
-openapi({
-  spec: 'https://billing.example.com/openapi.json',
-  operations: ['billingListCustomers', 'billingGetInvoice'],
-  cli: {
-    name: 'billing',
-    description: 'Inspect live billing API data.',
-  },
-})
-```
-
-A `cli` callback reads the current run and returns `false` or `undefined` to omit the CLI. The Capability stays attached with an unchanged lifecycle.
+`cli` gives Agents and developers the operations as commands. Pass a static `{ name, description? }` object (as in [Name operations](#name-operations)) or a callback that reads the current run and returns `false` or `undefined` to omit the CLI while keeping the Capability attached with an unchanged lifecycle:
 
 ```ts [server/agents/support.ts] fragment
 openapi({
@@ -187,11 +159,7 @@ openapi({
 
 Treat Channel metadata as an availability hint, not authorization. Check trusted request, Agent Invoker, or `access()` evidence before privileged API calls.
 
-Run the CLI through the Agent Dev Loop. Generated CLIs are shown by default; `defineAgent({ cli: { capabilities: false } })` hides them.
-
-```bash [Terminal]
-pnpm vitehub agent dev --url http://localhost:3000 --agent support --cli billing -- list-customers --json
-```
+Run the CLI through the Agent Dev Loop (for example, `pnpm vitehub agent dev --url http://localhost:3000 --agent support --cli billing -- list-customers --json`). Generated CLIs are shown by default; `defineAgent({ cli: { capabilities: false } })` hides them.
 
 ## Shape responses
 
@@ -237,10 +205,4 @@ openapi({
 | `timeout` | `number` | `30000` | Default request and body timeout in milliseconds. |
 | `maxResponseBytes` | `number` | `5242880` | Maximum decoded spec and response size. Hooks may change it up to 25 MiB. |
 
-## Related pages
-
-- [Fetch](/docs/agents/capabilities/fetch)
-- [Access](/docs/agents/capabilities/access)
-- [Connections](/docs/connections)
-- [Custom capabilities](/docs/agents/capabilities/custom)
-- [CLI](/docs/cli)
+See [Fetch](/docs/agents/capabilities/fetch), [Access](/docs/agents/capabilities/access), [Custom capabilities](/docs/agents/capabilities/custom), and [CLI](/docs/cli).

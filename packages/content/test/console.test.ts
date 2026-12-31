@@ -482,6 +482,7 @@ describe("Content Console actions", { timeout: 30_000 }, () => {
       workspace: await historyWorkspace(),
       collections: {
         people: documents({ path: "people/*.json", label: { singular: "Person", plural: "People" }, titleField: "name", fields: { handle: z.string(), name: z.string().optional() } }),
+        landing: singleton({ path: "landing.json", fields: { slug: z.string() }, url: ({ data }) => `/${data.slug}` }),
         settings: singleton({ path: "settings.json", label: "Site settings", fields: { title: z.string() } }),
         posts: documents({ path: "posts/*.md", fields: { title: z.string() } }),
       },
@@ -495,6 +496,7 @@ describe("Content Console actions", { timeout: 30_000 }, () => {
     const actions = createContentConsoleActions({ default: content })
     expect(await actions.collections(editor)).toEqual([
       expect.objectContaining({ name: "people", label: "People", singularLabel: "Person", titleField: "name" }),
+      expect.objectContaining({ name: "landing", kind: "singleton", routable: true }),
       expect.objectContaining({ name: "settings", label: "Site settings", kind: "singleton", titleField: "title" }),
       expect.objectContaining({ name: "posts", label: "Posts", titleField: "title" }),
     ])
@@ -1130,7 +1132,7 @@ describe("Content Console section", () => {
     expect(contentConsoleSection).toMatchObject({ id: "content", view: { kind: "document-editor" }, actions: { module: ownModule(import.meta.url, "runtime/console"), export: "createContentConsoleActions" } })
     expect(contentConsoleSection.pages).toEqual([
       { id: "dashboard", label: "Overview", icon: "i-lucide-layout-dashboard", index: true, view: { kind: "document-dashboard" } },
-      { id: "settings", label: "Settings", icon: "i-lucide-settings-2", group: "Manage", view: { kind: "document-settings" } },
+      { id: "settings", label: "Settings", icon: "i-lucide-settings", group: "Manage", view: { kind: "document-settings" } },
       { id: "trash", label: "Trash", icon: "i-lucide-trash-2", group: "Manage", view: { kind: "document-trash" } },
       { id: "media", label: "Media", icon: "i-lucide-image", group: "Manage", requires: ["blob"], view: { kind: "media-library" } },
     ])

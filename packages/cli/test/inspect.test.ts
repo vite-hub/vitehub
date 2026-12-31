@@ -1,5 +1,5 @@
 import { mkdir, readFile, symlink, writeFile } from "node:fs/promises"
-import { dirname, join, resolve } from "node:path"
+import { dirname, join, relative, resolve } from "node:path"
 
 import { afterEach, describe, expect, it, vi } from "vitest"
 
@@ -697,5 +697,104 @@ describe("vitehub inspect capabilities", () => {
     expect(result.exitCode).toBe(1)
     expect(result.stderr).toContain("Unknown primitive: nope")
     expect(result.stderr).toContain("Available primitives: blob, browser, channels, database, email, kv, queue, rate-limit, realtime, sandbox, sandbox-task, schedule, shell, source, workflow, workspace")
+  })
+
+  it("runs inspect capabilities without loading the project config, even when vite.config.ts throws or cwd is relative", async () => {
+    const rootDir = await createPrimitiveProject("database")
+    await writeFile(join(rootDir, "vite.config.mjs"), 'throw new Error("BROKEN_VITE_CONFIG")\n')
+    const loadConfig = vi.fn(async () => {
+      throw new Error("loadConfig must not run")
+    })
+    const loadNuxtViteConfig = vi.fn(async () => {
+      throw new Error("loadNuxtViteConfig must not run")
+    })
+
+    const json = await runCli({ args: ["inspect", "capabilities", "database", "--json"], cwd: rootDir, loadConfig, loadNuxtViteConfig })
+    expect(json).toMatchObject({ exitCode: 0, stderr: "" })
+    expect(JSON.parse(json.stdout).capabilities.map((entry: CapabilityReport) => entry.driver).sort()).toEqual(["d1", "d1-http", "libsql", "pglite", "postgres", "sqlite"])
+
+    const realBrokenConfig = await runCli({ args: ["inspect", "capabilities", "database", "--json"], cwd: rootDir })
+    expect(realBrokenConfig).toEqual(json)
+
+    const relativeCwd = relative(process.cwd(), rootDir)
+    const fromRelative = await runCli({ args: ["inspect", "capabilities", "database", "--json"], cwd: relativeCwd, loadConfig, loadNuxtViteConfig })
+    expect(fromRelative).toEqual(json)
+
+    const badFlag = await runCli({ args: ["inspect", "capabilities", "--bad-flag"], cwd: rootDir, loadConfig, loadNuxtViteConfig })
+    expect(badFlag.exitCode).toBe(1)
+    expect(badFlag.stdout).toBe("")
+    expect(badFlag.stderr).toBe("Unknown inspect argument: --bad-flag\nUsage: vitehub inspect capabilities [primitive] [--json]\n")
+
+    const extraArg = await runCli({ args: ["inspect", "capabilities", "database", "extra"], cwd: rootDir, loadConfig, loadNuxtViteConfig })
+    expect(extraArg.exitCode).toBe(1)
+    expect(extraArg.stdout).toBe("")
+    expect(extraArg.stderr).toBe("Unexpected argument: extra\nUsage: vitehub inspect capabilities [primitive] [--json]\n")
+
+    const urlFlag = await runCli({ args: ["--url", "https://app.example.com", "inspect", "capabilities"], cwd: rootDir, loadConfig, loadNuxtViteConfig })
+    expect(urlFlag.exitCode).toBe(1)
+    expect(urlFlag.stdout).toBe("")
+    expect(urlFlag.stderr).toBe("Unknown inspect argument: --url\nUsage: vitehub inspect capabilities [primitive] [--json]\n")
+
+    expect(loadConfig).not.toHaveBeenCalled()
+    expect(loadNuxtViteConfig).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    { args: ["inspect"], expected: "Usage: vitehub inspect <feature> [args...]" },
+    { args: ["inspect", "--help"], expected: "Usage: vitehub inspect <feature> [args...]" },
+    { args: ["inspect", "-h"], expected: "Usage: vitehub inspect <feature> [args...]" },
+    { args: ["--url", "https://app.example.com", "inspect", "--help"], expected: "Usage: vitehub inspect <feature> [args...]" },
+    { args: ["inspect", "capabilities", "--help"], expected: "Usage: vitehub inspect capabilities [primitive] [--json]" },
+    { args: ["inspect", "capabilities", "-h"], expected: "Usage: vitehub inspect capabilities [primitive] [--json]" },
+    { args: ["inspect", "config", "--help"], expected: "Usage: vitehub inspect config [--json]" },
+    { args: ["inspect", "definitions", "--help"], expected: "Usage: vitehub inspect definitions [--kind <kind>] [--json]" },
+    { args: ["inspect", "definitions", "--kind", "queue", "--help"], expected: "Usage: vitehub inspect definitions [--kind <kind>] [--json]" },
+    { args: ["inspect", "definitions", "--kind", "-h"], expected: "Usage: vitehub inspect definitions [--kind <kind>] [--json]" },
+    { args: ["inspect", "output", "-h"], expected: "Usage: vitehub inspect output [--json]" },
+    { args: ["inspect", "resources", "--help"], expected: "Usage: vitehub inspect resources [--json]" },
+    { args: ["inspect", "routes", "--help"], expected: "Usage: vitehub inspect routes [--json]" },
+  ])("prints inspect help without loading the project config ($args)", async ({ args, expected }) => {
+    const rootDir = await createTempDir()
+    const loadConfig = vi.fn(async () => {
+      throw new Error("loadConfig must not run")
+    })
+    const loadNuxtViteConfig = vi.fn(async () => {
+      throw new Error("loadNuxtViteConfig must not run")
+    })
+
+    const result = await runCli({ args, cwd: rootDir, loadConfig, loadNuxtViteConfig })
+    expect(result.exitCode).toBe(0)
+    expect(result.stderr).toBe("")
+    expect(result.stdout).toContain(expected)
+    expect(loadConfig).not.toHaveBeenCalled()
+    expect(loadNuxtViteConfig).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    { args: ["inspect", "bogus"], asked: "inspect bogus", suggestion: undefined },
+    { args: ["inspect", "bogus", "--help"], asked: "inspect bogus", suggestion: undefined },
+    { args: ["inspect", "bogus", "-h"], asked: "inspect bogus", suggestion: undefined },
+    { args: ["inspect", "capabilites"], asked: "inspect capabilites", suggestion: "Did you mean `inspect capabilities`?" },
+  ])("keeps unknown inspect feature parity ($args)", async ({ args, asked, suggestion }) => {
+    const rootDir = await createTempDir()
+    const loadConfig = vi.fn(async () => ({ plugins: [], root: rootDir }))
+
+    const result = await runCli({ args, cwd: rootDir, loadConfig, loadNuxtViteConfig: async () => undefined })
+    expect(result.exitCode).toBe(1)
+    expect(result.stdout).toBe("")
+    expect(result.stderr).toContain(`Unknown ViteHub CLI feature: ${asked}`)
+    expect(result.stderr).toContain("Usage: vitehub inspect <feature> [args...]")
+    if (suggestion) expect(result.stderr).toContain(suggestion)
+    expect(loadConfig).toHaveBeenCalledTimes(1)
+  })
+
+  it("still loads the project config for non-help inspect definitions --kind=-h", async () => {
+    const rootDir = await createTempDir()
+    const loadConfig = vi.fn(async () => ({ plugins: inspectPlugins(rootDir), root: rootDir }))
+
+    const result = await runCli({ args: ["inspect", "definitions", "--kind=-h"], cwd: rootDir, loadConfig, loadNuxtViteConfig: async () => undefined })
+    expect(loadConfig).toHaveBeenCalledTimes(1)
+    expect(result.exitCode).toBe(1)
+    expect(result.stderr).toContain("Unknown Definition kind: -h")
   })
 })

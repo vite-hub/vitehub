@@ -21,7 +21,7 @@ async function* readEvents(body: ReadableStream<Uint8Array>, signal?: AbortSigna
   signal?.addEventListener("abort", cancel)
   if (signal?.aborted) cancel()
   const decoder = new TextDecoder()
-  let buffer = ""
+  const pending: string[] = []
   let type = ""
   let data: string[] = []
   let carriageReturn = false
@@ -29,30 +29,54 @@ async function* readEvents(body: ReadableStream<Uint8Array>, signal?: AbortSigna
     for (;;) {
       const { value, done } = await reader.read()
       if (done) return
-      buffer += decoder.decode(value, { stream: true })
-      if (carriageReturn && buffer) {
-        if (buffer.startsWith("\n")) buffer = buffer.slice(1)
+      const chunk = decoder.decode(value, { stream: true })
+      if (!chunk) continue
+      let offset = 0
+      if (carriageReturn) {
         carriageReturn = false
+        if (chunk.charCodeAt(0) === 10) {
+          offset = 1
+          if (offset === chunk.length) continue
+        }
       }
+      let lf = chunk.indexOf("\n", offset)
+      let cr = chunk.indexOf("\r", offset)
       for (;;) {
-        const end = buffer.search(/[\r\n]/)
+        const end = lf < 0 ? cr : cr < 0 ? lf : lf < cr ? lf : cr
         if (end < 0) break
-        const line = buffer.slice(0, end)
-        carriageReturn = buffer[end] === "\r" && end === buffer.length - 1
-        buffer = buffer.slice(end + (buffer.startsWith("\r\n", end) ? 2 : 1))
+        let line: string
+        if (pending.length) {
+          if (end > offset) pending.push(chunk.slice(offset, end))
+          line = pending.join("")
+          pending.length = 0
+        }
+        else {
+          line = chunk.slice(offset, end)
+        }
+        const isCr = chunk.charCodeAt(end) === 13
+        if (isCr && end === chunk.length - 1) {
+          carriageReturn = true
+          offset = chunk.length
+        }
+        else {
+          offset = end + (isCr && chunk.charCodeAt(end + 1) === 10 ? 2 : 1)
+        }
+        if (lf >= 0 && lf < offset) lf = chunk.indexOf("\n", offset)
+        if (cr >= 0 && cr < offset) cr = chunk.indexOf("\r", offset)
         if (line === "") {
           if (data.length) yield { type: type || "message", data: data.join("\n") }
           type = ""
           data = []
           continue
         }
-        if (line.startsWith(":")) continue
+        if (line.charCodeAt(0) === 58) continue
         const colon = line.indexOf(":")
         const field = colon < 0 ? line : line.slice(0, colon)
-        const text = colon < 0 ? "" : line.slice(colon + (line[colon + 1] === " " ? 2 : 1))
+        const text = colon < 0 ? "" : line.slice(colon + (line.charCodeAt(colon + 1) === 32 ? 2 : 1))
         if (field === "event") type = text
         else if (field === "data") data.push(text)
       }
+      if (offset < chunk.length) pending.push(offset ? chunk.slice(offset) : chunk)
     }
   }
   finally {

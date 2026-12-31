@@ -356,9 +356,9 @@ export function createCommentComposerCore(host: CommentComposerHost) {
     });
   }
 
-  function submit(payload: { text: string }) {
+  function submit(payload: { text: string }, attachments = files()) {
     if (host.busy()) return;
-    const sent = [...files()];
+    const sent = [...attachments];
     if (!payload.text && (sent.length === 0 || !(host.allowEmpty() ?? host.variant() === "reply"))) {
       if (sent.length > 0) view.hint = "Write a comment to send with the files.";
       return;
@@ -492,6 +492,7 @@ export function createCommentComposerCore(host: CommentComposerHost) {
     optionId,
     partOf,
     retryLookup,
+    setFiles,
     shake,
     shownValue,
     submit,

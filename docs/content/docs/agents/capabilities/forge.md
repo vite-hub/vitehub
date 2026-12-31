@@ -33,15 +33,7 @@ forge({
 
 ## Forges and credentials
 
-Credentials come only from [Server Env](/docs/env), ViteHub's typed server environment variables, never from options. They are the same names that [`useForge()`](/docs/forge) reads.
-
-| Forge | Default instance | Server Env variables |
-| --- | --- | --- |
-| GitHub | `https://api.github.com` | `VITEHUB_GITHUB_APP_ID`, `VITEHUB_GITHUB_PRIVATE_KEY` or `VITEHUB_GITHUB_PRIVATE_KEY_PATH`, optional [installations](/docs/forge/configure#installations); or `VITEHUB_GITHUB_TOKEN` |
-| GitLab | `https://gitlab.com` | `VITEHUB_GITLAB_BASE_URL`, `VITEHUB_GITLAB_TOKEN` |
-| Forgejo | `https://codeberg.org` | `VITEHUB_FORGEJO_BASE_URL`, `VITEHUB_FORGEJO_TOKEN` |
-
-Each `VITEHUB_` name has a `FORGES_` alias, such as `FORGES_GITHUB_TOKEN`, read by the [`forges`](https://forges.link/reference/environment-variables) library. `VITEHUB_` wins. `VITEHUB_GITHUB_PRIVATE_KEY_PATH`, `VITEHUB_GITHUB_APP_OWNER` and `VITEHUB_GITHUB_APP_INSTALLATIONS` have no alias. In GitHub Actions, set `VITEHUB_GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}`.
+Credentials come only from [Server Env](/docs/env), never from options. They use the same `VITEHUB_*` and `FORGES_*` names that [`useForge()`](/docs/forge/configure#set-the-env) reads (default instances: `https://api.github.com`, `https://gitlab.com`, and `https://codeberg.org`). In GitHub Actions, set `VITEHUB_GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}`.
 
 GitHub.com credential order:
 
@@ -62,13 +54,7 @@ Server Env discovery lists Forge fields as optional: one Forge's for a static `f
 - **Read mode** (default) gives all supported reads. The client blocks writes.
 - **Write mode** adds writes. `close` and `merge` only when listed in `operations`.
 
-```ts
-import { forge } from 'vite-hub/agent/capabilities'
-
-forge({ mode: 'write', operations: ['read_thread', 'comment', 'merge'] })
-```
-
-`operations` selects tools. A write operation in read mode is a definition and TypeScript error.
+`operations` selects tools (for example, `forge({ mode: 'write', operations: ['read_thread', 'comment', 'merge'] })`). A write operation in read mode is a definition and TypeScript error.
 
 | Tool | Operation | Input besides `repository?` |
 | --- | --- | --- |
@@ -116,23 +102,11 @@ A call can omit `repository` only when the list has one exact repository.
 
 ## Approval
 
-By default, close, merge, and approving a review need user approval; other writes do not. `policy` replaces these defaults for all write tools:
-
-```ts
-import { forge } from 'vite-hub/agent/capabilities'
-
-forge({ mode: 'write', policy: 'require-approval' })
-```
-
-A policy can be a function of `{ name, input }`. Approval uses the normal tool runtime. Webhook runs without chat wait for a supported approval path.
+By default, close, merge, and approving a review need user approval; other writes do not. `policy` replaces these defaults for all write tools (for example, `forge({ mode: 'write', policy: 'require-approval' })`) and can be a function of `{ name, input }`. Approval uses the normal tool runtime. Webhook runs without chat wait for a supported approval path.
 
 ## Inspection and limits
 
-```sh
-vitehub agent get reviewer --json
-```
-
-`capabilities[].metadata` shows `forge`, `baseUrl`, `mode`, `operations`, `unavailable`, `approval`, and `repositories`:
+Run `vitehub agent get reviewer --json` to inspect `capabilities[].metadata`, which shows `forge`, `baseUrl`, `mode`, `operations`, `unavailable`, `approval`, and `repositories`:
 
 - Without `baseUrl`, GitLab and Forgejo show the Server Env field and public default.
 - Unset `repositories` shows as `pull-request`.

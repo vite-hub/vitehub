@@ -9,7 +9,7 @@ icon: i-lucide-circle-alert
 ## Limits
 
 - **Nuxt only.** `@vite-hub/docs` requires Nuxt and does not run in plain Vite apps.
-- **One design.** Customize visuals via `app.config.ts`, CSS variables, or component overrides rather than themes. See [Design](/docs/docs-site/configure#design).
+- **One design.** Customize visuals via CSS variables or component overrides rather than themes. See [Design](/docs/docs-site/configure#design).
 - **Only local folders watch for changes.** Dev watches `dir` and folder `sources`; restart the server to refresh remote sources such as `github()`. Sections map to folders under `base`, and each page belongs to one section.
 - **Build-time pages.** Production builds bake the manifest, agent resources, and routes from build-time files. In dev, body edits show on reload; adding pages or changing titles/order restarts the server.
 - **No default `/docs` page.** Without `content/docs/index.md`, `/docs` returns 404 and nav links open the first section.

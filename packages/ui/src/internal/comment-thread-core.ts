@@ -153,7 +153,8 @@ export function commentThreadMenu(options: {
   return items;
 }
 
-const outsideIgnored = "[data-slot='comment-pin'], .vh-comment-menu, .vh-comment-backdrop";
+export const commentBackdrops = ".vh-comment-backdrop, .vh-comment-image-editor-overlay";
+const outsideIgnored = `[data-slot='comment-pin'], .vh-comment-menu, ${commentBackdrops}`;
 
 /**
  * A pointer press anywhere on the document, while a thread is open. A press inside the thread, inside one of its

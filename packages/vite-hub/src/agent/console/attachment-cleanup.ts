@@ -30,12 +30,16 @@ export async function rollbackConsoleAttachments(storage: Pick<BlobStorage, "put
     if (failure) recordError = failure
   }
   catch (failure) { recordError = asError(failure) }
-  for (const path of paths) {
+  const deleteErrors = await mapWithLimit(paths, cleanupReadConcurrency, async (path) => {
     try {
       const [failure] = await storage.delete(path)
-      if (failure) throw failure
+      if (failure) return asError(failure)
     }
-    catch (failure) { errors.push(asError(failure)) }
+    catch (failure) { return asError(failure) }
+    return undefined
+  })
+  for (const deleteError of deleteErrors) {
+    if (deleteError) errors.push(deleteError)
   }
   if (errors.length) {
     if (recordError) errors.push(recordError)
@@ -53,24 +57,23 @@ export async function rollbackConsoleAttachments(storage: Pick<BlobStorage, "put
 export async function retryConsoleAttachmentCleanup(storage: Pick<BlobStorage, "list" | "delete" | "get" | "put">): Promise<void> {
   const [failure, result] = await storage.list({ prefix: cleanupPrefix, limit: 100 })
   if (failure) throw failure
-  for (const marker of result.items) {
-    if (!marker.pathname.startsWith(cleanupPrefix)) continue
+  const markers = result.items.filter(marker => marker.pathname.startsWith(cleanupPrefix))
+  await mapWithLimit(markers, cleanupReadConcurrency, async (marker) => {
     const ids = await cleanupIds(storage, marker.pathname, cleanupPrefix)
     if (ids && "corrupt" in ids) {
       const [writeError] = await storage.put(`${consoleAttachmentQuarantinePrefix}${marker.pathname.slice(cleanupPrefix.length)}`, ids.corrupt, { contentType: "application/json" })
       if (writeError) throw writeError
       const [deleteError] = await storage.delete(marker.pathname)
       if (deleteError) throw deleteError
-      continue
+      return
     }
-    if (!ids) continue
-    for (const id of ids) {
-      const [deleteError] = await storage.delete(`${consoleAttachmentPrefix}${id}`)
-      if (deleteError) throw deleteError
-    }
+    if (!ids) return
+    const attachmentPaths = ids.map(id => `${consoleAttachmentPrefix}${id}`)
+    const [deleteError] = await storage.delete(attachmentPaths.length === 1 ? attachmentPaths[0]! : attachmentPaths)
+    if (deleteError) throw deleteError
     const [recordError] = await storage.delete(marker.pathname)
     if (recordError) throw recordError
-  }
+  })
 }
 
 async function cleanupIds(storage: Pick<BlobStorage, "get">, pathname: string, cleanupPrefix: string): Promise<string[] | { corrupt: string } | undefined> {

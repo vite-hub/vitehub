@@ -65,7 +65,7 @@ const docsAction = computed<ConsoleAction | undefined>(() =>
         label: problem.value || prompt.value ? (props.compact ? "Docs" : "Read the docs") : "Get started",
         to: docsURL.value,
         target: "_blank",
-        trailingIcon: "i-lucide-arrow-up-right",
+        trailingIcon: "i-lucide-external-link",
       }
     : undefined,
 );

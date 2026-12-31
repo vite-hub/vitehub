@@ -11,7 +11,7 @@ icon: i-lucide-audio-lines
 
 ## Configure transcription
 
-Give a model or an `execute()` function. This example keeps artifacts off, so it needs no writable Workspace.
+Give a model or an `execute()` function. Pass `artifacts` to write the transcript and audio to a writable Workspace (`workspace: { mode: 'write' }`); omit it to keep artifacts off:
 
 ```ts [server/agents/voice.ts] fragment
 import { defineAgent } from 'vite-hub/agent'
@@ -19,9 +19,14 @@ import { transcribe } from 'vite-hub/agent/capabilities'
 
 export default defineAgent({
   driver: { model },
+  workspace: { mode: 'write' },
   capabilities: [
     transcribe({
       model: transcriptionModel,
+      artifacts: {
+        directory: 'inputs/voice-notes',
+        transcript: { format: 'markdown' },
+      },
     }),
   ],
 })
@@ -37,25 +42,9 @@ Before the model runs, for each audio part it:
 
 It records one `TranscriptionResult` per part in the Invocation (one Agent run) context, and as a finish extension that finish hooks read. Pass a function instead of options to choose options per run.
 
-With `artifacts`, it writes the transcript and audio to the writable Workspace:
-
-- Both are on by default. `artifacts.transcript: false` or `artifacts.audio: false` turns one off.
-- `artifacts.directory` keeps them together.
-- Generated paths share a cleaned timestamp and message stem.
-
-```ts fragment
-transcribe({
-  model: transcriptionModel,
-  artifacts: {
-    directory: 'inputs/voice-notes',
-    transcript: { format: 'markdown' },
-  },
-})
-```
-
 ## Streaming transcription
 
-`streamTranscription()` shows text while raw audio arrives. It wraps AI SDK streaming transcription and gives an append-only `textStream` you can pass to `event.reply()`.
+`streamTranscription()` shows text while raw audio (`ReadableStream<Uint8Array | string>`) arrives. It wraps AI SDK streaming transcription and gives an append-only `textStream` you can pass to `event.reply()`.
 
 ```ts
 import type { AgentFinishHookEvent } from 'vite-hub/agent'
@@ -129,13 +118,6 @@ Build the rest with the [Workflows primitive](/docs/workflow): authenticate the 
 
 Provider payloads and SDK types stay inside the client. A failed completion has a `ViteHubError` with a fixed `TRANSCRIPTION_*` code and message. Raw provider diagnostics stay in the in-memory `cause` and are left out when serialized.
 
-## Requirements
-
-- Basic: `model` (with the `ai` package) or `execute`.
-- Artifacts: an explicit writable Workspace, `workspace: { mode: 'write' }`.
-- Streaming: an AI SDK streaming transcription model, a `ReadableStream<Uint8Array | string>` of raw audio, and the input format.
-- Asynchronous: a `TranscriptionDriver`. The built-in ElevenLabs Scribe driver needs an explicit API key and speech-to-text webhook ID.
-
 ## Security and approval
 
 `transcribe()` adds no tool, so there is no approval step. It sends input audio to the configured provider.
@@ -157,20 +139,14 @@ Provider payloads and SDK types stay inside the client. A failed completion has 
 
 Asynchronous transcription is Driver-independent: your code puts the operation and result in a durable Workflow.
 
-## Verify transcription
-
-1. Run with one audio part and check that the transcript is in the message before the Driver runs.
-2. Check the finish extension for results.
-3. With artifacts on, find the transcript and audio files in the Workspace.
-
 ## Options
 
 | Option | Type | Default | Description |
 | --- | --- | --- | --- |
-| `model` | AI SDK transcription model | required unless `execute` is set | Transcription model. Other AI SDK `transcribe()` options, such as `providerOptions`, are forwarded. |
+| `model` | AI SDK transcription model | required unless `execute` is set | Transcription model (with the `ai` package). Other AI SDK `transcribe()` options, such as `providerOptions`, are forwarded. |
 | `execute` | `({ audio }) => string \| result` | none | Custom function. Not with `model`. |
 | `maxBytes` | `number` | `26214400` | Maximum accepted audio bytes. |
-| `artifacts` | `object` | none | Save artifacts. Needs a writable Workspace. |
+| `artifacts` | `object` | none | Save artifacts. Needs `workspace: { mode: 'write' }`. |
 | `artifacts.directory` | `string \| function` | generated | Artifact directory. |
 | `artifacts.transcript` | `false \| object` | on when `artifacts` is set | Save the transcript. |
 | `artifacts.transcript.format` | `"text" \| "markdown"` | `"text"` | Default body and extension. |
@@ -188,9 +164,9 @@ Asynchronous transcription is Driver-independent: your code puts the operation a
 | `createTranscription({ driver })` | `TranscriptionClient` | Creates a provider-neutral asynchronous client. |
 | `client.submit({ source, metadata, abortSignal })` | `submitted` operation | Submits a remote HTTP(S) source; returns the operation ID. |
 | `client.receive(payload)` | `completed \| failed` completion | Normalizes an authenticated completion payload. |
-| `elevenLabsScribe(options)` | `TranscriptionDriver` | Maps Scribe v2 submission and callback payloads, hiding provider types. |
+| `elevenLabsScribe(options)` | `TranscriptionDriver` | Maps Scribe v2 submission and callback payloads, hiding provider types. Needs an explicit API key and speech-to-text webhook ID. |
 
-Without `artifacts.directory`, transcripts go to `transcripts/<date>/<stem>.txt` with the audio beside them. With transcripts off, audio goes to `audio/<date>/<stem>.<extension>`.
+Generated artifact paths share a cleaned timestamp and message stem. Without `artifacts.directory`, transcripts go to `transcripts/<date>/<stem>.txt` with the audio beside them. With transcripts off, audio goes to `audio/<date>/<stem>.<extension>`.
 
 ### Public helpers
 
@@ -204,10 +180,4 @@ Import these from `vite-hub/agent/capabilities` when hooks or executors need the
 
 Each `TranscriptionResult` has `createdAt`, `date`, `messageId`, `stem`, and `transcript`, plus `audioPath` or `transcriptPath` when written.
 
-## Related pages
-
-- [AI Gateway streaming transcription](https://vercel.com/changelog/ai-gateway-now-supports-streaming-transcription)
-- [Workspace primitive](/docs/workspace)
-- [Workflows primitive](/docs/workflow)
-- [Agent invocations](/docs/agents/invocations)
-- [Official capabilities](/docs/agents/capabilities/official)
+See [AI Gateway streaming transcription](https://vercel.com/changelog/ai-gateway-now-supports-streaming-transcription), [Workspace primitive](/docs/workspace), [Workflows primitive](/docs/workflow), [Agent invocations](/docs/agents/invocations), and [Official capabilities](/docs/agents/capabilities/official).

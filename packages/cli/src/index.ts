@@ -491,6 +491,14 @@ export async function runViteHubCli(options: RunViteHubCliOptions = {}): Promise
       return await runNamespace(provisionNamespace, routing, { cwd, env, ...(options.fetch ? { fetch: options.fetch } : {}), rootDir: cwd, ...(options.runHostCli ? { runHostCli: options.runHostCli } : {}), spawn, stderr, stdout })
     }
   }
+  if (args[0] === "inspect") {
+    const { createInspectNamespace } = await import("./inspect.ts")
+    const inspectNamespace = createInspectNamespace([])
+    const isKnownFeature = args[1] !== undefined && inspectNamespace.features.some(feature => feature.name === args[1])
+    if (!args[1] || isHelpFlag(args[1]) || args[1] === "capabilities" || (isKnownFeature && args.slice(2).some(isHelpFlag))) {
+      return await runNamespace(inspectNamespace, routing, { cwd, env, rootDir: cwd, spawn, stderr, stdout })
+    }
+  }
   const runtimeNamespace = options.runtimeNamespaces?.find(namespace => namespace.name === args[0] && !builtinNames.has(namespace.name))
   const consoleRoute: ViteHubCliContext["consoleRoute"] = async (url, signal) => {
     const { throughConsole } = await import("./console-route.ts")

@@ -1,5 +1,5 @@
 import * as v from "valibot";
-import { listCommandFiles } from "./internal/file-listing.ts";
+import { listCommandFiles, statCommandFile } from "./internal/file-listing.ts";
 import type { SandboxRuntime } from "./index.ts";
 import type { ExecutionAuthority } from "@vite-hub/runtime";
 import {
@@ -379,6 +379,14 @@ function createCloudflareSession(
           },
         }
       : {}),
+    async statFile({ abortSignal, path }) {
+      abortSignal?.throwIfAborted();
+      return await statCommandFile(
+        options => run(options, true),
+        { abortSignal, path },
+        result => sandboxErrorDiagnostics.SANDBOX_R0029({ message: result.stderr }),
+      );
+    },
     async stop() {},
     async writeBinaryFile({ abortSignal, content, path }) {
       abortSignal?.throwIfAborted();

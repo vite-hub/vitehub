@@ -57,6 +57,7 @@ export interface Source<
   resolveRevision?(ctx: SourceContext): Promise<SourceRevision | undefined>
   prepare?(ctx: SourceContext): Promise<void>
   getKeys(ctx: SourceContext): Promise<TKey[]>
+  hasKey?(key: string, ctx: SourceContext): Promise<boolean>
   getItem(key: TKey, ctx: SourceContext): Promise<SourceItem<TKey, TData, TMetadata>>
   getItems?(ctx: SourceContext): Promise<SourceItem<TKey, TData, TMetadata>[]>
   getMeta?(key: TKey, ctx: SourceContext): Promise<TMetadata | undefined>

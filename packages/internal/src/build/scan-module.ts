@@ -323,8 +323,11 @@ export interface ModuleTokens {
 
 const codeTokenPattern = /(?:0[xX][\da-fA-F_]+|0[bB][01_]+|0[oO][0-7_]+|(?:\d[\d_]*(?:\.[\d_]*)?|\.\d[\d_]*)(?:[eE][+-]?[\d_]+)?)n?|(?:[\p{ID_Start}$_]|\\u\{[\da-fA-F]+\}|\\u[\da-fA-F]{4})(?:[\p{ID_Continue}$‌‍]|\\u\{[\da-fA-F]+\}|\\u[\da-fA-F]{4})*|\S/gu
 
+const identifierLeadPattern = /^[\p{ID_Start}$_\\]/u
+const unicodeEscapePattern = /\\u(?:\{([\da-fA-F]+)\}|([\da-fA-F]{4}))/g
+
 function decodeIdentifier(token: string): string {
-  return token.replace(/\\u(?:\{([\da-fA-F]+)\}|([\da-fA-F]{4}))/g, (_escape, point: string | undefined, unit: string | undefined) => String.fromCodePoint(Number.parseInt(point ?? unit ?? "0", 16)))
+  return token.replace(unicodeEscapePattern, (_escape, point: string | undefined, unit: string | undefined) => String.fromCodePoint(Number.parseInt(point ?? unit ?? "0", 16)))
 }
 
 /**
@@ -349,11 +352,12 @@ export function moduleTokens(module: ScannedModule): ModuleTokens {
     previousEnd = start + token.length
   }
   const scanCode = (start: number, end: number) => {
-    const pattern = new RegExp(codeTokenPattern.source, codeTokenPattern.flags)
+    if (start >= end) return
     const code = source.slice(start, end)
-    for (const match of code.matchAll(pattern)) {
+    codeTokenPattern.lastIndex = 0
+    for (let match = codeTokenPattern.exec(code); match !== null; match = codeTokenPattern.exec(code)) {
       const token = match[0]
-      push(/^[\p{ID_Start}$_\\]/u.test(token) ? decodeIdentifier(token) : token, start + match.index)
+      push(token.includes("\\u") && identifierLeadPattern.test(token) ? decodeIdentifier(token) : token, start + match.index)
       previousEnd = start + match.index + token.length
     }
   }

@@ -3,6 +3,7 @@
  * Track data changes for callers that revalidate Invocation data.
  */
 
+import { mapWithLimit } from "@vite-hub/internal/concurrency"
 import { isRecord } from "@vite-hub/internal/object"
 import { copyAgentInvocationCallerAbortSignal } from "./internal/invocation-input.ts"
 import { supportsSkillPersistence } from "./internal/skill-persistence.ts"
@@ -12,7 +13,7 @@ import { agentStreamErrorSymbol } from "./agent-output.ts"
 import { hostObservability, isHostObservabilityCapability } from "./internal/observability-host.ts"
 import { isRuntimeRecord } from "./internal/runtime-type.ts"
 import { isSourceSkillsOf } from "./internal/source-skills.ts"
-import { getViteHubErrorShape, ViteHubError } from "@vite-hub/runtime"
+import { ViteHubError } from "@vite-hub/runtime"
 import { resolveRuntimeValue } from "@vite-hub/runtime/internal/context"
 import type { StandardSchemaV1 } from "@standard-schema/spec"
 
@@ -33,6 +34,18 @@ import { nextWithAbort } from "./internal/abortable-stream.ts"
 import { materializeAgentModel } from "./internal/agent-model.ts"
 import { AgentCapabilityScope } from "./internal/capability-scope.ts"
 import { capabilityDataEqual, snapshotCapabilityData } from "./internal/capability-data-snapshot.ts"
+import {
+  assertResolvedWorkspaceContributionSources,
+  assertStaticWorkspaceContributionSourcesInScope,
+  assertWorkspaceContribution,
+  capabilityContributionDigest,
+  dynamicWorkspaceFs,
+  normalizedContributionSource,
+  sourceConflictPaths,
+  workspaceCheckConcurrency,
+  type WorkspaceContributionRuntime,
+} from "./internal/capability-workspace-conflicts.ts"
+export { sourceConflictPaths }
 import { agentInvocationTraceIdContextKey } from "./trace.ts"
 import { setAgentCapabilityInspection } from "./internal/agent-telemetry.ts"
 export { applyCapabilityToolTransforms } from "./internal/capability-tool-transforms.ts"
@@ -43,7 +56,6 @@ import type {
   AgentCapabilityCliContribution,
   AgentCapabilityContext,
   AgentCapabilityDefinition,
-  AgentCapabilityWorkspaceContribution,
   AgentCapabilityTypeContract,
   AgentCapabilityHookName,
   AgentCapabilityHooks,
@@ -81,7 +93,7 @@ import type {
   ResolvedAgentRuntimeContext,
 } from "./types.ts"
 import type { Message } from "./messages.ts"
-import type { ReadonlyWorkspaceFacade, WorkspaceDefinition, WorkspaceName, WorkspaceSelectedScope, WorkspaceSource, WorkspaceSourceInput } from "@vite-hub/workspace"
+import type { ReadonlyWorkspaceFacade, WorkspaceDefinition, WorkspaceName, WorkspaceSelectedScope, WorkspaceSourceInput } from "@vite-hub/workspace"
 
 type ResolvedAgentOutputRenderer = ((result: unknown, extensions?: AgentOutputExtensions) => MaybePromise<unknown>) & {
   order?: "last"
@@ -518,10 +530,6 @@ export function toAgentCallbackContext<TRuntimeConfig extends AgentRuntimeConfig
   return context
 }
 
-function pathContains(container: string, path: string): boolean {
-  return !container || path === container || path.startsWith(`${container}/`)
-}
-
 function compactWorkspacePaths(paths: readonly string[]): string[] {
   const unique = new Set(paths)
   if (unique.size < 2) return [...unique]
@@ -532,240 +540,6 @@ function compactWorkspacePaths(paths: readonly string[]): string[] {
     }
     return true
   }).sort((left, right) => left.length - right.length || left.localeCompare(right))
-}
-
-function pathsConflict(left: string, right: string): boolean {
-  return pathContains(left, right) || pathContains(right, left)
-}
-
-function ruleConflictBase(pattern: string): string {
-  const wildcard = pattern.search(/[*{[(?]/)
-  const base = wildcard === -1 ? pattern : pattern.slice(0, wildcard)
-  return base.replace(/\/+$/, "")
-}
-
-function rulesConflict(left: string, right: string): boolean {
-  if (left === right) return true
-  const leftBase = ruleConflictBase(left)
-  const rightBase = ruleConflictBase(right)
-  return !leftBase || !rightBase || pathsConflict(leftBase, rightBase)
-}
-
-function workspaceRulePatterns(definition: WorkspaceDefinition): string[] {
-  return [
-    ...Object.keys(definition.rules || {}),
-    ...(definition.plugins || []).flatMap(plugin => Object.keys(plugin.rules || {})),
-  ]
-}
-
-type WorkspaceContributionRuntime = Pick<
-  typeof import("@vite-hub/workspace/runtime"),
-  | "createWorkspaceSourceResolutionFacade"
-  | "listWorkspaceSourceKeys"
-  | "normalizeWorkspaceSourceMetadata"
-  | "resolveWorkspaceSources"
-  | "workspaceSourceGrantPaths"
-  | "workspaceSourceRequestDescriptorPath"
->
-
-function normalizedContributionSource(
-  key: string,
-  source: WorkspaceSourceInput,
-  runtime: WorkspaceContributionRuntime,
-): { key: string, mountPath: string, probePaths?: string[], requestOnly: boolean, source?: WorkspaceSource } {
-  const metadata = runtime.normalizeWorkspaceSourceMetadata(key, source)
-  return {
-    key,
-    mountPath: metadata.mountPath,
-    ...(metadata.probeKeys?.length ? { probePaths: metadata.probeKeys.map(sourcePath => joinSourcePath(metadata.mountPath, sourcePath)) } : {}),
-    requestOnly: Boolean(metadata.requestOnly),
-    source: metadata.source,
-  }
-}
-
-function sourceGrantPath(runtime: WorkspaceContributionRuntime, key: string, source: { mountPath: string, requestOnly: boolean }): string {
-  return source.requestOnly ? runtime.workspaceSourceRequestDescriptorPath(key) : source.mountPath
-}
-
-type ConflictSource = { key: string, mountPath: string, probePaths?: string[], requestOnly: boolean, source?: WorkspaceSource }
-
-type ConflictPaths = (source: ConflictSource) => Promise<string[]>
-
-function conflictPathsOnce(definition: WorkspaceDefinition, runtime: WorkspaceContributionRuntime): ConflictPaths {
-  const listed = new Map<string, Promise<string[]>>()
-  return (source) => {
-    if (source.probePaths?.length) return Promise.resolve(source.probePaths)
-    const paths = listed.get(source.key) ?? sourceConflictPaths(source, definition, runtime)
-    listed.set(source.key, paths)
-    return paths
-  }
-}
-
-async function sourcesConflict(left: ConflictSource, right: ConflictSource, conflictPaths: ConflictPaths): Promise<boolean> {
-  if (left.requestOnly || right.requestOnly) return false
-  const [leftPaths, rightPaths] = await Promise.all([conflictPaths(left), conflictPaths(right)])
-  return leftPaths.some(leftPath => rightPaths.some(rightPath => pathsConflict(leftPath, rightPath)))
-}
-
-async function assertWorkspaceContribution(
-  capabilityId: string,
-  contribution: AgentCapabilityWorkspaceContribution,
-  definition: WorkspaceDefinition,
-  runtime: WorkspaceContributionRuntime,
-) {
-  const sources = contribution.sources || {}
-  const rules = contribution.rules || {}
-  const sourceEntries = Object.entries(sources)
-  const rulePatterns = Object.keys(rules)
-  const contributionSources: ConflictSource[] = []
-  const conflictPaths = conflictPathsOnce(definition, runtime)
-
-  for (const [key, source] of sourceEntries) {
-    if (definition.sources?.[key]) {
-      throw agentDiagnostics.AGENT_R0325({ message: `[vitehub] ${capabilityId}() workspace contribution source "${key}" conflicts with an existing Workspace Source.` })
-    }
-    const contributedSource = normalizedContributionSource(key, source, runtime)
-    for (const existing of contributionSources) {
-      if (await sourcesConflict(existing, contributedSource, conflictPaths)) {
-        throw agentDiagnostics.AGENT_R0326({ message: `[vitehub] ${capabilityId}() workspace contribution source "${key}" conflicts with contributed Workspace Source "${existing.key}" at mount "${contributedSource.mountPath || "."}".` })
-      }
-    }
-    contributionSources.push(contributedSource)
-    for (const [existingKey, existingSource] of Object.entries(definition.sources || {})) {
-      const existing = normalizedContributionSource(existingKey, existingSource, runtime)
-      if (await sourcesConflict(existing, contributedSource, conflictPaths)) {
-        throw agentDiagnostics.AGENT_R0327({ message: `[vitehub] ${capabilityId}() workspace contribution source "${key}" conflicts with Workspace Source "${existingKey}" at mount "${contributedSource.mountPath || "."}".` })
-      }
-    }
-  }
-
-  for (const pattern of rulePatterns) {
-    for (const existingPattern of workspaceRulePatterns(definition)) {
-      if (rulesConflict(existingPattern, pattern)) {
-        throw agentDiagnostics.AGENT_R0328({ message: `[vitehub] ${capabilityId}() workspace contribution rule "${pattern}" conflicts with existing Workspace Rule "${existingPattern}".` })
-      }
-    }
-  }
-}
-
-async function workspacePathExists(workspace: ReadonlyWorkspaceFacade, path: string): Promise<boolean> {
-  if (!path) {
-    try {
-      return Boolean((await workspace.fs.list("" as never)).length)
-    }
-    catch {
-      return false
-    }
-  }
-  if (await workspace.fs.exists(path as never)) return true
-  try {
-    return Boolean((await workspace.fs.list(path as never)).length)
-  }
-  catch {
-    return false
-  }
-}
-
-function joinSourcePath(mountPath: string, sourcePath: string): string {
-  return [mountPath, sourcePath].filter(Boolean).join("/")
-}
-
-export async function sourceConflictPaths(source: ConflictSource, definition: WorkspaceDefinition, runtime: WorkspaceContributionRuntime): Promise<string[]> {
-  if (source.mountPath) return [source.mountPath]
-  if (source.probePaths?.length) return source.probePaths
-  if (source.source) {
-    try {
-      const keys = await runtime.listWorkspaceSourceKeys(definition, { ...source, source: source.source })
-      return keys.map(key => joinSourcePath(source.mountPath, key))
-    }
-    catch {
-      console.warn("[vitehub] Could not list Workspace Source keys. Checking its mount path instead.")
-    }
-  }
-  return [source.mountPath]
-}
-
-async function workspaceSourcePathExists(
-  workspace: ReadonlyWorkspaceFacade,
-  source: ConflictSource,
-  definition: WorkspaceDefinition,
-  runtime: WorkspaceContributionRuntime,
-  retainedPaths: ReadonlyMap<string, string> = new Map(),
-  desiredWorkspace?: ReadonlyWorkspaceFacade,
-): Promise<boolean> {
-  for (const path of await sourceConflictPaths(source, definition, runtime)) {
-    for (const parent of parentPaths(path)) {
-      try {
-        const stat = await workspace.fs.stat(parent as never)
-        if (stat?.type !== "directory") return true
-      }
-      catch (error) {
-        if (getViteHubErrorShape(error)?.code !== "WORKSPACE_NOT_FOUND") {
-          console.warn("[vitehub] Could not check a parent path of a Workspace Source mount.")
-        }
-      }
-    }
-    if (await workspacePathExists(workspace, path)) {
-      const owner = retainedPaths.get(path)
-      // SAFETY: Capability contribution paths are normalized workspace paths before conflict inspection.
-      const metadata = owner ? (await workspace.fs.stat(path as never)).metadata?.capabilityWorkspaceContribution : undefined
-      if (owner && isRuntimeRecord(metadata) && metadata.capabilityId === owner && metadata.path === path) {
-        const current = await workspace.fs.readFile(path as never, { encoding: "binary" })
-        if (await capabilityContributionDigest(current) === metadata.digest) continue
-      }
-      if (owner && metadata === undefined && desiredWorkspace) {
-        const current = await workspace.fs.readFile(path as never, { encoding: "binary" })
-        const desired = await desiredWorkspace.fs.readFile(path as never, { encoding: "binary" })
-        if (await capabilityContributionDigest(current) === await capabilityContributionDigest(desired)) continue
-      }
-      return true
-    }
-  }
-  return false
-}
-
-function parentPaths(path: string): string[] {
-  const parts = path.split("/").filter(Boolean)
-  parts.pop()
-  return parts.map((_, index) => parts.slice(0, index + 1).join("/"))
-}
-
-async function assertResolvedWorkspaceContributionSources(
-  registries: AgentCapabilityRegistries["workspaceContributions"],
-  definition: WorkspaceDefinition,
-  selectedWorkspaceScope: WorkspaceSelectedScope | undefined,
-  workspace: ReadonlyWorkspaceFacade,
-  runtime: WorkspaceContributionRuntime,
-  persistencePaths: readonly { capabilityId: string, path: string }[] = [],
-  desiredWorkspace?: ReadonlyWorkspaceFacade,
-  replacedSources: ReadonlySet<string> = new Set(),
-) {
-  const contributed = new Map<string, string>()
-  for (const contribution of registries) {
-    for (const source of contribution.sources) contributed.set(source, contribution.capabilityId)
-  }
-  const conflictPaths = conflictPathsOnce(definition, runtime)
-
-  for (const [key, capabilityId] of contributed) {
-    const source = definition.sources?.[key]
-    if (!source) continue
-    const contributedSource = normalizedContributionSource(key, source, runtime)
-    if (!await selectedScopeContainsResolvedSource(runtime, selectedWorkspaceScope, key, contributedSource, definition)) {
-      throw agentDiagnostics.AGENT_R0329({ message: `[vitehub] ${capabilityId}() workspace contribution source "${key}" is outside the selected Workspace Scope.` })
-    }
-    for (const [existingKey, existingSource] of Object.entries(definition.sources || {})) {
-      if (existingKey === key) continue
-      const existing = normalizedContributionSource(existingKey, existingSource, runtime)
-      if (await sourcesConflict(existing, contributedSource, conflictPaths)) {
-        const label = contributed.has(existingKey) ? "contributed Workspace Source" : "Workspace Source"
-        throw agentDiagnostics.AGENT_R0330({ message: `[vitehub] ${capabilityId}() workspace contribution source "${key}" conflicts with ${label} "${existingKey}" at mount "${contributedSource.mountPath || "."}".` })
-      }
-    }
-    const retainedPaths = new Map(persistencePaths.filter(item => item.capabilityId === capabilityId).map(item => [item.path, item.capabilityId]))
-    if (!replacedSources.has(key) && !contributedSource.requestOnly && await workspaceSourcePathExists(workspace, contributedSource, definition, runtime, retainedPaths, desiredWorkspace)) {
-      throw agentDiagnostics.AGENT_R0331({ message: `[vitehub] ${capabilityId}() workspace contribution source "${key}" conflicts with an existing Workspace path at mount "${contributedSource.mountPath}".` })
-    }
-  }
 }
 
 function selectedWorkspaceScopeFromContext(context: AgentInvocationContextStore): WorkspaceSelectedScope | undefined {
@@ -824,60 +598,6 @@ function mergeSelectedWorkspaceSourceGrantPaths(
   return mergeSelectedWorkspaceScopePaths(scope, paths)
 }
 
-function selectedScopeContainsMount(scope: WorkspaceSelectedScope | undefined, mountPath: string): boolean {
-  if (!scope || scope.all) return true
-  if (!mountPath) return Boolean(scope.paths?.includes(""))
-  return Boolean(scope.paths?.some(path => pathContains(path, mountPath)))
-}
-
-function selectedScopeContainsSource(
-  runtime: WorkspaceContributionRuntime,
-  scope: WorkspaceSelectedScope | undefined,
-  key: string,
-  source: { mountPath: string, probePaths?: string[], requestOnly: boolean },
-): boolean {
-  if (scope?.sources?.includes(key)) return true
-  if (source.probePaths?.length) {
-    return source.probePaths.some(path => selectedScopeContainsMount(scope, path))
-  }
-  return selectedScopeContainsMount(scope, sourceGrantPath(runtime, key, source))
-}
-
-async function selectedScopeContainsResolvedSource(
-  runtime: WorkspaceContributionRuntime,
-  scope: WorkspaceSelectedScope | undefined,
-  key: string,
-  source: ConflictSource,
-  definition: WorkspaceDefinition,
-): Promise<boolean> {
-  if (selectedScopeContainsSource(runtime, scope, key, source)) return true
-  if (source.mountPath || source.requestOnly || !source.source) return false
-  return (await sourceConflictPaths(source, definition, runtime)).some(path => selectedScopeContainsMount(scope, path))
-}
-
-function assertStaticWorkspaceContributionSourcesInScope(
-  registries: AgentCapabilityRegistries["workspaceContributions"],
-  definition: WorkspaceDefinition,
-  selectedWorkspaceScope: WorkspaceSelectedScope | undefined,
-  runtime: WorkspaceContributionRuntime,
-) {
-  if (!selectedWorkspaceScope || selectedWorkspaceScope.all) return
-  const contributed = new Map<string, string>()
-  for (const contribution of registries) {
-    for (const source of contribution.sources) contributed.set(source, contribution.capabilityId)
-  }
-  for (const [key, capabilityId] of contributed) {
-    const source = definition.sources?.[key]
-    if (!source) continue
-    const contributedSource = normalizedContributionSource(key, source, runtime)
-    if (contributedSource.source?.resolve) continue
-    if (!contributedSource.mountPath && !contributedSource.probePaths?.length && contributedSource.source) continue
-    if (!selectedScopeContainsSource(runtime, selectedWorkspaceScope, key, contributedSource)) {
-      throw agentDiagnostics.AGENT_R0333({ message: `[vitehub] ${capabilityId}() workspace contribution source "${key}" is outside the selected Workspace Scope.` })
-    }
-  }
-}
-
 function withInvocationReadableSource(input: WorkspaceSourceInput): WorkspaceSourceInput {
   if (typeof input === "string") return { source: input, materialize: "lazy" }
   if (!isRecord(input)) return input
@@ -899,11 +619,6 @@ function githubSourceFingerprintOptions(fingerprint: Record<string, unknown>): R
 
 function sameGitHubSourceRoot(left: Record<string, unknown>, right: Record<string, unknown>): boolean {
   return githubSourceFingerprintOptions(left).root === githubSourceFingerprintOptions(right).root
-}
-
-async function capabilityContributionDigest(content: string | Uint8Array): Promise<string> {
-  const bytes = typeof content === "string" ? new TextEncoder().encode(content) : content
-  return [...new Uint8Array(await crypto.subtle.digest("SHA-256", bytes))].map(byte => byte.toString(16).padStart(2, "0")).join("")
 }
 
 async function applyCapabilityWorkspaceContributions<
@@ -1029,37 +744,42 @@ async function applyCapabilityWorkspaceContributions<
     && persistencePaths.length
     && await supportsSkillPersistence(retainedWorkspace))
   if (conditionalWorkspacePersistence) {
-    await Promise.all(persistencePaths.map(({ path }) => sourceResolution.workspace.fs.materializeSources?.({ path })))
-    const pending: Array<{ capabilityId: string, path: string, ifDigest: string | null }> = []
-    const desired = new Map<string, { content: string | Uint8Array, digest: string }>()
-    for (const item of persistencePaths) {
-      if (!await sourceResolution.workspace.fs.exists(item.path)) continue
+    const baseFs = dynamicWorkspaceFs(baseWorkspace)
+    const retainedFs = dynamicWorkspaceFs(retainedWorkspace)
+    await mapWithLimit(persistencePaths, workspaceCheckConcurrency, async ({ path }) => await sourceResolution.workspace.fs.materializeSources?.({ path }))
+    type PendingWorkspacePersistence = {
+      content: string | Uint8Array
+      digest: string
+      ifDigest: string | null
+      item: { capabilityId: string, path: string }
+    }
+    const inspectionResults = await mapWithLimit(persistencePaths, workspaceCheckConcurrency, async (item): Promise<PendingWorkspacePersistence | undefined> => {
+      if (!await sourceResolution.workspace.fs.exists(item.path)) return undefined
       const content = await sourceResolution.workspace.fs.readFile(item.path, { encoding: "binary" })
       const digest = await capabilityContributionDigest(content)
-      desired.set(item.path, { content, digest })
-      // SAFETY: Capability persistence paths come from normalized materialization paths.
-      if (!await baseWorkspace.fs.exists(item.path as never)) {
-        pending.push({ ...item, ifDigest: null })
-        continue
+      if (!await baseFs.exists(item.path)) {
+        return { content, digest, ifDigest: null, item }
       }
-      const currentStat = await baseWorkspace.fs.stat(item.path as never)
-      if (!currentStat.digest) continue
-      const current = await baseWorkspace.fs.readFile(item.path as never, { encoding: "binary" })
+      const currentStat = await baseFs.stat(item.path)
+      if (!currentStat.digest) return undefined
+      const current = await baseFs.readFile(item.path, { encoding: "binary" })
       const metadata = currentStat.metadata?.capabilityWorkspaceContribution
       if (metadata === undefined && await capabilityContributionDigest(current) === digest) {
-        pending.push({ ...item, ifDigest: currentStat.digest })
-        continue
+        return { content, digest, ifDigest: currentStat.digest, item }
       }
       if (isRuntimeRecord(metadata)
         && metadata.capabilityId === item.capabilityId
         && typeof metadata.digest === "string"
         && await capabilityContributionDigest(current) === metadata.digest
-        && metadata.digest !== digest) pending.push({ ...item, ifDigest: currentStat.digest })
-    }
+        && metadata.digest !== digest) {
+        return { content, digest, ifDigest: currentStat.digest, item }
+      }
+      return undefined
+    })
+    const pending = inspectionResults.filter((entry): entry is PendingWorkspacePersistence => entry !== undefined)
     if (pending.length) {
-      for (const { capabilityId, path, ifDigest } of pending) {
+      await mapWithLimit(pending, workspaceCheckConcurrency, async ({ content, digest, ifDigest, item: { capabilityId, path } }) => {
         const stat = await sourceResolution.workspace.fs.stat(path)
-        const { content, digest } = desired.get(path)!
         try {
           const { source: _source, ...persistedMetadata } = stat.metadata ?? {}
           await retainedWorkspace.fs.writeFile(path, content, {
@@ -1070,16 +790,14 @@ async function applyCapabilityWorkspaceContributions<
         }
         catch (error) {
           if (Reflect.get(Object(error), "code") !== "WORKSPACE_CONFLICT") throw error
-          // SAFETY: path is a resolved capability contribution already accepted by this retained workspace write.
-          const after = await retainedWorkspace.fs.stat(path as never)
-          // SAFETY: the same resolved contribution path was used for the conditional write above.
-          const afterContent = await retainedWorkspace.fs.readFile(path as never, { encoding: "binary" })
+          const after = await retainedFs.stat(path)
+          const afterContent = await retainedFs.readFile(path, { encoding: "binary" })
           const afterMetadata = after?.metadata?.capabilityWorkspaceContribution
           if (!after?.digest || await capabilityContributionDigest(afterContent) !== digest
             || !isRuntimeRecord(afterMetadata) || afterMetadata.capabilityId !== capabilityId
             || afterMetadata.digest !== digest) throw error
         }
-      }
+      })
     }
   }
   // SAFETY: Source resolution wraps the invocation's existing workspace without changing its name.

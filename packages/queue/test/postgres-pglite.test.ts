@@ -225,6 +225,37 @@ describe("postgres transactional enqueue identity caching", () => {
     expect(error).toMatchObject({ code: "QUEUE_TRANSACTION_DATABASE_MISMATCH", why: expect.stringContaining("already ended") })
     await expect(engine.enqueue("jobs", [], retained)).rejects.toMatchObject({ code: "QUEUE_TRANSACTION_DATABASE_MISMATCH" })
   })
+
+  it("rejects a second send in the same transaction when a temporary table shadows the jobs table", async () => {
+    const table = `jobs_${++tables}`
+    class PublicSchemaPool extends PGlitePool {
+      override async query(text: string, params?: unknown[]) {
+        const rewritten = text.includes("pg_postmaster_start_time")
+          ? text.replace(`to_regclass('${table}')`, `to_regclass('public."${table}"')`)
+          : text
+        return await super.query(rewritten, params)
+      }
+    }
+
+    const db = createTrackedPGliteDatabase(pglite)
+    engine = createPostgresQueueEngine({
+      connection: { client: new PublicSchemaPool({ pglite }) },
+      load: async () => ({ run: () => {} }),
+      missing: queue => new Error(`No Queue Definition ${queue}`),
+      queues: () => [],
+      table,
+    })
+    const client = createPostgresQueueClient(engine, "jobs")
+    await engine.status()
+
+    await db.transaction(async (tx) => {
+      expect((await client.send({ first: true }, { transaction: tx }))[0]).toBeUndefined()
+      await tx.$query!(`create temp table "${table}" (like public."${table}") on commit drop`, [])
+      const [error] = await client.send({ shadowed: true }, { transaction: tx })
+      expect(error).toMatchObject({ code: "QUEUE_TRANSACTION_DATABASE_MISMATCH" })
+    })
+    expect(await engine.jobs()).toHaveLength(1)
+  })
 })
 
 describe("postgres dedupe expiry index and bounded prune", () => {
@@ -437,5 +468,52 @@ describe("postgres per-queue listing index and single-statement non-idempotent e
 
     expect(await engine.enqueue("jobs", [{ id: "keyed-2", idempotencyKey: "k-1", payload: { ok: true } }])).toEqual(["keyed-1"])
     recording = false
+  })
+})
+
+describe("postgres running partial index", () => {
+  it("creates the running partial index on new and pre-existing tables and uses it for running lock lookups", async () => {
+    const table = `jobs_${++tables}`
+    const indexName = `${table}_running`
+    engine = createPostgresQueueEngine({
+      connection: { client: new PGlitePool({ pglite }) },
+      load: async () => ({ run: () => {} }),
+      missing: queue => new Error(`No Queue Definition ${queue}`),
+      queues: () => [],
+      table,
+    })
+    await engine.status()
+
+    const indexes = await pglite.query<{ indexdef: string, indexname: string }>(`select indexname, indexdef from pg_indexes where tablename = '${table}'`)
+    expect(indexes.rows).toContainEqual(expect.objectContaining({
+      indexdef: expect.stringContaining("WHERE (status = 'running'::text)"),
+      indexname: indexName,
+    }))
+
+    await pglite.query(`drop index "${indexName}"`)
+    await engine.close()
+    engine = createPostgresQueueEngine({
+      connection: { client: new PGlitePool({ pglite }) },
+      load: async () => ({ run: () => {} }),
+      missing: queue => new Error(`No Queue Definition ${queue}`),
+      queues: () => [],
+      table,
+    })
+    await engine.status()
+    const recreated = await pglite.query<{ indexname: string }>(`select indexname from pg_indexes where tablename = '${table}' and indexname = '${indexName}'`)
+    expect(recreated.rows).toHaveLength(1)
+
+    await pglite.query(`insert into "${table}" (id, message_id, queue, payload, status, run_at)
+      select gen_random_uuid(), 'p-' || n, 'emails', '{}'::jsonb, 'pending', now() - interval '5 seconds'
+      from generate_series(1, 500) as n`)
+    await pglite.query(`insert into "${table}" (id, message_id, queue, payload, status, attempts, run_at, locked_by, locked_until)
+      select gen_random_uuid(), 'r-' || n, 'emails', '{}'::jsonb, 'running', 1, now() - interval '5 seconds', 'w1', now() + (n || ' seconds')::interval
+      from generate_series(1, 3) as n`)
+    await pglite.query(`analyze "${table}"`)
+
+    const plan = await pglite.query<{ "QUERY PLAN": string }>(
+      `explain select min(locked_until) from "${table}" where queue = 'emails' and run_at <= now() and status = 'running' and locked_until >= now()`,
+    )
+    expect(plan.rows.some(row => row["QUERY PLAN"].includes(indexName))).toBe(true)
   })
 })

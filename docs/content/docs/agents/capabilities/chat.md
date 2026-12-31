@@ -57,8 +57,7 @@ With Channels, ViteHub adds the Chat Capability itself and reads these settings 
 - Chat messages are untrusted model input.
 - The final reply and error fallback text go back to the chat interface.
 - Channel metadata added to the instructions (Channel, sender, username, send time) is labeled as context data, not instructions.
-- To reject Channel messages before the run, use [`access({ chat })`](/docs/agents/capabilities/access) or `messages.filter`.
-- When a Capability writes, uses Connections, or writes to the Workspace, adapter Channels refuse every author until [`access({ chat })`](/docs/agents/capabilities/access#chat-admission) admits them.
+- To reject Channel messages before the run, use [`access({ chat })`](/docs/agents/capabilities/access#chat-admission) or `messages.filter`. When a Capability writes, uses Connections, or writes to the Workspace, adapter Channels refuse every author until `access({ chat })` admits them.
 
 ## Driver support
 
@@ -113,11 +112,4 @@ Delivery options match the Agent-level `messages` settings in [Channels](/docs/c
 | `errorFallbackText` | `string \| null \| function` | inherited | Message sent when chat handling fails. A function gets `error`, `publicError`, `invocation` (`{ id, consoleUrl? }` when the error belongs to a run), and `defaultText`, the text sent when this is unset. |
 | `consoleLink` | `boolean` | `false` | For internal users, link the run in the Console. Error replies end with `Details: <Console URL>`, also after custom `errorFallbackText`. An inline `loading` message ends with `[Details](<Console URL>)`, kept when `updates: "commentary"` replaces the text. No link when the run is unknown or no [public URL](/docs/development/integrations-and-output#public-url) is set, and no error link when the reply has the URL. Keep it off for external users: the link shows internal details. Durable Workflow error replies and loading messages have no link yet. |
 
-## Related pages
-
-- [Channels](/docs/channels/agent-channels)
-- [Agent triggers](/docs/agents/triggers)
-- [Chat History and sessions](/docs/agents/chat-history-sessions)
-- [access()](/docs/agents/capabilities/access)
-- [title()](/docs/agents/capabilities/title)
-- [Official Capabilities](/docs/agents/capabilities/official)
+See [Agent triggers](/docs/agents/triggers), [`title()`](/docs/agents/capabilities/title), and [Official Capabilities](/docs/agents/capabilities/official).

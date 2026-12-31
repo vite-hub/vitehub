@@ -32,18 +32,23 @@ export interface CodemodRun {
  * Rejects an edit outside `root` or through a symbolic link, such as a linked config or a file inside a linked
  * directory. Writing it would change a file outside the project.
  */
-export async function checkEditPath(root: string, file: string): Promise<void> {
+export async function checkEditPath(root: string, file: string, checkedDirs?: Set<string>): Promise<void> {
   const local = relative(root, resolve(root, file))
   if (local === ".." || local.startsWith(`..${sep}`) || isAbsolute(local)) {
     throw codemodError(`Cannot migrate ${file}: the edit is outside the project.`)
   }
+  const parts = local.split(sep)
   let path = root
-  for (const part of local.split(sep)) {
-    path = join(path, part)
+  for (let index = 0; index < parts.length; index++) {
+    const isLeaf = index === parts.length - 1
+    path = join(path, parts[index]!)
+    if (!isLeaf && checkedDirs?.has(path)) continue
     try {
-      if ((await lstat(path)).isSymbolicLink()) {
+      const info = await lstat(path)
+      if (info.isSymbolicLink()) {
         throw codemodError(`Cannot migrate ${file}: it is a symbolic link or is inside a symbolic link. Replace the link with a local file or directory before migrating.`)
       }
+      if (!isLeaf && info.isDirectory()) checkedDirs?.add(path)
     }
     catch (error) {
       if (error instanceof Error && "code" in error && error.code === "ENOENT") return
@@ -88,7 +93,8 @@ export async function runCodemod(name: string, options: RunCodemodOptions = {}):
   const upgraded = nitro3 ? await withNitro3(cwd, planned, nitro3) : planned
   const nodeNote = nodeVersionNote()
   const result = nodeNote ? { ...upgraded, notes: [...upgraded.notes, nodeNote] } : upgraded
-  for (const edit of result.edits) await checkEditPath(cwd, edit.path)
+  const checkedDirs = new Set<string>()
+  for (const edit of result.edits) await checkEditPath(cwd, edit.path, checkedDirs)
   if (!dryRun) {
     for (const edit of result.edits) await applyEdit(cwd, edit)
   }

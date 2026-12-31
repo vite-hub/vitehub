@@ -13,7 +13,7 @@ withDefaults(defineProps<{
   <span class="ui-sdk inline-flex justify-self-start">
     <a :href="href" target="_blank" rel="noopener" data-slot="button" :data-size="size" :data-variant="variant">
       {{ label }}
-      <Icon name="i-lucide-arrow-up-right" class="size-4 shrink-0" aria-hidden="true" />
+      <Icon name="i-lucide-external-link" class="size-4 shrink-0" aria-hidden="true" />
     </a>
   </span>
 </template>
