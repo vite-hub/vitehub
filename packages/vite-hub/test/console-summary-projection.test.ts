@@ -139,6 +139,21 @@ it("includes recorded prices in unnamed OTLP session summaries", async () => {
   expect(result.invocations).toMatchObject([{ usage: { cost: { usd: "0.25" }, totalTokens: 42 } }])
 })
 
+it("shares empty queue slots between running and completed invocations", async () => {
+  const store = createMemoryAgentInvocationStore()
+  const timestamp = new Date().toISOString()
+  for (const status of ["running", "completed"] as const) {
+    for (let index = 0; index < 6; index++) {
+      const id = `${status}-${index}`
+      await store.create({ createdAt: timestamp, id, observations: [], status, traceId: id, updatedAt: timestamp })
+    }
+  }
+  getConsoleInvocations.mockReturnValue(defineAgentInvocations({ store }))
+  const result = await listConsoleInvocations({ limit: 6 })
+  expect(result.invocations.filter(item => item.status === "running")).toHaveLength(3)
+  expect(result.invocations.filter(item => item.status === "completed")).toHaveLength(3)
+})
+
 it("queries initial lifecycle groups concurrently while deduplicating transitioning invocations", async () => {
   const store = createMemoryAgentInvocationStore()
   const timestamp = "2026-12-30T12:00:00.000Z"
