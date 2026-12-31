@@ -148,6 +148,25 @@ async function callHook(name: string, ...args: unknown[]) {
 }
 
 describe("docs in an existing app", () => {
+  it("sends the requests of a Cloudflare site with ViteHub to the Worker before its prerendered pages", async () => {
+    const options = await setupDocs({})
+    const site = () => ({
+      output: { publicDir: join(options.buildDir, "public") },
+      preset: "cloudflare-module",
+      rootDir: options.buildDir,
+      handlers: [{ route: "/**", handler: join(options.buildDir, ".vitehub/nitro/cloudflare-assets.mjs") }],
+      publicAssets: [{ baseURL: "/_nuxt", dir: "" }],
+      cloudflare: { wrangler: { assets: { binding: "ASSETS" } } } as { wrangler: { assets: Record<string, unknown> } },
+    })
+    const cloudflare = site()
+    await callHook("nitro:init", { options: cloudflare, hooks: { hook() {} } })
+    expect(cloudflare.cloudflare.wrangler.assets).toEqual({ binding: "ASSETS", run_worker_first: ["/*", "!/_nuxt/*"] })
+
+    const node = { ...site(), preset: "node-server" }
+    await callHook("nitro:init", { options: node, hooks: { hook() {} } })
+    expect(node.cloudflare.wrangler.assets).toEqual({ binding: "ASSETS" })
+  })
+
   it("serves the content folder's docs/ folder at /docs, and a folder without one at the site root", async () => {
     const app = appWithDocs({ "docs/guide/index.md": "Guide" })
     expect((await setupDocs({ dir: app.dir })).runtimeConfig.public.docs.base).toBe("/docs")

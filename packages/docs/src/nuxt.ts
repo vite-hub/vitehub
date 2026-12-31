@@ -33,6 +33,7 @@ import { webContainerRoutes, workspacePages } from "./runnable/workspaces.ts"
 import { docsWebContainerDefaults } from "./workspace-nuxt.ts"
 import { readModuleOptions } from "./module-options.ts"
 import { setupDocsRunnable, type DocsRunnableOptions } from "./runnable/nuxt.ts"
+import { setDocsCloudflareWorkerFirst, type DocsCloudflareNitroOptions } from "./cloudflare-assets.ts"
 import { checkDocsLinks, docsLinkError, docsLinkExclusion, docsOutputFile, type DocsLinkCheckOptions, type DocsLinkDocument } from "./check-links.ts"
 import { checkDocsContent, docsAppPageLinks, docsContentLinkProblems, docsContentSeoLocation } from "./content-check.ts"
 import { docsDevFilesModule, docsFilesModule } from "./files.ts"
@@ -304,7 +305,7 @@ interface DocsViteServer {
   } | undefined>
 }
 
-interface NitroOptions {
+interface NitroOptions extends Omit<DocsCloudflareNitroOptions, "handlers" | "publicAssets"> {
   devServer?: { runner?: string }
   hooks?: { "prerender:done"?: (result: PrerenderResult) => void | Promise<void> }
   runtimeConfig?: DiscoveryRuntime
@@ -992,6 +993,7 @@ const docsNuxtModule: DocsNuxtModule = defineNuxtModule<DocsModuleOptions>({
       packDevFiles = nuxt.options.dev && nuxt.options.experimental.nitroViteEnvironment !== true
         && (nitro.options.devServer?.runner || process.env.NITRO_DEV_RUNNER) === "miniflare"
       const building = !nuxt.options.dev && !Reflect.get(nuxt.options, "_prepare")
+      if (building) setDocsCloudflareWorkerFirst(nitro.options)
       const seoAudit = options.seoAudit ?? "warn"
       const redirects = docsRedirects(nitro.options.routeRules ?? {})
       const settings = options.linkChecker || {}
