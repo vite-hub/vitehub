@@ -5,7 +5,6 @@
  * already serves matching assets before the Worker runs, so production builds drop the middleware
  * and skip `ASSETS.fetch()` on dynamic requests. Does not register Nitro hooks or mutate Wrangler
  * config files. For Markdown pages it adds missing Worker routing rules to the in-memory Nitro options.
- * Nitro keeps the resolved config in _c12 before Agent Discovery adds its routes during nitro:init.
  */
 import { join } from "node:path"
 
@@ -25,8 +24,6 @@ export interface CloudflareAssetsNitroOptions {
   rootDir?: string
   viteHubMarkdownPages?: boolean
   preset?: string
-  runtimeConfig?: { agentDiscovery?: unknown }
-  _c12?: { config?: { cloudflare?: { wrangler?: { assets?: { run_worker_first?: unknown } } } } }
 }
 
 function cloudflareRunWorkerFirstPattern(pattern: string): string {
@@ -47,17 +44,6 @@ function readCloudflareRunWorkerFirst(value: unknown): CloudflareRunWorkerFirst 
   return rules.some(rule => !rule.startsWith("!")) ? rules : false
 }
 
-export function restoreMarkdownRouting({ options }: { options: CloudflareAssetsNitroOptions }) {
-  if (!options.viteHubMarkdownPages || options.preset !== "cloudflare-module" || !options.runtimeConfig?.agentDiscovery) return
-  const original = options._c12?.config
-  const wrangler = isRecord(options.cloudflare) ? options.cloudflare.wrangler : undefined
-  const assets = isRecord(wrangler) ? wrangler.assets : undefined
-  if (!original || !isRecord(assets) || !Array.isArray(assets.run_worker_first)) return
-  const rule = original.cloudflare?.wrangler?.assets?.run_worker_first
-  if (rule === undefined) delete assets.run_worker_first
-  else assets.run_worker_first = rule
-}
-
 /** Resolves whether Cloudflare Workers routes static assets through the Worker first. */
 export function resolveCloudflareRunWorkerFirst(
   nitroOptions: CloudflareAssetsNitroOptions,
@@ -70,20 +56,21 @@ export function resolveCloudflareRunWorkerFirst(
   const project = readProjectWranglerConfig(typeof nitroOptions.rootDir === "string" ? nitroOptions.rootDir : fallbackRootDir)
   const projectAssets = isRecord(project?.assets) ? project.assets : undefined
   const configured = { ...projectAssets, ...wranglerAssets }
-  const generated: Record<string, unknown> = redirectsPolicy || nitroOptions.viteHubMarkdownPages
+  const markdown = nitroOptions.viteHubMarkdownPages && /^cloudflare[-_](module|durable)$/.test(nitroOptions.preset ?? "")
+  const generated: Record<string, unknown> = redirectsPolicy || markdown
     ? cloudflareRedirectsAssets(redirectsPolicy, {
         baseURL: nitroOptions.baseURL ?? "/",
         publicAssets: nitroOptions.publicAssets ?? [],
       }, configured)
     : {}
-  const assets = { ...generated, ...configured }
-  if (nitroOptions.viteHubMarkdownPages && generated.run_worker_first !== undefined) {
+  if (markdown && generated.run_worker_first !== undefined) {
     const target = cloudflare ?? {}
     const config = wrangler ?? {}
-    config.assets = { ...wranglerAssets, run_worker_first: assets.run_worker_first }
+    config.assets = { ...wranglerAssets, run_worker_first: generated.run_worker_first }
     target.wrangler = config
     nitroOptions.cloudflare = target
   }
+  const assets = { ...configured, ...generated }
   return {
     runWorkerFirst: readCloudflareRunWorkerFirst(assets.run_worker_first) ?? false,
     htmlHandling: typeof assets.html_handling === "string" ? assets.html_handling : "auto-trailing-slash",

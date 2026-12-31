@@ -103,6 +103,7 @@ The upstream issue or pull request is still open.
 
 | File | Symbol | Upstream | Remove when |
 | --- | --- | --- | --- |
+| `patches/nuxt-agent-discovery@0.9.0.patch` | `setupCloudflarePreset` | [nuxt-agent-discovery#65](https://github.com/benjamincanac/nuxt-agent-discovery/pull/65) | Agent Discovery lets ViteHub manage Worker routing for Markdown pages and keeps app rules. |
 | `packages/docs/playground/nuxt.config.ts` | `run_worker_first` | [nuxt-agent-discovery#65](https://github.com/benjamincanac/nuxt-agent-discovery/pull/65) | `nuxt-agent-discovery` releases the pull request. Then the module sets these rules, and the `run_worker_first` list is not needed. |
 
 ### nodejs/performance

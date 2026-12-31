@@ -149,14 +149,12 @@ async function callHook(name: string, ...args: unknown[]) {
 
 describe("docs in an existing app", () => {
   it.each([
-    ["cloudflare-module", true, true],
-    ["cloudflare_durable", true, true],
-    ["cloudflare-module", false, undefined],
-    ["node-server", true, undefined],
-  ] as const)("requests Worker routing on %s with markdownPages set to %s", async (preset, markdownPages, expected) => {
-    const options = await setupDocs({ markdownPages })
-    const site = { preset, output: { publicDir: join(options.buildDir, "public") } }
-    await callHook("nitro:init", { options: site, hooks: { hook() {} } })
+    [true, true],
+    [false, undefined],
+  ] as const)("requests Markdown routing before Nitro initializes with markdownPages set to %s", async (markdownPages, expected) => {
+    await setupDocs({ markdownPages })
+    const site = {}
+    await callHook("nitro:config", site)
     expect(Reflect.get(site, "viteHubMarkdownPages")).toBe(expected)
   })
 

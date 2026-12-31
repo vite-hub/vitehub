@@ -305,7 +305,6 @@ interface DocsViteServer {
 }
 
 interface NitroOptions {
-  preset?: string
   viteHubMarkdownPages?: boolean
   devServer?: { runner?: string }
   hooks?: { "prerender:done"?: (result: PrerenderResult) => void | Promise<void> }
@@ -994,8 +993,6 @@ const docsNuxtModule: DocsNuxtModule = defineNuxtModule<DocsModuleOptions>({
       packDevFiles = nuxt.options.dev && nuxt.options.experimental.nitroViteEnvironment !== true
         && (nitro.options.devServer?.runner || process.env.NITRO_DEV_RUNNER) === "miniflare"
       const building = !nuxt.options.dev && !Reflect.get(nuxt.options, "_prepare")
-      const worker = /^cloudflare[-_](module|durable)$/.test(nitro.options.preset ?? "")
-      if (building && worker && config.markdownPages) nitro.options.viteHubMarkdownPages = true
       const seoAudit = options.seoAudit ?? "warn"
       const redirects = docsRedirects(nitro.options.routeRules ?? {})
       const settings = options.linkChecker || {}
@@ -1085,6 +1082,7 @@ const docsNuxtModule: DocsNuxtModule = defineNuxtModule<DocsModuleOptions>({
       }
     }])
     Reflect.apply(nuxt.hook, nuxt, ["nitro:config", (nitro: NitroOptions) => {
+      if (config.markdownPages && !nuxt.options.dev && !Reflect.get(nuxt.options, "_prepare")) nitro.viteHubMarkdownPages = true
       if (options.linkChecker !== false && !nuxt.options.dev && !Reflect.get(nuxt.options, "_prepare")) {
         const prerenderDone = nitro.hooks?.["prerender:done"]
         nitro.hooks = { ...nitro.hooks, "prerender:done": async (result) => {

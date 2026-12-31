@@ -1,7 +1,7 @@
 import { addAnalyticsPlugin, addSyncSignOutPlugin } from "./nuxt-client-plugins.ts"
 import { agentJournalStateUrl, defaultDatabaseD1Binding, explicitWranglerD1Bindings, usesOnlyPostgresDatabases, withCloudflareD1Default, withAnalytics, withComments, withConnectionsDatabase, withDataDir, withWebPush } from "./storage-config.ts"
 import { applyCloudflareNodeCompatOptOut } from "./cloudflare-compatibility.ts"
-import { resolveCloudflareRunWorkerFirst, restoreMarkdownRouting, writeCloudflareAssetsMiddleware } from "./cloudflare-assets-middleware.ts"
+import { resolveCloudflareRunWorkerFirst, writeCloudflareAssetsMiddleware } from "./cloudflare-assets-middleware.ts"
 import { readProjectWranglerConfig } from "./cloudflare-custom-domain.ts"
 import { resolveRedirectsPolicy } from "./redirects-vite.ts"
 import { assertAgentInvocationsRetention, assertAgentInvocationsUrl, cloudflareAgentJournalHint, defaultJournalNeedsLibsql, hasAgentDefinitions, VITEHUB_AGENT_JOURNAL_STORE, writeAgentInvocationsNitroPlugin } from "./agent-invocations-vite.ts"
@@ -1520,7 +1520,7 @@ const viteHubNuxtModule: ViteHubNuxtModule = async function viteHubNuxtModule(in
     installNitroBuildPlugins(config, [join(projectRoot, ".vitehub"), generatedRoot], nuxt.options.dev === true && plan.host === "cloudflare", consoleSections, !nuxt.options.dev, () => nuxt.options.dev ? consoleDocumentEditorSectionIds.length > 0 : consoleDocumentEditors, nuxt.options.dev === true)
     if (plan.host === "cloudflare") {
       if (!nuxt.options.dev) {
-        if (nuxt.hook) Reflect.apply(nuxt.hook, nuxt, ["nitro:init", restoreMarkdownRouting])
+        config.viteHubCloudflareAssets = true
         const handler = await writeCloudflareAssetsMiddleware(
           projectRoot,
           true,
