@@ -106,20 +106,38 @@ function absoluteUrl(value: string, links: RawLinkBase) {
 }
 
 function rewriteInlineMarkdownLinks(line: string, links: RawLinkBase, protectedHtmlMarker?: string) {
-  let cursor = 0;
-  let output = "";
+  if (!line.includes("[") || !line.includes("](")) return line;
 
-  for (let opening = 0; opening < line.length; opening += 1) {
-    if (line[opening] !== "[" || isEscaped(line, opening)) continue;
-
-    let depth = 1;
-    let closing = opening + 1;
-    for (; closing < line.length && depth > 0; closing += 1) {
-      if (isEscaped(line, closing)) continue;
-      if (line[closing] === "[") depth += 1;
-      else if (line[closing] === "]") depth -= 1;
+  const openIndices: number[] = [];
+  const closeIndices: number[] = [];
+  const stack: number[] = [];
+  let hasCandidate = false;
+  for (let index = 0; index < line.length; index += 1) {
+    const ch = line[index];
+    if (ch === "\\") {
+      index += 1;
+    } else if (ch === "[") {
+      stack.push(openIndices.length);
+      openIndices.push(index);
+      closeIndices.push(-1);
+    } else if (ch === "]" && stack.length > 0) {
+      const slot = stack.pop()!;
+      if (line[index + 1] === "(") {
+        closeIndices[slot] = index + 1;
+        hasCandidate = true;
+      }
     }
-    if (depth !== 0 || line[closing] !== "(") continue;
+  }
+  if (!hasCandidate) return line;
+
+  let cursor = 0;
+  let minOpening = 0;
+  let output = "";
+  for (let slot = 0; slot < openIndices.length; slot += 1) {
+    const closing = closeIndices[slot]!;
+    if (closing === -1) continue;
+    const opening = openIndices[slot]!;
+    if (opening < minOpening) continue;
 
     let targetStart = closing + 1;
     while (targetStart < line.length && /[ \t\n]/.test(line[targetStart]!)) targetStart += 1;
@@ -165,10 +183,10 @@ function rewriteInlineMarkdownLinks(line: string, links: RawLinkBase, protectedH
     const destinationStart = targetStart + (angleDestination ? 1 : 0);
     output += line.slice(cursor, destinationStart) + absoluteUrl(line.slice(destinationStart, targetEnd), links);
     cursor = targetEnd;
-    opening = linkClosing;
+    minOpening = linkClosing + 1;
   }
 
-  return output + line.slice(cursor);
+  return cursor === 0 ? line : output + line.slice(cursor);
 }
 
 function inlineLinkClosing(line: string, suffixStart: number) {
@@ -193,10 +211,6 @@ function inlineLinkClosing(line: string, suffixStart: number) {
   cursor += 1;
   while (cursor < line.length && /[ \t\n]/.test(line[cursor]!)) cursor += 1;
   return line[cursor] === ")" ? cursor : null;
-}
-
-function rewriteMarkdownLinks(line: string, links: RawLinkBase, protectedHtmlMarker?: string) {
-  return rewriteInlineMarkdownLinks(line, links, protectedHtmlMarker);
 }
 
 function referenceContainer(line: string) {
@@ -381,58 +395,81 @@ function isEscaped(source: string, index: number) {
   return backslashes % 2 === 1;
 }
 
+const identity = (value: string) => value;
+const indentPlaceholderPattern = new RegExp(`${String.fromCodePoint(0)}INDENT(\\d+)${String.fromCodePoint(0)}`, "g");
+
 function protectCodeSpans(source: string) {
+  if (!source.includes("`")) return { protectedSource: source, restore: identity };
+
+  const runStarts: number[] = [];
+  const runLengths: number[] = [];
+  const runsByLength = new Map<number, number[]>();
+  for (let index = 0; index < source.length; ) {
+    const start = source.indexOf("`", index);
+    if (start === -1) break;
+    let end = start + 1;
+    while (end < source.length && source[end] === "`") end += 1;
+    const length = end - start;
+    runStarts.push(start);
+    runLengths.push(length);
+    const positions = runsByLength.get(length);
+    if (positions) positions.push(start);
+    else runsByLength.set(length, [start]);
+    index = end;
+  }
+
+  const cursors = new Map<number, number>();
   let protectedSource = "";
   let offset = 0;
   const codeSpans: string[] = [];
-  let placeholderPrefix = "__VITEHUB_RAW_CODE_SPAN_";
-  while (source.includes(placeholderPrefix)) placeholderPrefix += "_";
-
-  for (const opening of source.matchAll(/`+/g)) {
-    const openingIndex = opening.index;
+  let placeholderPrefix: string | null = null;
+  for (let i = 0; i < runStarts.length; i += 1) {
+    const openingIndex = runStarts[i]!;
     if (openingIndex < offset || isEscaped(source, openingIndex)) continue;
-
-    const marker = opening[0];
-    const closingPattern = new RegExp(`(?<!\`)${marker}(?!\`)`, "g");
-    closingPattern.lastIndex = openingIndex + marker.length;
-    const closing = closingPattern.exec(source);
-    if (!closing) continue;
-
+    const length = runLengths[i]!;
+    const positions = runsByLength.get(length)!;
+    let cursor = cursors.get(length) ?? 0;
+    while (cursor < positions.length && positions[cursor]! <= openingIndex) cursor += 1;
+    if (cursor >= positions.length) {
+      cursors.set(length, cursor);
+      continue;
+    }
+    const closingIndex = positions[cursor]!;
+    cursors.set(length, cursor + 1);
+    if (placeholderPrefix === null) {
+      placeholderPrefix = "__VITEHUB_RAW_CODE_SPAN_";
+      while (source.includes(placeholderPrefix)) placeholderPrefix += "_";
+    }
     protectedSource += source.slice(offset, openingIndex);
-    const index = codeSpans.push(source.slice(openingIndex, closing.index + marker.length)) - 1;
-    protectedSource += `${placeholderPrefix}${index}__`;
-    offset = closing.index + marker.length;
+    protectedSource += `${placeholderPrefix}${codeSpans.push(source.slice(openingIndex, closingIndex + length)) - 1}__`;
+    offset = closingIndex + length;
   }
 
+  if (codeSpans.length === 0) return { protectedSource: source, restore: identity };
   protectedSource += source.slice(offset);
+  const restorePattern = new RegExp(`${placeholderPrefix}(\\d+)__`, "g");
   return {
     protectedSource,
-    restore(transformed: string) {
-      return transformed.replace(
-        new RegExp(`${placeholderPrefix}(\\d+)__`, "g"),
-        (_match, index: string) => codeSpans[Number(index)]!,
-      );
-    },
+    restore: (transformed: string) => transformed.replace(restorePattern, (_match, index: string) => codeSpans[Number(index)]!),
   };
 }
 
 function rewriteInlineLinks(source: string, links: RawLinkBase) {
-  const codeSpans = protectCodeSpans(source);
-  let protectedSource = codeSpans.protectedSource;
+  if (!source.includes("<")) return rewriteInlineMarkdownLinks(source, links);
   const htmlTags: string[] = [];
   let htmlPlaceholderPrefix = "__VITEHUB_RAW_HTML_TAG_";
-  while (protectedSource.includes(htmlPlaceholderPrefix)) htmlPlaceholderPrefix += "_";
-  protectedSource = protectedSource.replace(
+  while (source.includes(htmlPlaceholderPrefix)) htmlPlaceholderPrefix += "_";
+  const protectedSource = source.replace(
     /<!--[\s\S]*?-->|<\?[\s\S]*?\?>|<![A-Z][^>]*>|<!\[CDATA\[[\s\S]*?\]\]>|<\/?[A-Za-z][A-Za-z0-9-]*(?:[ \t\n]+[A-Za-z_:][A-Za-z0-9_.:-]*(?:[ \t\n]*=[ \t\n]*(?:[^ \t\n"'=<>`]+|'[^']*'|"[^"]*"))?)*[ \t\n]*\/?>/g,
-    (tag, offset: number) => isEscaped(protectedSource, offset)
+    (tag, offset: number) => isEscaped(source, offset)
       ? tag
       : `${htmlPlaceholderPrefix}${htmlTags.push(tag) - 1}__`,
   );
-
-  return codeSpans.restore(rewriteMarkdownLinks(protectedSource, links, htmlPlaceholderPrefix).replace(
+  if (htmlTags.length === 0) return rewriteInlineMarkdownLinks(source, links);
+  return rewriteInlineMarkdownLinks(protectedSource, links, htmlPlaceholderPrefix).replace(
     new RegExp(`${htmlPlaceholderPrefix}(\\d+)__`, "g"),
     (_match, index: string) => htmlTags[Number(index)]!,
-  ));
+  );
 }
 
 type MarkdownListState = {
@@ -508,11 +545,12 @@ function rewriteLinks(source: string, links: RawLinkBase) {
   let previousLineWasOrdinaryParagraph = false;
   const protectedLines: string[] = [];
   const rewriteOutside = () => {
+    if (!outsideFence) return "";
     const codeSpans = protectCodeSpans(outsideFence);
-    return codeSpans.restore(rewriteReferenceDefinitions(rewriteInlineLinks(codeSpans.protectedSource, links), links)).replace(
-      new RegExp(`${String.fromCodePoint(0)}INDENT(\\d+)${String.fromCodePoint(0)}`, "g"),
-      (_match, index: string) => protectedLines[Number(index)]!,
-    );
+    const rewritten = codeSpans.restore(rewriteReferenceDefinitions(rewriteInlineLinks(codeSpans.protectedSource, links), links));
+    return protectedLines.length > 0 && rewritten.includes("\0INDENT")
+      ? rewritten.replace(indentPlaceholderPattern, (_match, index: string) => protectedLines[Number(index)]!)
+      : rewritten;
   };
 
   for (const lineWithEnding of source.match(/.*(?:\n|$)/g) || []) {
