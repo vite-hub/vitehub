@@ -2006,6 +2006,12 @@
           "default": "\"\""
         },
         {
+          "name": "editImages",
+          "type": "boolean | undefined",
+          "required": false,
+          "default": "false"
+        },
+        {
           "name": "error",
           "type": "string | undefined",
           "required": false
@@ -2146,6 +2152,12 @@
           "default": "false"
         },
         {
+          "name": "editImages",
+          "type": "boolean | undefined",
+          "required": false,
+          "default": "false"
+        },
+        {
           "name": "error",
           "type": "string | undefined",
           "required": false
@@ -2170,6 +2182,11 @@
           "type": "boolean | undefined",
           "required": false,
           "default": "true"
+        },
+        {
+          "name": "initialMentionNames",
+          "type": "Record<string, string> | undefined",
+          "required": false
         },
         {
           "name": "label",
@@ -2908,7 +2925,7 @@
         },
         {
           "name": "onEdit",
-          "type": "((messageId: string, body: string, mentions: string[]) => Done) | undefined",
+          "type": "((messageId: string, body: string, mentions: string[], mentionNames?: Record<string, string>) => Done) | undefined",
           "required": false
         },
         {
@@ -3142,7 +3159,7 @@
         },
         {
           "name": "onEdit",
-          "type": "((messageId: string, body: string, mentions: string[]) => Done) | undefined",
+          "type": "((messageId: string, body: string, mentions: string[], mentionNames?: Record<string, string>) => Done) | undefined",
           "required": false
         },
         {
@@ -3152,7 +3169,7 @@
         },
         {
           "name": "onReply",
-          "type": "((body: string, mentions: string[], files: File[]) => Done) | undefined",
+          "type": "((body: string, mentions: string[], files: File[], mentionNames?: Record<string, string>) => Done) | undefined",
           "required": false
         },
         {

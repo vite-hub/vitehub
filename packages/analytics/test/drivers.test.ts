@@ -571,6 +571,7 @@ describe("database funnel and indexes", () => {
     const indexRows = (await client.execute("select name from sqlite_master where type = 'index' and tbl_name = 'vitehub_analytics_events'")).rows
     expect(indexRows.map(row => row.name)).toEqual(expect.arrayContaining([
       "vitehub_analytics_events_user",
+      "vitehub_analytics_events_name_time_visitor",
       "vitehub_analytics_events_name_visitor_time",
     ]))
 
@@ -622,9 +623,146 @@ describe("database funnel and indexes", () => {
     const result = await pg.query<{ indexname: string }>("select indexname from pg_indexes where tablename = 'vitehub_analytics_events'")
     expect(result.rows.map(row => row.indexname)).toEqual(expect.arrayContaining([
       "vitehub_analytics_events_user",
+      "vitehub_analytics_events_name_time_visitor",
       "vitehub_analytics_events_name_visitor_time",
     ]))
     await pg.close()
+  })
+
+  it("uses the time-ordered covering index and previous-driven funnel joins on SQLite", async () => {
+    const client = createClient({ url: ":memory:" })
+    try {
+      await client.executeMultiple(analyticsTables.join(";\n"))
+      const driver = createDatabaseAnalyticsDriver(drizzle({ client }), { retention: "30d" })
+      const cutoff = Date.parse("2026-11-22T00:00:00Z")
+      const recent = now - 6 * 3_600_000
+      const seed = [
+        ...Array.from({ length: 400 }, (_, index) => event({ time: cutoff + (index % 25) * day, name: "pageview", visitor: index % 5 === 0 ? null : `old-${index}` })),
+        event({ time: recent, name: "pageview", visitor: "v1" }),
+        event({ time: recent, name: "signup", visitor: "v1" }),
+        event({ time: recent, name: "checkout", visitor: "v1" }),
+        event({ time: recent + 10, name: "pageview", visitor: "v2" }),
+        event({ time: recent + 5, name: "signup", visitor: "v2" }),
+        event({ time: recent + 20, name: "signup", visitor: "v2" }),
+        event({ time: recent + 15, name: "checkout", visitor: "v2" }),
+        event({ time: recent, name: "pageview", visitor: null }),
+        event({ time: recent, name: "signup", visitor: null }),
+        event({ time: recent + 1, name: "signup", visitor: "v3" }),
+        event({ time: recent + 1, name: "pageview", visitor: "v3" }),
+      ]
+      for (let offset = 0; offset < seed.length; offset += 200) await driver.write(seed.slice(offset, offset + 200))
+      await driver.salt("2026-12-22")
+      await driver.write([
+        event({ time: cutoff - 1_000, name: "pageview", visitor: "expired" }),
+        event({ time: cutoff + 1_000, name: "signup", visitor: "expired" }),
+      ])
+
+      let lastSql = ""
+      let lastArgs: InArgs = []
+      const restore = captureSqliteStatements(client, (text, args) => {
+        lastSql = text
+        lastArgs = args
+      })
+
+      expect(await driver.query!(query({ event: "pageview", metric: "visitors", since: now - day, until: now }))).toEqual([{ value: 3 }])
+      const visitorsPlan = (await client.execute({ sql: `EXPLAIN QUERY PLAN ${lastSql}`, args: lastArgs })).rows.map(row => String(row.detail)).join("\n")
+      expect(visitorsPlan).toContain("USING COVERING INDEX vitehub_analytics_events_name_time_visitor")
+
+      expect(await driver.funnel!({ since: now - day, until: now, steps: ["pageview", "signup", "checkout"] })).toEqual([
+        { event: "pageview", visitors: 3 },
+        { event: "signup", visitors: 3 },
+        { event: "checkout", visitors: 1 },
+      ])
+      const funnelPlan = (await client.execute({ sql: `EXPLAIN QUERY PLAN ${lastSql}`, args: lastArgs })).rows.map(row => String(row.detail)).join("\n")
+      restore()
+      expect(funnelPlan).toContain("USING COVERING INDEX vitehub_analytics_events_name_time_visitor")
+      expect(funnelPlan).toContain("SCAN step0")
+      expect(funnelPlan).toContain("SCAN step1")
+      expect(funnelPlan).toContain("USING COVERING INDEX vitehub_analytics_events_name_visitor_time (name=? AND visitor=? AND created_at>? AND created_at<?)")
+      expect(funnelPlan).not.toContain("visitor>?)")
+
+      expect(await driver.funnel!({ since: recent, until: recent + 1, steps: ["pageview", "signup", "checkout"] })).toEqual([
+        { event: "pageview", visitors: 1 },
+        { event: "signup", visitors: 1 },
+        { event: "checkout", visitors: 1 },
+      ])
+
+      expect(await driver.funnel!({ since: 0, until: now, steps: ["pageview", "signup", "checkout"] })).toEqual([
+        { event: "pageview", visitors: 323 },
+        { event: "signup", visitors: 3 },
+        { event: "checkout", visitors: 1 },
+      ])
+    }
+    finally {
+      client.close()
+    }
+  })
+
+  it("uses index-only scans on Postgres for visitors and funnels while enforcing retention cutoff", async () => {
+    const client = new PGlite()
+    try {
+      await client.exec(analyticsPostgresTables.join(";\n"))
+      const driver = createDatabaseAnalyticsDriver(drizzlePostgres({ client }), { retention: "30d" })
+      const cutoff = Date.parse("2026-11-22T00:00:00Z")
+      const recent = now - 6 * 3_600_000
+      const seed = [
+        ...Array.from({ length: 1_000 }, (_, index) => event({ time: cutoff + (index % 28) * day + index, name: "pageview", visitor: index % 5 === 0 ? null : `old-${index}` })),
+        ...Array.from({ length: 100 }, (_, index) => event({ time: cutoff + (index % 28) * day + index + 10, name: "signup", visitor: `old-${index * 5 + 1}` })),
+        event({ time: recent, name: "pageview", visitor: "v1" }),
+        event({ time: recent, name: "signup", visitor: "v1" }),
+        event({ time: recent, name: "checkout", visitor: "v1" }),
+        event({ time: recent + 10, name: "pageview", visitor: "v2" }),
+        event({ time: recent + 5, name: "signup", visitor: "v2" }),
+        event({ time: recent + 20, name: "signup", visitor: "v2" }),
+        event({ time: recent + 15, name: "checkout", visitor: "v2" }),
+        event({ time: recent, name: "pageview", visitor: null }),
+        event({ time: recent, name: "signup", visitor: null }),
+      ]
+      for (let offset = 0; offset < seed.length; offset += 250) await driver.write(seed.slice(offset, offset + 250))
+      await driver.salt("2026-12-22")
+      await driver.write([
+        event({ time: cutoff - 1_000, name: "pageview", visitor: "expired" }),
+        event({ time: cutoff + 1_000, name: "signup", visitor: "expired" }),
+      ])
+      await client.exec("VACUUM ANALYZE vitehub_analytics_events")
+
+      let lastSql = ""
+      let lastParams: unknown[] = []
+      const original = client.query.bind(client)
+      vi.spyOn(client, "query").mockImplementation(async (text, params, options) => {
+        lastSql = text
+        lastParams = params ?? []
+        return original(text, params, options)
+      })
+
+      expect(await driver.query!(query({ event: "pageview", metric: "visitors", since: now - day, until: now }))).toEqual([{ value: 2 }])
+      const visitorsPlan = (await original<Record<string, string>>(`EXPLAIN ${lastSql}`, lastParams)).rows.map(row => Object.values(row)[0]).join("\n")
+      expect(visitorsPlan).toContain("Index Only Scan")
+      expect(visitorsPlan).toContain("vitehub_analytics_events_name_time_visitor")
+
+      expect(await driver.funnel!({ since: now - day, until: now, steps: ["pageview", "signup", "checkout"] })).toEqual([
+        { event: "pageview", visitors: 2 },
+        { event: "signup", visitors: 2 },
+        { event: "checkout", visitors: 1 },
+      ])
+      const funnelPlan = (await original<Record<string, string>>(`EXPLAIN ${lastSql}`, lastParams)).rows.map(row => Object.values(row)[0]).join("\n")
+      vi.restoreAllMocks()
+      expect(funnelPlan).toContain("Index Only Scan")
+      expect(funnelPlan).toContain("vitehub_analytics_events_name_time_visitor")
+
+      expect(await driver.funnel!({ since: recent, until: recent + 1, steps: ["pageview", "signup", "checkout"] })).toEqual([
+        { event: "pageview", visitors: 1 },
+        { event: "signup", visitors: 1 },
+        { event: "checkout", visitors: 1 },
+      ])
+
+      const all = await driver.funnel!({ since: 0, until: now, steps: ["pageview", "signup", "checkout"] })
+      expect(all[0]).toEqual({ event: "pageview", visitors: 802 })
+      expect(all[2]).toEqual({ event: "checkout", visitors: 1 })
+    }
+    finally {
+      await client.close()
+    }
   })
 })
 

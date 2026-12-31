@@ -166,13 +166,26 @@ export async function parseContentFiles(
   if (typeof parsed !== "string") return { commit: parsed, failures: [] }
   const failures: ParsedContentFiles["failures"] = []
   const failed = new Set<ContentSourceItem>()
-  for (const item of files) {
-    const error = await parse([item])
-    if (typeof error !== "string") continue
-    failures.push({ path: item.path ?? item.key, message: error })
-    failed.add(item)
-    if (!all) break
+  const isolate = async (list: readonly ContentSourceItem[], error: string): Promise<void> => {
+    if (!list.length) return
+    if (list.length === 1) {
+      const item = list[0]!
+      failures.push({ path: item.path ?? item.key, message: error })
+      failed.add(item)
+      return
+    }
+    const middle = Math.ceil(list.length / 2)
+    const left = list.slice(0, middle)
+    const leftResult = await parse(left)
+    if (typeof leftResult === "string") {
+      await isolate(left, leftResult)
+      if (!all && failures.length) return
+    }
+    const right = list.slice(middle)
+    const rightResult = await parse(right)
+    if (typeof rightResult === "string") await isolate(right, rightResult)
   }
+  await isolate(files, parsed)
   if (!failures.length) return { failures: [{ path: "", message: parsed }] }
   if (!all) return { failures }
   const rest = await parse(files.filter(item => !failed.has(item)))

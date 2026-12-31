@@ -36,11 +36,11 @@ function editorRoute(name: string) {
 
 <template>
   <ul class="@container -mx-3 divide-y divide-default border-y border-default">
-    <li v-for="{ singleton, state, updatedAt } in rows" :key="singleton.name" class="flex items-center hover:bg-elevated">
-      <RouterLink :to="editorRoute(singleton.name)" class="flex min-w-0 flex-1 items-center gap-3 px-3 py-2" :class="compact ? 'min-h-11' : 'min-h-14'">
-        <span class="min-w-0" :class="compact ? 'flex w-64 items-baseline gap-2' : 'grid flex-1'">
-          <span class="truncate text-sm font-medium text-highlighted">{{ singleton.label }}</span>
-          <span class="truncate font-mono text-xs text-dimmed" :class="{ 'hidden @xs:inline': compact }">{{ singleton.url ?? singleton.path }}</span>
+    <li v-for="{ singleton, state, updatedAt } in rows" :key="singleton.name" class="flex items-center">
+      <RouterLink :to="editorRoute(singleton.name)" data-focus-inset class="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2 hover:bg-elevated" :class="compact ? 'min-h-11' : 'min-h-14'">
+        <span class="min-w-0" :class="compact ? 'flex flex-auto flex-wrap items-baseline gap-x-2 @sm:flex-1' : 'grid basis-full @lg:flex-1'">
+          <span class="wrap-anywhere text-sm font-medium text-highlighted">{{ singleton.label }}</span>
+          <span class="font-mono text-xs wrap-anywhere text-muted">{{ singleton.url ?? singleton.path }}</span>
         </span>
         <span v-if="!singleton.access.write" class="shrink-0 text-xs text-dimmed">Read-only</span>
         <Status v-if="state" class="shrink-0" :tone="consoleDocumentStateColor(state)" :label="consoleDocumentStateLabel(state)" />

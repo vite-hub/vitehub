@@ -132,6 +132,12 @@ const dashboard = provideConsoleDashboard("vitehub-console-v3", "rem");
   position: relative;
 }
 
+.vitehub-console__section-link.is-wrapping {
+  height: auto;
+  min-height: 2rem;
+  padding-block: 0.375rem;
+}
+
 .vitehub-console__section-link:hover {
   background: var(--muted);
   color: var(--ui-text);

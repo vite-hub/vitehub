@@ -40,7 +40,8 @@ export type BabysitterMergeReady = (input: BabysitterMergeReadinessInput) => tru
  *   {@link BabysitterMergeReady} callback or `"approved-if-outside"`, the default: a PR whose author
  *   is not an owner, member or collaborator of the repository merges only after a reviewer with write
  *   access approves its current head, and while no such reviewer's latest review requests changes.
- *   A push after the approval needs a new one. `ready: () => true` merges every ready PR.
+ *   The approval carries over to the heads the host builds on the approved commit; a push by anyone
+ *   else needs a new one. `ready: () => true` merges every ready PR.
  *   `trustedAuthors` lets more authors through the default gate, such as dependency bots.
  */
 export type BabysitterMerge =

@@ -6,6 +6,7 @@ import { parseDuration } from "@vite-hub/runtime/duration"
 import { failed, sandboxErrors } from "./errors.ts"
 import { resolveSandbox } from "./internal/resolve.ts"
 import { resolveSandboxDriver } from "./internal/driver.ts"
+import { normalizeSandboxPath } from "./internal/file-listing.ts"
 import { readFileStream, writeFileStream } from "./internal/file-stream.ts"
 
 import type { SandboxCapabilities } from "./capabilities.ts"
@@ -250,12 +251,13 @@ export function useSandbox(id?: string, options: UseSandboxOptions<unknown> = {}
     return await file<FileStat>("stat", path, async (open) => {
       const target = at(open, posix.normalize(path))
       const parent = posix.dirname(target)
-      if (target === posix.normalize(open.cwd) || parent === target)
+      if (normalizeSandboxPath(target) === normalizeSandboxPath(open.cwd) || parent === target)
         return await open.fs.exists(target) ? [undefined, { path, size: 0, type: "directory" }] : [sandboxErrors.SANDBOX_FILE_NOT_FOUND({ path }), undefined]
-      const entries = await open.fs.list(parent)
-      const entry = entries.find(item => posix.normalize(item.path) === target || posix.join(parent, posix.basename(item.path)) === target)
+      const entry = open.fs.stat
+        ? await open.fs.stat(target)
+        : (await open.fs.list(parent)).find(item => posix.normalize(item.path) === target || posix.join(parent, posix.basename(item.path)) === target)
       if (!entry) return [sandboxErrors.SANDBOX_FILE_NOT_FOUND({ path }), undefined]
-      return [undefined, { path, size: entry.size ?? 0, type: entry.type }]
+      return [undefined, { path, size: entry.type === "file" ? entry.size ?? 0 : 0, type: entry.type }]
     })
   }
 

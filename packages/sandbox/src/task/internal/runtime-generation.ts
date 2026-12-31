@@ -26,6 +26,8 @@ interface SandboxTaskRuntimeGenerationLockOwner {
 const releasedSandboxTaskRuntimeGenerationLocks = new Set<string>()
 
 interface SandboxTaskRuntimeGenerationLockObservation {
+  birthtimeMs: number
+  ctimeMs: number
   dev: number
   ino: number
   leaseDev?: number
@@ -44,6 +46,7 @@ interface SandboxTaskRuntimeGenerationLockOptions {
   beforeInitializeLock?: () => Promise<void>
   heartbeatMs?: number
   host?: string
+  openReclaimClaim?: typeof open
   pollMs?: number
   removeLock?: typeof rm
   retireLock?: typeof rename
@@ -97,6 +100,15 @@ function isLocalProcessAlive(pid: number): boolean {
   }
 }
 
+type LockDirectoryIdentity = Pick<SandboxTaskRuntimeGenerationLockObservation, 'birthtimeMs' | 'ctimeMs' | 'dev' | 'ino'>
+
+export function isSameLockDirectory(left: LockDirectoryIdentity, right: LockDirectoryIdentity): boolean {
+  const hostReportsChangeTimeAsBirthTime = left.birthtimeMs === left.ctimeMs && right.birthtimeMs === right.ctimeMs
+  return left.dev === right.dev
+    && left.ino === right.ino
+    && (left.birthtimeMs === right.birthtimeMs || hostReportsChangeTimeAsBirthTime)
+}
+
 async function observeSandboxTaskRuntimeGenerationLock(
   lockDir: string,
   ownerPath: string,
@@ -110,9 +122,11 @@ async function observeSandboxTaskRuntimeGenerationLock(
   const publicationValue = await readFile(publicationPath, 'utf8').catch(() => undefined)
   const lease = await stat(leasePath).catch(() => undefined)
   const after = await stat(lockDir).catch(() => undefined)
-  if (!after || before.dev !== after.dev || before.ino !== after.ino)
+  if (!after || !isSameLockDirectory(before, after))
     return undefined
   return {
+    birthtimeMs: after.birthtimeMs,
+    ctimeMs: after.ctimeMs,
     dev: after.dev,
     ino: after.ino,
     leaseDev: lease?.dev,
@@ -153,8 +167,7 @@ function isSameSandboxTaskRuntimeGenerationLock(
   right: SandboxTaskRuntimeGenerationLockObservation | undefined,
 ): boolean {
   return !!right
-    && left.dev === right.dev
-    && left.ino === right.ino
+    && isSameLockDirectory(left, right)
     && left.leaseDev === right.leaseDev
     && left.leaseIno === right.leaseIno
     && (left.leaseIno === undefined || left.leaseMtimeMs === right.leaseMtimeMs)
@@ -166,7 +179,7 @@ function isSameSandboxTaskRuntimeGenerationLockDirectory(
   left: SandboxTaskRuntimeGenerationLockObservation,
   right: SandboxTaskRuntimeGenerationLockObservation | undefined,
 ): boolean {
-  return !!right && left.dev === right.dev && left.ino === right.ino
+  return !!right && isSameLockDirectory(left, right)
 }
 
 async function reclaimSandboxTaskRuntimeGenerationLock(
@@ -176,12 +189,13 @@ async function reclaimSandboxTaskRuntimeGenerationLock(
   publicationPath: string,
   observation: SandboxTaskRuntimeGenerationLockObservation,
   staleMs: number,
+  openClaim: typeof open,
 ): Promise<boolean> {
   const claimPath = resolve(lockDir, '.reclaim')
   let claim: Awaited<ReturnType<typeof open>> | undefined
   while (!claim) {
     try {
-      claim = await open(claimPath, 'wx')
+      claim = await openClaim(claimPath, 'wx')
     }
     catch (error) {
       const code = fileErrorCode(error)
@@ -286,6 +300,7 @@ export async function withSandboxTaskRuntimeGenerationLock<T>(
   const heartbeatMs = options.heartbeatMs ?? generationLockHeartbeatMs
   const pollMs = options.pollMs ?? 25
   const removeLock = options.removeLock ?? rm
+  const openReclaimClaim = options.openReclaimClaim ?? open
   const retireLock = options.retireLock ?? rename
   const staleMs = options.staleMs ?? generationLockStaleMs
   const writeReleasedOwner = options.writeReleasedOwner ?? (async (file, value) => {
@@ -310,8 +325,9 @@ export async function withSandboxTaskRuntimeGenerationLock<T>(
         throw error
 
       const observation = await observeSandboxTaskRuntimeGenerationLock(lockDir, ownerPath, leasePath, publicationPath)
-      if (observation && isSandboxTaskRuntimeGenerationLockStale(observation, staleMs)) {
-        await reclaimSandboxTaskRuntimeGenerationLock(lockDir, ownerPath, leasePath, publicationPath, observation, staleMs)
+      if (observation
+        && isSandboxTaskRuntimeGenerationLockStale(observation, staleMs)
+        && await reclaimSandboxTaskRuntimeGenerationLock(lockDir, ownerPath, leasePath, publicationPath, observation, staleMs, openReclaimClaim)) {
         continue
       }
       if (Date.now() >= deadline)

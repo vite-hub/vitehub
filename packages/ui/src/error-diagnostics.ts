@@ -14,6 +14,10 @@ export const uiErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       why: "The clipboard is not available.",
       fix: "Serve the page over HTTPS or from `localhost`, where the browser gives pages the clipboard API.",
     },
+    UI_IMAGE_DRAWING_UNAVAILABLE: {
+      why: "The browser could not put the drawing on the picture.",
+      fix: "Try again, or use a browser that supports drawing on a canvas and saving it as an image.",
+    },
     UI_MARKDOWN_UPLOAD_MISSING: {
       why: "A file reached the Markdown editor after its `upload` was removed.",
       fix: "Keep `upload` set while the editor can receive files, or remove the file before you unset it.",

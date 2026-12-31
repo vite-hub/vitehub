@@ -3,7 +3,7 @@
 import "../../core/vitehub.css";
 import "../browser-frame.css";
 import { TooltipTrigger } from "@ui-sdk/react/tooltip";
-import { ExternalLink, Globe, LoaderCircle, Monitor, RotateCw, Ruler, Smartphone } from "lucide-react";
+import { ExternalLink, Globe, LoaderCircle, Monitor, RefreshCw, Ruler, Smartphone } from "lucide-react";
 import type { ReactNode } from "react";
 import type { ReactProps } from "../../core/react/props.ts";
 import { renderSlot, useModel } from "../../core/react/props.ts";
@@ -71,14 +71,14 @@ export function BrowserFrame({
               {has("reload")
                 ? (
                     <BrowserFrameButton label={reloadLabel} loading={loading} onClick={() => loading || onReload?.()}>
-                      {loading ? <LoaderCircle aria-hidden="true" data-slot="browser-frame-spinner" strokeWidth={1.75} /> : <RotateCw aria-hidden="true" strokeWidth={1.75} />}
+                      {loading ? <LoaderCircle aria-hidden="true" data-slot="browser-frame-spinner" strokeWidth={1.5} /> : <RefreshCw aria-hidden="true" strokeWidth={1.5} />}
                     </BrowserFrameButton>
                   )
                 : null}
               {has("address")
                 ? (
                     <div data-slot="browser-frame-address">
-                      {addressLeading ?? <Globe aria-hidden="true" data-slot="browser-frame-address-icon" strokeWidth={1.75} />}
+                      {addressLeading ?? <Globe aria-hidden="true" data-slot="browser-frame-address-icon" strokeWidth={1.5} />}
                       <span data-slot="browser-frame-url" title={url}>{url}</span>
                       {addressTrailing}
                     </div>
@@ -90,7 +90,7 @@ export function BrowserFrame({
                     <div aria-label={viewportLabel} data-slot="browser-frame-viewports" role="group">
                       {viewports.map((item) => (
                         <BrowserFrameButton key={item.id} label={item.label} pressed={viewport === item.id} onClick={() => setViewport(item.id)}>
-                          <item.icon aria-hidden="true" strokeWidth={1.75} />
+                          <item.icon aria-hidden="true" strokeWidth={1.5} />
                         </BrowserFrameButton>
                       ))}
                     </div>
@@ -99,14 +99,14 @@ export function BrowserFrame({
               {has("rulers")
                 ? (
                     <BrowserFrameButton label={rulersLabel} pressed={rulers} onClick={() => setRulers(!rulers)}>
-                      <Ruler aria-hidden="true" strokeWidth={1.75} />
+                      <Ruler aria-hidden="true" strokeWidth={1.5} />
                     </BrowserFrameButton>
                   )
                 : null}
               {has("open") && href
                 ? (
                     <BrowserFrameButton href={href} label={openLabel}>
-                      <ExternalLink aria-hidden="true" strokeWidth={1.75} />
+                      <ExternalLink aria-hidden="true" strokeWidth={1.5} />
                     </BrowserFrameButton>
                   )
                 : null}

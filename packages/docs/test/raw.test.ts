@@ -1185,4 +1185,36 @@ describe("toRawMarkdown", () => {
     expect(raw).toContain("title: Top-level indented code grid")
     expect(raw).toContain("- [Final grid](https://vitehub.dev/docs/final)")
   })
+
+  it("handles nested, unclosed, and escaped brackets in inline links", () => {
+    expect(convert([
+      "[a [b] c](/docs/x)",
+      "[unclosed [inner](/docs/y)",
+      "[outer [in](/docs/in) more](/docs/out)",
+      "[outer [in](/docs/in) more](bad dest)",
+      "\\[esc](/docs/a) \\\\[not-esc](/docs/b) \\\\\\[esc](/docs/c)",
+      "[a](/docs/x[y) [b](/docs/z)",
+    ].join("\n\n"))).toBe([
+      "[a [b] c](https://vitehub.dev/docs/x)",
+      "[unclosed [inner](https://vitehub.dev/docs/y)",
+      "[outer [in](/docs/in) more](https://vitehub.dev/docs/out)",
+      "[outer [in](https://vitehub.dev/docs/in) more](bad dest)",
+      "\\[esc](/docs/a) \\\\[not-esc](https://vitehub.dev/docs/b) \\\\\\[esc](/docs/c)",
+      "[a](https://vitehub.dev/docs/x[y) [b](https://vitehub.dev/docs/z)",
+    ].join("\n\n") + "\n")
+  })
+
+  it("stays linear on adversarial unmatched backticks and unmatched brackets", () => {
+    const manyBackticks = `prefix ${"`".repeat(10_000)} [ok](/docs/ok)`
+    expect(convert(manyBackticks)).toBe(`prefix ${"`".repeat(10_000)} [ok](https://vitehub.dev/docs/ok)\n`)
+
+    const distinctUnmatchedBackticks = `prefix ${Array.from({ length: 500 }, (_, i) => `${"`".repeat(i + 1)} x`).join(" ")} [ok](/docs/ok)`
+    expect(convert(distinctUnmatchedBackticks)).toBe(`prefix ${Array.from({ length: 500 }, (_, i) => `${"`".repeat(i + 1)} x`).join(" ")} [ok](https://vitehub.dev/docs/ok)\n`)
+
+    const unmatchedBracketsOnly = "[".repeat(10_000)
+    expect(convert(unmatchedBracketsOnly)).toBe(`${unmatchedBracketsOnly}\n`)
+
+    const unmatchedBracketsWithLink = `${"[".repeat(10_000)}[ok](/docs/ok)`
+    expect(convert(unmatchedBracketsWithLink)).toBe(`${"[".repeat(10_000)}[ok](https://vitehub.dev/docs/ok)\n`)
+  })
 })

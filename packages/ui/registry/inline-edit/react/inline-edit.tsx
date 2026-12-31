@@ -3,7 +3,7 @@
 import "../../core/vitehub.css";
 import "../inline-edit.css";
 import { shake } from "@vite-hub/ui/motion/core";
-import { LoaderCircle, RotateCw } from "lucide-react";
+import { LoaderCircle, RefreshCw } from "lucide-react";
 import { useEffect, useId, useImperativeHandle, useReducer, useRef, useState } from "react";
 import type { ChangeEvent, CompositionEvent, HTMLAttributes, KeyboardEvent, Ref } from "react";
 import { announce, prepareAnnouncer } from "../../core/announce.ts";
@@ -166,7 +166,7 @@ export function InlineEdit({ value, defaultValue = "", label, multiline, submitO
             ? (
                 <span id={messageId} data-slot="inline-edit-error" role="alert">
                   {`${state.error} `}
-                  {state.status === "error" ? <button type="button" data-slot="inline-edit-retry" onClick={() => void commit()}><RotateCw aria-hidden="true" />{` ${retryLabel}`}</button> : null}
+                  {state.status === "error" ? <button type="button" data-slot="inline-edit-retry" onClick={() => void commit()}><RefreshCw aria-hidden="true" />{` ${retryLabel}`}</button> : null}
                 </span>
               )
             : null

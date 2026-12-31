@@ -1007,5 +1007,31 @@ describe("nuxthub", () => {
       ])
       expect(messages(result)).toContainEqual(expect.stringContaining("declare its tables with camelCase.table() from drizzle-orm/sqlite-core"))
     })
+
+    it("picks collision-free error and result names across sequential calls in one block", async () => {
+      const result = await migrate("rewrite-calls-collisions", {
+        "nuxt.config.ts": "export default defineNuxtConfig({ modules: ['@nuxthub/core'], hub: { kv: true, blob: true } })\n",
+        "server/api/batch.get.ts": [
+          "import { kv } from 'hub:kv'",
+          "import { blob } from 'hub:blob'",
+          "const error = 'existing'",
+          "const kvError = 'existing'",
+          "const result = 'existing'",
+          "const kvResult = 'existing'",
+          "export default defineEventHandler(async () => {",
+          "  const a = await kv.get('a')",
+          "  let b = await kv.get('b')",
+          "  await blob.del('c')",
+          "  return await kv.get('d')",
+          "})",
+          "",
+        ].join("\n"),
+      })
+      const rewritten = result.edits.find(edit => edit.path === "server/api/batch.get.ts")?.after
+      expect(rewritten).toContain("const [error2, a] = await kv.get('a')")
+      expect(rewritten).toContain("const [error3, result2] = await kv.get('b')")
+      expect(rewritten).toContain("const [blobError] = await blob.delete('c')")
+      expect(rewritten).toContain("const [error4, result3] = await kv.get('d')")
+    })
   })
 })

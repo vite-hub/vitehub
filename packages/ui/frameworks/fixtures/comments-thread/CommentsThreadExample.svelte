@@ -48,7 +48,7 @@
       throw new Error("The server refused the reply.");
     }
     sent++;
-    const next = { ...message(`message-${3 + sent}`, open.id, body, ana, 1_700_000_200_000 + sent * 60_000), mentionNames: Object.fromEntries(mentions.map((id) => [id, id])), mentions };
+    const next = { ...message(`message-${3 + sent}`, open.id, body, ana, 1_700_000_200_000 + sent * 60_000), mentionNames: Object.fromEntries(mentions.map((id) => [id, people.find((person) => person.id === id)?.name ?? id])), mentions };
     open = { ...open, messages: [...open.messages, next], updatedAt: next.createdAt };
     log = `Replied: ${body}`;
   }

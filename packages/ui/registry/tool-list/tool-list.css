@@ -95,7 +95,7 @@
   [data-slot="tool-list-chevron"] > svg {
     height: 0.8rem;
     stroke: currentColor;
-    stroke-width: 2;
+    stroke-width: 1.5;
     width: 0.8rem;
   }
 

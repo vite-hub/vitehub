@@ -9,7 +9,7 @@ import type { ExecutionAuthority } from "@vite-hub/runtime";
 import type { SandboxRuntimeInput } from "../index.ts";
 import { sandboxErrorDiagnostics } from "../error-diagnostics.ts";
 import { containerBrokerAddon, containerBrokerCaPath, containerBrokerEntrypoint } from "./container-broker.ts";
-import { listCommandFiles } from "./file-listing.ts";
+import { listCommandFiles, statCommandFile } from "./file-listing.ts";
 import { openRemoteSandbox, remoteSandboxPlan, resolveRemoteEnvironment } from "./remote.ts";
 import { markBuiltInSandboxRuntime } from "./runtime.ts";
 import { collectProcessWithInput, failureMessage, resolveRealPathWithShell, type RuntimeProcess, type RuntimeSession } from "./session.ts";
@@ -737,6 +737,14 @@ function createContainerSession(state: {
         },
       };
       return process;
+    },
+    async statFile({ abortSignal, path: input }) {
+      const path = sandboxPath(input);
+      return await statCommandFile(
+        run,
+        { abortSignal, path },
+        result => sandboxErrorDiagnostics.SANDBOX_R0163({ message: `[vitehub] Container Sandbox could not stat ${path}: ${result.stderr.trim()}` }),
+      );
     },
     stop: destroy,
     async writeBinaryFile({ abortSignal, content, path }) {

@@ -1556,4 +1556,29 @@ process.exit(0)
     ].join("\n"), "utf8")
     await expect(finalize({ rootDir: root })).rejects.toThrow('./schedule/deno-cron.mjs')
   })
+
+  it("handles leading newlines, multiple literal dynamic imports, and nested import text inside literal specifiers", async () => {
+    expect(() => assertSupportedRelocatedImports(
+      [
+        'await import("./first.mjs")',
+        'await import("import(\'./nested.mjs\')")',
+        'await import("./second.mjs")',
+      ].join("\n"),
+      "application entrypoint",
+    )).not.toThrow()
+
+    expect(() => assertSupportedRelocatedImports(
+      [
+        'await import("./first.mjs")',
+        'await import("import(\'./nested.mjs\')")',
+        "await import(computedTarget)",
+      ].join("\n"),
+      "application entrypoint",
+    )).toThrow("unsupported computed import")
+
+    const root = await temporaryProject("vitehub-deno-leading-newline-")
+    await writeNodeTypesFixture(root)
+    await stageScheduleOutput(root, undefined, undefined, '\n\nimport("./schedule/deno-cron.mjs")\nimport("./server/index.mjs")\n')
+    await expect(finalize({ rootDir: root })).resolves.toBeUndefined()
+  })
 })

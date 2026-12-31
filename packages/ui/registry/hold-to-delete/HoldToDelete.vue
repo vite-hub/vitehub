@@ -53,7 +53,7 @@ defineExpose<HoldToDeleteExposed>({ undo: () => hold?.undo() });
     <span ref="content">
       <span ref="icon" aria-hidden="true" data-part="icon">
         <slot name="icon">
-          <svg data-part="can" fill="none" height="16" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" viewBox="0 0 24 24" width="16">
+          <svg data-part="can" fill="none" height="16" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" viewBox="0 0 24 24" width="16">
             <g data-part="lid"><path d="M3 6h18" /><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2" /></g>
             <path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6" />
           </svg>

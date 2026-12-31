@@ -12,6 +12,7 @@ import CommentRow from "../../registry/comments/CommentRow.vue";
 import { ViteHubIcon } from "../ui-sdk/components.ts";
 
 import { pageIslandStatus } from "./comment-layer-core.ts";
+import { commentBackdrops } from "./comment-thread-core.ts";
 export type { CommentPageIslandState } from "./comment-layer-core.ts";
 
 /** The scope of the island's `composer` slot. */
@@ -140,7 +141,7 @@ export const CommentPageIsland = defineComponent({
     useDocumentPointerDown((event) => {
       if (status.value !== "open" || !root.value) return;
       const path = pathOf(event);
-      if (path.includes(root.value) || inPortal(path) || consumedPointerEvents.has(event)) return;
+      if (path.includes(root.value) || inPortal(path) || path.some((element) => element.matches(commentBackdrops)) || consumedPointerEvents.has(event)) return;
       if (!path.some((element) => element.matches("[data-slot='comment-pin']"))) consumedPointerEvents.add(event);
       if (tryCollapse()) return;
       event.stopPropagation();

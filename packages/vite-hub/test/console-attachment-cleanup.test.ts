@@ -229,3 +229,85 @@ it("snapshots batch cleanup markers once across multiple attachment IDs and pres
   await expect(isConsoleAttachmentPendingCleanup(storage, batchMember, snapshot)).resolves.toBe(true)
   await expect(isConsoleAttachmentPendingCleanup(storage, cleanIds[0]!, snapshot)).rejects.toThrow("quarantined")
 })
+
+it("drains cleanup markers with bounded concurrency and keeps markers whose attachment delete fails", async () => {
+  const { storage } = await fixture()
+  const failingAttachments = [path(), path()]
+  for (const object of failingAttachments) await storage.put(object, "image")
+  const failingMarker = `${cleanupPrefix}batch/${crypto.randomUUID()}`
+  await storage.put(failingMarker, JSON.stringify(failingAttachments.map(object => object.slice(consoleAttachmentPrefix.length))))
+
+  for (let index = 0; index < 20; index++) {
+    const members = [path(), path()]
+    for (const object of members) await storage.put(object, "image")
+    await storage.put(`${cleanupPrefix}batch/${crypto.randomUUID()}`, JSON.stringify(members.map(object => object.slice(consoleAttachmentPrefix.length))))
+  }
+
+  let inFlight = 0
+  let maxInFlight = 0
+  let batchDeleteCalls = 0
+  const failure = new Error("Attachment delete failed")
+  const tracked: Pick<BlobStorage, "list" | "get" | "put" | "delete"> = {
+    list: options => storage.list(options),
+    async get(pathname) {
+      inFlight++
+      if (inFlight > maxInFlight) maxInFlight = inFlight
+      await new Promise(resolve => setTimeout(resolve, 5))
+      try { return await storage.get(pathname) }
+      finally { inFlight-- }
+    },
+    put: (pathname, body, options) => storage.put(pathname, body, options),
+    delete: (async (targets: string | string[]) => {
+      if (Array.isArray(targets)) {
+        batchDeleteCalls++
+        if (targets.includes(failingAttachments[1]!)) return [failure, undefined]
+      }
+      inFlight++
+      if (inFlight > maxInFlight) maxInFlight = inFlight
+      await new Promise(resolve => setTimeout(resolve, 5))
+      try { return await storage.delete(targets) }
+      finally { inFlight-- }
+    }) as BlobStorage["delete"],
+  }
+
+  await expect(retryConsoleAttachmentCleanup(tracked)).rejects.toBe(failure)
+  expect(maxInFlight).toBeGreaterThan(1)
+  expect(maxInFlight).toBeLessThanOrEqual(16)
+  expect(batchDeleteCalls).toBeGreaterThan(0)
+  expect((await storage.get(failingMarker))[1]).not.toBeNull()
+
+  await retryConsoleAttachmentCleanup(storage)
+  expect((await storage.list())[1]?.items).toEqual([])
+})
+
+it("rolls back attachment paths concurrently and preserves error order on partial failure", async () => {
+  const { storage } = await fixture()
+  const abandoned = Array.from({ length: 10 }, path)
+  for (const object of abandoned) await storage.put(object, "image")
+
+  let inFlight = 0
+  let maxInFlight = 0
+  const firstFailure = new Error("Delete 2 failed")
+  const secondFailure = new Error("Delete 7 failed")
+  const tracked: Pick<BlobStorage, "put" | "delete"> = {
+    put: (pathname, body, options) => storage.put(pathname, body, options),
+    delete: (async (target: string | string[]) => {
+      inFlight++
+      if (inFlight > maxInFlight) maxInFlight = inFlight
+      await new Promise(resolve => setTimeout(resolve, 5))
+      try {
+        if (target === abandoned[2]) throw firstFailure
+        if (target === abandoned[7]) return [secondFailure, undefined]
+        return await storage.delete(target)
+      }
+      finally { inFlight-- }
+    }) as BlobStorage["delete"],
+  }
+
+  expect(await rollbackConsoleAttachments(tracked, abandoned)).toEqual([firstFailure, secondFailure])
+  expect(maxInFlight).toBe(10)
+  expect((await storage.list({ prefix: cleanupPrefix }))[1]?.items).toHaveLength(1)
+
+  await retryConsoleAttachmentCleanup(storage)
+  expect((await storage.list())[1]?.items).toEqual([])
+})

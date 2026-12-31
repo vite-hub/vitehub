@@ -14,6 +14,7 @@
  *
  * This module does not handle non-chat webhooks, webhook queues, or the web chat HTTP route.
  */
+import { invariantError } from "@vite-hub/internal/invariant"
 import type { Adapter, Chat, Message as ChatSdkMessage, StateAdapter, WebhookOptions } from "chat"
 import { isRuntimeDiagnostic } from "@vite-hub/runtime"
 
@@ -68,6 +69,7 @@ import { hasActiveWorkflowRuntime, resolveChatAdapters } from "./webhook-queue.t
 import {
   drainInlineChatInvocations,
   interruptedChatIndexKey,
+  interruptedChatStepsKey,
   isInterruptedChatRecord,
   resumeInterruptedChatInvocation,
   updateInterruptedChatIndex,
@@ -160,9 +162,12 @@ export async function saveInterruptedChatSteps(
     const records = await state.get<Record<string, InterruptedChatRecord>>(interruptedChatIndexKey(titleKeyPrefix))
     for (const record of Object.values(records ?? {})) {
       if (record.agentName !== agentName || record.channelId !== registration.channelId || await agentInvocationId(record.runId, agentName) !== id) continue
-      await updateInterruptedChatIndex(state, titleKeyPrefix, (current) => {
+      await updateInterruptedChatIndex(state, titleKeyPrefix, (current, mutations) => {
         const existing = Object.hasOwn(current, record.runId) ? current[record.runId] : undefined
-        if (existing && !existing.recoveryToken && existing.startedAt === record.startedAt) existing.steps = steps
+        if (!existing || existing.recoveryToken || existing.startedAt !== record.startedAt) return
+        mutations.push({ type: "set", key: interruptedChatStepsKey(titleKeyPrefix, record.runId), value: steps })
+        const { steps: _steps, ...saved } = existing
+        current[record.runId] = { ...saved, hasSteps: true }
       })
       return
     }
@@ -206,7 +211,8 @@ export async function resumeInterruptedChatInvocations(
     await Promise.all(records.map(async (record) => {
       const recoveryToken = randomToken()
       let claimed = false
-      await updateInterruptedChatIndex(state.state, state.titleKeyPrefix, (current) => {
+      let steps: readonly AgentInvocationStep[] | undefined
+      await updateInterruptedChatIndex(state.state, state.titleKeyPrefix, async (current) => {
         const existing = Object.hasOwn(current, record.runId) ? current[record.runId] : undefined
         if (!existing || existing.recoveryToken !== record.recoveryToken || existing.startedAt !== record.startedAt) return
         const remaining = Date.parse(existing.startedAt) + agentRecoverySweepGraceMs - Date.now()
@@ -214,13 +220,23 @@ export async function resumeInterruptedChatInvocations(
           revisit?.(existing, remaining)
           return
         }
+        steps = existing.steps
+        if (existing.hasSteps) {
+          const saved = await state.state.get<AgentInvocationStep[]>(interruptedChatStepsKey(state.titleKeyPrefix, record.runId))
+          if (!Array.isArray(saved)) throw invariantError("An interrupted chat with saved steps requires its step log.")
+          steps = saved
+        }
         record.steps = existing.steps
+        record.hasSteps = existing.hasSteps
         current[record.runId] = { ...existing, recoveryToken, startedAt: new Date().toISOString() }
         claimed = true
+      }).catch((error) => {
+        claimed = false
+        reportAgentRecoveryFailure("[vitehub] Interrupted chat invocation could not be claimed.", error)
       })
       if (!claimed) return
       const accepted = await resumeInterruptedChatInvocation({
-        adapter, agent, agentName, chat, chatOptions, record, waitUntil: context.waitUntil,
+        adapter, agent, agentName, chat, chatOptions, record: { ...record, steps }, waitUntil: context.waitUntil,
         async renew() {
           let owned = false
           await updateInterruptedChatIndex(state.state, state.titleKeyPrefix, (current) => {
@@ -326,27 +342,73 @@ export async function readChannelConversation(
       throw agentDiagnostics.AGENT_CHANNELS_HOST_UNAVAILABLE({ detail: error instanceof Error ? error.message : String(error), read: "participants", cause: error })
     }
   }
+  const cachedRawTranscripts = new Map<string, unknown[]>()
   const readTranscripts = async (userKeys: Iterable<string>, limit: number) => {
     const entries: ChannelTranscriptEntry[] = []
     let truncated = false
     const history = userHistory()
     if (!history) return { entries, truncated }
     const keyList = [...userKeys]
+    if (!keyList.length) return { entries, truncated }
     const results = Array.from<unknown[]>({ length: keyList.length })
-    let nextIndex = 0
-    const workerCount = Math.min(8, keyList.length)
-    await Promise.all(Array.from({ length: workerCount }, async () => {
-      while (nextIndex < keyList.length) {
-        const index = nextIndex++
+    // SAFETY: Optional batch list reader is feature-detected on the runtime state adapter.
+    const batchState = state.state as StateAdapter & { getLists?(keys: readonly string[]): Promise<unknown[][]> }
+    if (typeof batchState.getLists === "function") {
+      const missingKeys: string[] = []
+      const missingIndexes: number[] = []
+      for (let index = 0; index < keyList.length; index++) {
         const userKey = keyList[index]!
+        const cached = cachedRawTranscripts.get(userKey)
+        if (cached !== undefined) results[index] = cached
+        else {
+          missingKeys.push(userKey)
+          missingIndexes.push(index)
+        }
+      }
+      if (missingKeys.length) {
+        let fetched: unknown[][]
         try {
-          results[index] = await history.list({ limit, threadId: input.threadId, userKey })
+          fetched = await batchState.getLists(missingKeys.map(userKey => `transcripts:user:${userKey}`))
         }
         catch (error) {
           throw agentDiagnostics.AGENT_CHANNELS_HOST_UNAVAILABLE({ detail: error instanceof Error ? error.message : String(error), read: "transcripts", cause: error })
         }
+        for (let index = 0; index < missingKeys.length; index++) {
+          const userKey = missingKeys[index]!
+          const raw = Array.isArray(fetched[index]) ? fetched[index]! : []
+          const filtered = raw.filter(entry => isRuntimeRecord(entry) && entry.__chatSdkTombstone !== true && entry.threadId === input.threadId)
+          cachedRawTranscripts.set(userKey, filtered)
+          results[missingIndexes[index]!] = filtered
+        }
       }
-    }))
+      for (let index = 0; index < keyList.length; index++) {
+        const filtered = results[index]!
+        if (filtered.length > limit) results[index] = filtered.slice(filtered.length - limit)
+      }
+    }
+    else {
+      let nextIndex = 0
+      const workerCount = Math.min(8, keyList.length)
+      await Promise.all(Array.from({ length: workerCount }, async () => {
+        while (nextIndex < keyList.length) {
+          const index = nextIndex++
+          const userKey = keyList[index]!
+          const cached = cachedRawTranscripts.get(userKey)
+          if (cached !== undefined) {
+            results[index] = cached.length > limit ? cached.slice(cached.length - limit) : cached
+            continue
+          }
+          try {
+            const listed = await history.list({ limit, threadId: input.threadId, userKey })
+            if (listed.length < limit) cachedRawTranscripts.set(userKey, listed)
+            results[index] = listed
+          }
+          catch (error) {
+            throw agentDiagnostics.AGENT_CHANNELS_HOST_UNAVAILABLE({ detail: error instanceof Error ? error.message : String(error), read: "transcripts", cause: error })
+          }
+        }
+      }))
+    }
     for (let index = 0; index < keyList.length; index++) {
       const userKey = keyList[index]!
       const listed = results[index]!

@@ -16,6 +16,14 @@ export const draftRef = "draft"
 interface RevisionView {
   list(path: string, options?: { recursive?: boolean }): Promise<Result<ReadonlyArray<{ path: string, type: string, digest?: string }>>>
   readFile(path: string, options: { encoding: "utf8" }): Promise<Result<string>>
+  preload?(paths: readonly string[]): Promise<Result<void>>
+}
+
+interface ListedRecordFile {
+  locale: string
+  hash: string
+  path: string
+  digest: string | undefined
 }
 
 interface Revision {
@@ -68,8 +76,12 @@ export async function readRevisionRecord(workspace: TranslationsWorkspace, revis
 
 const readRecordConcurrency = 16
 
-async function listRecordFiles(view: RevisionView, locales: readonly string[]) {
-  const files: Array<{ locale: string, hash: string, path: string, digest: string | undefined }> = []
+async function preloadPaths(view: RevisionView | undefined, paths: readonly string[]): Promise<void> {
+  if (view?.preload && paths.length) workspaceData(await view.preload(paths))
+}
+
+async function listRecordFiles(view: RevisionView, locales: readonly string[]): Promise<ListedRecordFile[]> {
+  const files: ListedRecordFile[] = []
   await mapWithLimit(locales, readRecordConcurrency, async (locale) => {
     const entries = workspaceData(await view.list(`${locale}/segments`, { recursive: true }))
     for (const entry of entries) {
@@ -81,14 +93,190 @@ async function listRecordFiles(view: RevisionView, locales: readonly string[]) {
   return files
 }
 
-/** Read the records of every locale in one Workspace revision. A file that is not a record is skipped. */
-export async function readRevisionRecords(view: RevisionView, locales: readonly string[]): Promise<Record<string, TranslationRecords>> {
-  const buckets = new Map<string, TranslationRecords>(locales.map(locale => [locale, {}]))
-  await mapWithLimit(await listRecordFiles(view, locales), readRecordConcurrency, async ({ locale, path, hash }) => {
+function sameDigest(left: ListedRecordFile, right: ListedRecordFile | undefined): boolean {
+  return right !== undefined && left.digest !== undefined && left.digest === right.digest
+}
+
+function localeBuckets(locales: readonly string[]): Map<string, TranslationRecords> {
+  return new Map(locales.map(locale => [locale, {}]))
+}
+
+const hasTranslationRecord = (record: TranslationRecord | undefined): record is TranslationRecord => record !== undefined
+const isVisibleTranslationRecord = (record: TranslationRecord | undefined): record is TranslationRecord => record !== undefined && isVisible(record)
+
+async function openAndListRevisionPair(
+  workspace: TranslationsWorkspace,
+  publishedHead: Revision | null,
+  draftHead: Revision | null,
+  locales: readonly string[],
+): Promise<{
+  publishedView: RevisionView | undefined
+  draftView: RevisionView | undefined
+  publishedFiles: ListedRecordFile[]
+  draftFiles: ListedRecordFile[]
+}> {
+  if (publishedHead && draftHead && publishedHead.id === draftHead.id) {
+    const view = workspaceData(await workspace.history.open(publishedHead.id))
+    const files = await listRecordFiles(view, locales)
+    return { publishedView: view, draftView: view, publishedFiles: files, draftFiles: files }
+  }
+  const [published, draft] = await Promise.all([
+    publishedHead
+      ? workspace.history.open(publishedHead.id).then(workspaceData).then(async view => ({ view, files: await listRecordFiles(view, locales) }))
+      : undefined,
+    draftHead
+      ? workspace.history.open(draftHead.id).then(workspaceData).then(async view => ({ view, files: await listRecordFiles(view, locales) }))
+      : undefined,
+  ])
+  return {
+    publishedView: published?.view,
+    draftView: draft?.view,
+    publishedFiles: published?.files ?? [],
+    draftFiles: draft?.files ?? [],
+  }
+}
+
+async function readBucketRecords(
+  view: RevisionView,
+  files: readonly ListedRecordFile[],
+  locales: readonly string[],
+  keep: (record: TranslationRecord | undefined) => record is TranslationRecord,
+): Promise<Record<string, TranslationRecords>> {
+  const buckets = localeBuckets(locales)
+  await preloadPaths(view, files.map(file => file.path))
+  await mapWithLimit(files, readRecordConcurrency, async ({ locale, path, hash }) => {
     const record = await readRecord(view, path, hash)
-    if (record) buckets.get(locale)![generateMessageId(record.source, record.salt)] = record
+    if (keep(record)) buckets.get(locale)![generateMessageId(record.source, record.salt)] = record
   })
   return Object.fromEntries(buckets)
+}
+
+/** Read the records of every locale in one Workspace revision. A file that is not a record is skipped. */
+export async function readRevisionRecords(view: RevisionView, locales: readonly string[]): Promise<Record<string, TranslationRecords>> {
+  return readBucketRecords(view, await listRecordFiles(view, locales), locales, hasTranslationRecord)
+}
+
+/**
+ * Read published and draft records merged for the requested locales, skipping shadowed published files unless the
+ * draft file failed to parse or is filtered out.
+ */
+export async function readMergedRevisionRecords(
+  workspace: TranslationsWorkspace,
+  publishedHead: Revision | null,
+  draftHead: Revision | null,
+  locales: readonly string[],
+  options?: { visibleOnly?: boolean },
+): Promise<Record<string, TranslationRecords>> {
+  const keep = options?.visibleOnly ? isVisibleTranslationRecord : hasTranslationRecord
+  const { publishedView, draftView, publishedFiles, draftFiles } = await openAndListRevisionPair(workspace, publishedHead, draftHead, locales)
+
+  if (publishedView && publishedView === draftView) {
+    return readBucketRecords(publishedView, publishedFiles, locales, keep)
+  }
+
+  const draftByPath = new Map(draftFiles.map(file => [file.path, file]))
+  const publishedByPath = new Map(publishedFiles.map(file => [file.path, file]))
+  const unshadowedPublished = publishedFiles.filter(file => !draftByPath.has(file.path))
+
+  await Promise.all([
+    preloadPaths(draftView, draftFiles.map(file => file.path)),
+    preloadPaths(publishedView, unshadowedPublished.map(file => file.path)),
+  ])
+
+  const publishedBuckets = localeBuckets(locales)
+  const draftBuckets = localeBuckets(locales)
+  const fallbackPublished: ListedRecordFile[] = []
+
+  await Promise.all([
+    draftView && draftFiles.length
+      ? mapWithLimit(draftFiles, readRecordConcurrency, async (file) => {
+          const record = await readRecord(draftView, file.path, file.hash)
+          if (keep(record)) {
+            draftBuckets.get(file.locale)![generateMessageId(record.source, record.salt)] = record
+            return
+          }
+          const publishedEntry = publishedByPath.get(file.path)
+          if (publishedEntry && !sameDigest(file, publishedEntry)) fallbackPublished.push(publishedEntry)
+        })
+      : undefined,
+    publishedView && unshadowedPublished.length
+      ? mapWithLimit(unshadowedPublished, readRecordConcurrency, async (file) => {
+          const record = await readRecord(publishedView, file.path, file.hash)
+          if (keep(record)) publishedBuckets.get(file.locale)![generateMessageId(record.source, record.salt)] = record
+        })
+      : undefined,
+  ])
+
+  if (publishedView && fallbackPublished.length) {
+    await preloadPaths(publishedView, fallbackPublished.map(file => file.path))
+    await mapWithLimit(fallbackPublished, readRecordConcurrency, async (file) => {
+      const record = await readRecord(publishedView, file.path, file.hash)
+      if (keep(record)) publishedBuckets.get(file.locale)![generateMessageId(record.source, record.salt)] = record
+    })
+  }
+
+  return Object.fromEntries(locales.map(locale => [locale, { ...publishedBuckets.get(locale), ...draftBuckets.get(locale) }]))
+}
+
+/**
+ * Read visible published and draft records for the requested locales, reading paths with matching digests once and
+ * reusing the same record reference for both refs.
+ */
+export async function readVisibleRevisionPair(
+  workspace: TranslationsWorkspace,
+  publishedHead: Revision | null,
+  draftHead: Revision | null,
+  locales: readonly string[],
+): Promise<{ published: Record<string, TranslationRecords>, draft: Record<string, TranslationRecords> }> {
+  const { publishedView, draftView, publishedFiles, draftFiles } = await openAndListRevisionPair(workspace, publishedHead, draftHead, locales)
+
+  if (publishedView && publishedView === draftView) {
+    const shared = await readBucketRecords(publishedView, publishedFiles, locales, isVisibleTranslationRecord)
+    return { published: shared, draft: shared }
+  }
+
+  const publishedBuckets = localeBuckets(locales)
+  const draftBuckets = localeBuckets(locales)
+  const publishedByPath = new Map(publishedFiles.map(file => [file.path, file]))
+  const draftByPath = new Map(draftFiles.map(file => [file.path, file]))
+  const sharedFiles: ListedRecordFile[] = []
+  const publishedOnlyOrChanged: ListedRecordFile[] = []
+  const draftReads: ListedRecordFile[] = []
+
+  for (const file of publishedFiles) {
+    if (sameDigest(file, draftByPath.get(file.path))) sharedFiles.push(file)
+    else publishedOnlyOrChanged.push(file)
+  }
+  for (const file of draftFiles) {
+    if (!sameDigest(file, publishedByPath.get(file.path))) draftReads.push(file)
+  }
+
+  const allPublishedReads = [...sharedFiles, ...publishedOnlyOrChanged]
+  await Promise.all([
+    preloadPaths(publishedView, allPublishedReads.map(file => file.path)),
+    preloadPaths(draftView, draftReads.map(file => file.path)),
+  ])
+
+  await Promise.all([
+    publishedView && allPublishedReads.length
+      ? mapWithLimit(allPublishedReads, readRecordConcurrency, async (file, index) => {
+          const record = await readRecord(publishedView, file.path, file.hash)
+          if (!isVisibleTranslationRecord(record)) return
+          const id = generateMessageId(record.source, record.salt)
+          publishedBuckets.get(file.locale)![id] = record
+          if (index < sharedFiles.length) draftBuckets.get(file.locale)![id] = record
+        })
+      : undefined,
+    draftView && draftReads.length
+      ? mapWithLimit(draftReads, readRecordConcurrency, async (file) => {
+          const record = await readRecord(draftView, file.path, file.hash)
+          if (!isVisibleTranslationRecord(record)) return
+          draftBuckets.get(file.locale)![generateMessageId(record.source, record.salt)] = record
+        })
+      : undefined,
+  ])
+
+  return { published: Object.fromEntries(publishedBuckets), draft: Object.fromEntries(draftBuckets) }
 }
 
 interface PublishedMessage {
@@ -181,6 +369,12 @@ export function createLiveTranslations(options: LiveTranslationsOptions): LiveTr
       }
       const view = workspaceData(await workspace.history.open(head.id))
       const files = await listRecordFiles(view, translated)
+      const pathsToRead: string[] = []
+      for (const file of files) {
+        const entry = published.get(file.path)
+        if (!entry || entry.digest !== file.digest) pathsToRead.push(file.path)
+      }
+      await preloadPaths(view, pathsToRead)
       const next = new Map<string, PublishedMessage>()
       const nextServer = new Map<string, Messages>(translated.map(locale => [locale, { ...snapshot.get(locale) }]))
       const nextClient = new Map<string, Messages>(translated.map(locale => [locale, {}]))
@@ -240,15 +434,45 @@ export function createLiveTranslations(options: LiveTranslationsOptions): LiveTr
   }
 }
 
-/** Files to put on `published` so that it has every draft record. Records that are equal stay out. */
-export function recordChanges(draft: Record<string, TranslationRecords>, published: Record<string, TranslationRecords>): Record<string, string> {
-  const put: Record<string, string> = {}
-  for (const [locale, records] of Object.entries(draft)) {
-    for (const [id, record] of Object.entries(records)) {
-      const current = published[locale]?.[id]
-      if (current && JSON.stringify(current) === JSON.stringify(record)) continue
-      put[recordPath(locale, record.hash)] = serialiseRecord(record)
-    }
+/** Files to put on `published` so that it has every changed draft record, skipping unchanged digests. */
+export async function readDraftChanges(
+  workspace: TranslationsWorkspace,
+  publishedHead: Revision | null,
+  draftHead: Revision | null,
+  locales: readonly string[],
+): Promise<Record<string, string>> {
+  if (!draftHead || (publishedHead && publishedHead.id === draftHead.id)) return {}
+  const { publishedView, draftView, publishedFiles, draftFiles } = await openAndListRevisionPair(workspace, publishedHead, draftHead, locales)
+  if (!draftView || !draftFiles.length) return {}
+
+  const publishedByPath = new Map(publishedFiles.map(file => [file.path, file]))
+  const candidates: Array<{ draft: ListedRecordFile, published: ListedRecordFile | undefined }> = []
+  const draftPaths: string[] = []
+  const publishedPaths: string[] = []
+
+  for (const draftEntry of draftFiles) {
+    const publishedEntry = publishedByPath.get(draftEntry.path)
+    if (sameDigest(draftEntry, publishedEntry)) continue
+    candidates.push({ draft: draftEntry, published: publishedEntry })
+    draftPaths.push(draftEntry.path)
+    if (publishedEntry) publishedPaths.push(publishedEntry.path)
   }
+  if (!candidates.length) return {}
+
+  await Promise.all([
+    preloadPaths(draftView, draftPaths),
+    preloadPaths(publishedView, publishedPaths),
+  ])
+
+  const put: Record<string, string> = {}
+  await mapWithLimit(candidates, readRecordConcurrency, async ({ draft: draftEntry, published: publishedEntry }) => {
+    const [draftRecord, publishedRecord] = await Promise.all([
+      readRecord(draftView, draftEntry.path, draftEntry.hash),
+      publishedEntry && publishedView ? readRecord(publishedView, publishedEntry.path, publishedEntry.hash) : undefined,
+    ])
+    if (!draftRecord) return
+    if (publishedRecord && JSON.stringify(publishedRecord) === JSON.stringify(draftRecord)) return
+    put[recordPath(draftEntry.locale, draftRecord.hash)] = serialiseRecord(draftRecord)
+  })
   return put
 }

@@ -31,7 +31,7 @@ const results = [
                 {{ result.title }}
                 <span class="sr-only"> (opens in a new tab)</span>
               </TraceTitle>
-              <TraceIcon><Icon name="i-lucide-arrow-up-right" /></TraceIcon>
+              <TraceIcon><Icon name="i-lucide-external-link" /></TraceIcon>
             </TraceLine>
           </a>
         </Trace>

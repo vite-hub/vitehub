@@ -19,7 +19,8 @@ const webCssImport = '@import "@ui-sdk/core/web.css";';
 export function inlineWebCss(defaultCss: string, webCss: string): string {
   if (!defaultCss.includes(webCssImport)) throw new Error(`default.css has no ${webCssImport}`);
   const notice = "/* @ui-sdk/core/web.css (Apache-2.0), with the patch in vite-hub/vitehub patches/. */";
-  return defaultCss.replace(webCssImport, () => `${notice}\n${webCss.trim()}`);
+  const icons = webCss.trim().replaceAll("stroke='black' stroke-width='2'", "stroke='black' stroke-width='1.5'");
+  return defaultCss.replace(webCssImport, () => `${notice}\n${icons}`);
 }
 
 export const scopeClass = "ui-sdk";

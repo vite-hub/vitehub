@@ -152,6 +152,7 @@ export interface CreateCommentThreadInput {
   session?: CommentWriter["session"]
   /** Ids of the people that `body` names with `@`. */
   mentions?: string[]
+  mentionNames?: Record<string, string>
   attachments?: string[]
 }
 
@@ -159,6 +160,7 @@ export interface EditCommentInput {
   body: string
   /** Replaces the mentions. Default: none. */
   mentions?: string[]
+  mentionNames?: Record<string, string>
 }
 
 export interface ReplyInput {
@@ -168,6 +170,7 @@ export interface ReplyInput {
   actor?: CommentActor
   session?: CommentWriter["session"]
   mentions?: string[]
+  mentionNames?: Record<string, string>
   attachments?: string[]
   /** A retry key. A second reply with the same key and author in the same thread returns the first message. */
   requestId?: string

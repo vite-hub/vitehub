@@ -152,14 +152,27 @@ function instanceIds(id: string): string[] {
 }
 
 async function aliveRuns(client: WorkflowClient, id: string): Promise<Result<WorkflowRun[], string>> {
-  const [anchorError, anchor] = await client.get(id)
+  const ids = instanceIds(id)
+  const settled = await Promise.allSettled(ids.map(instanceId => client.get(instanceId)))
+  const anchorResult = settled[0]!
+  if (anchorResult.status === "rejected") throw anchorResult.reason
+  const [anchorError, anchor] = anchorResult.value
   if (anchorError) return [anchorError, undefined]
   if (aliveStatuses.has(anchor.status) && isScheduleTimer(anchor.payload) && anchor.payload.at) return [undefined, [anchor]]
   const runs = [anchor]
-  for (const instanceId of instanceIds(id).slice(1)) {
-    const [error, run] = await client.get(instanceId)
+  for (let index = 1; index < settled.length; index++) {
+    const entry = settled[index]!
+    if (entry.status === "rejected") throw entry.reason
+    const [error, run] = entry.value
     if (error) return [error, undefined]
-    runs.push(run)
+    if (run.status === "unknown" && runs[index - 1]!.status === "completed") {
+      const [retryError, successor] = await client.get(ids[index]!)
+      if (retryError) return [retryError, undefined]
+      runs.push(successor)
+    }
+    else {
+      runs.push(run)
+    }
   }
   return [undefined, runs.filter(run => aliveStatuses.has(run.status))]
 }
@@ -316,8 +329,16 @@ export async function cancelStartedSchedule(id: string, name?: string): Promise<
   const [error, schedule] = await getStartedSchedule(id, name)
   if (error) return [error, undefined]
   const [cancelError] = await fromWorkflow<undefined>(async (client) => {
-    for (const instanceId of instanceIds(id)) {
-      const [failure] = await client.cancel(instanceId)
+    const ids = instanceIds(id)
+    const settled = await Promise.allSettled(ids.map(instanceId => client.cancel(instanceId)))
+    let predecessorFound = false
+    for (const [index, entry] of settled.entries()) {
+      if (entry.status === "rejected") throw entry.reason
+      let [failure, run] = entry.value
+      if (predecessorFound && (failure?.code === "WORKFLOW_RUN_NOT_FOUND" || run?.status === "unknown")) {
+        [failure, run] = await client.cancel(ids[index]!)
+      }
+      predecessorFound = !failure && run?.status !== "unknown"
       if (failure && failure.code !== "WORKFLOW_RUN_NOT_FOUND") return [failure, undefined]
     }
     return [undefined, undefined]

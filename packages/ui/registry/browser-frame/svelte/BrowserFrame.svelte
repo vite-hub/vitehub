@@ -5,7 +5,7 @@
   import Globe from "@lucide/svelte/icons/globe";
   import LoaderCircle from "@lucide/svelte/icons/loader-circle";
   import Monitor from "@lucide/svelte/icons/monitor";
-  import RotateCw from "@lucide/svelte/icons/rotate-cw";
+  import RefreshCw from "@lucide/svelte/icons/refresh-cw";
   import Ruler from "@lucide/svelte/icons/ruler";
   import Smartphone from "@lucide/svelte/icons/smartphone";
   import type { SvelteProps } from "../../core/svelte/props.ts";
@@ -64,12 +64,12 @@
       {@render start?.()}
       {#if has("reload")}
         <BrowserFrameButton label={reloadLabel} {loading} onclick={() => loading || onReload?.()}>
-          {#if loading}<LoaderCircle aria-hidden="true" data-slot="browser-frame-spinner" strokeWidth={1.75} />{:else}<RotateCw aria-hidden="true" strokeWidth={1.75} />{/if}
+          {#if loading}<LoaderCircle aria-hidden="true" data-slot="browser-frame-spinner" strokeWidth={1.5} />{:else}<RefreshCw aria-hidden="true" strokeWidth={1.5} />{/if}
         </BrowserFrameButton>
       {/if}
       {#if has("address")}
         <div data-slot="browser-frame-address">
-          {#if addressLeading}{@render addressLeading()}{:else}<Globe aria-hidden="true" data-slot="browser-frame-address-icon" strokeWidth={1.75} />{/if}
+          {#if addressLeading}{@render addressLeading()}{:else}<Globe aria-hidden="true" data-slot="browser-frame-address-icon" strokeWidth={1.5} />{/if}
           <span data-slot="browser-frame-url" title={url}>{url}</span>
           {@render addressTrailing?.()}
         </div>
@@ -79,19 +79,19 @@
         <div aria-label={viewportLabel} data-slot="browser-frame-viewports" role="group">
           {#each viewports as item (item.id)}
             <BrowserFrameButton label={item.label} pressed={shownViewport === item.id} onclick={() => setViewport(item.id)}>
-              <item.icon aria-hidden="true" strokeWidth={1.75} />
+              <item.icon aria-hidden="true" strokeWidth={1.5} />
             </BrowserFrameButton>
           {/each}
         </div>
       {/if}
       {#if has("rulers")}
         <BrowserFrameButton label={rulersLabel} pressed={shownRulers} onclick={() => setRulers(!shownRulers)}>
-          <Ruler aria-hidden="true" strokeWidth={1.75} />
+          <Ruler aria-hidden="true" strokeWidth={1.5} />
         </BrowserFrameButton>
       {/if}
       {#if has("open") && href}
         <BrowserFrameButton {href} label={openLabel}>
-          <ExternalLink aria-hidden="true" strokeWidth={1.75} />
+          <ExternalLink aria-hidden="true" strokeWidth={1.5} />
         </BrowserFrameButton>
       {/if}
       {@render end?.()}

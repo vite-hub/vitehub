@@ -99,6 +99,4 @@ Each Driver attempt reserves separately. A retry of a completed Workflow skips t
 
 ## Next steps
 
-- [Custom capabilities](/docs/agents/capabilities/custom)
-- [Capabilities API](/docs/agents/capabilities)
-- [Agent definitions](/docs/agents/agent-definitions)
+See [Custom capabilities](/docs/agents/capabilities/custom) to write your own, or [Agent definitions](/docs/agents/agent-definitions).

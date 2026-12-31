@@ -1,5 +1,5 @@
 import { createRequire } from "node:module"
-import { join } from "node:path"
+import { join, resolve } from "node:path"
 import { pathToFileURL } from "node:url"
 
 import { invariantError } from "@vite-hub/internal/invariant"
@@ -27,18 +27,19 @@ function toReport(capabilities: unknown): CapabilityReport {
 const projectRequires = new Map<string, ReturnType<typeof createRequire>>()
 
 async function importFromProject(rootDir: string, specifier: string): Promise<Record<string, unknown>> {
-  let require = projectRequires.get(rootDir)
+  const resolvedRoot = resolve(rootDir)
+  let require = projectRequires.get(resolvedRoot)
   if (!require) {
     if (projectRequires.size >= 64) projectRequires.clear()
-    require = createRequire(join(rootDir, "package.json"))
-    projectRequires.set(rootDir, require)
+    require = createRequire(join(resolvedRoot, "package.json"))
+    projectRequires.set(resolvedRoot, require)
   }
   let path: string
   try {
     path = require.resolve(specifier)
   }
   catch {
-    throw cliErrorDiagnostics.CLI_CAPABILITIES_PACKAGE_MISSING({ rootDir, specifier })
+    throw cliErrorDiagnostics.CLI_CAPABILITIES_PACKAGE_MISSING({ rootDir: resolvedRoot, specifier })
   }
   return await import(pathToFileURL(path).href)
 }

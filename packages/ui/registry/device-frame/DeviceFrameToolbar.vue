@@ -37,14 +37,14 @@ function pick(event: Event) {
     <slot name="start" />
     <label data-focus-ring="" data-slot="device-frame-select">
       <slot name="device-icon" :kind="kind">
-        <component :is="icons[kind]" aria-hidden="true" data-slot="device-frame-icon" :stroke-width="1.75" />
+        <component :is="icons[kind]" aria-hidden="true" data-slot="device-frame-icon" :stroke-width="1.5" />
       </slot>
       <span aria-hidden="true" data-slot="device-frame-select-label">{{ frame.preset.value?.label ?? "Custom" }}</span>
       <select :aria-label="label" :value="frame.preset.value ? frame.size.value.id : 'custom'" @change="pick">
         <option v-for="item in frame.presets.value" :key="item.id" :value="item.id">{{ item.label }} · {{ item.width }} × {{ item.height }}</option>
         <option v-if="!frame.preset.value" disabled value="custom">Custom</option>
       </select>
-      <ChevronDown aria-hidden="true" data-slot="device-frame-chevron" :stroke-width="1.75" />
+      <ChevronDown aria-hidden="true" data-slot="device-frame-chevron" :stroke-width="1.5" />
     </label>
     <input
       aria-label="Width"
@@ -71,7 +71,7 @@ function pick(event: Event) {
     >
     <button data-slot="device-frame-button" type="button" @click="frame.rotate">
       <slot name="rotate-icon">
-        <RotateCcwSquare aria-hidden="true" data-slot="device-frame-icon" :stroke-width="1.75" />
+        <RotateCcwSquare aria-hidden="true" data-slot="device-frame-icon" :stroke-width="1.5" />
       </slot>
       <span>Rotate</span>
     </button>
@@ -108,7 +108,7 @@ function pick(event: Event) {
       <slot name="end" />
       <button aria-label="Leave device mode" data-slot="device-frame-close" title="Leave device mode" type="button" @click="frame.update({ on: false })">
         <slot name="close-icon">
-          <X aria-hidden="true" data-slot="device-frame-icon" :stroke-width="1.75" />
+          <X aria-hidden="true" data-slot="device-frame-icon" :stroke-width="1.5" />
         </slot>
       </button>
     </div>

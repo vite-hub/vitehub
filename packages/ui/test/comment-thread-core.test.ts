@@ -109,10 +109,11 @@ describe("commentAttachmentItems", () => {
 });
 
 describe("mentions", () => {
-  it("names the people a message mentions: the stored name first, then the person, and the username while it is pending", () => {
+  it("names the people a message mentions: the stored name first, then the one in the text, then the person", () => {
     const sent = message({ mentionNames: { ana: "Ana (old)" }, mentions: ["ana", "ben", "cai", "gone"] });
     expect(commentMentionedNames(sent, [ana, ben, cai])).toEqual([{ id: "ana", name: "Ana (old)" }, { id: "ben", name: "Ben Soto" }, { id: "cai", name: "cai" }]);
-    expect(commentMentionedNames({ ...sent, delivery: { status: "pending" } } as CommentMessage, [ana, ben]).map(({ name }) => name)).toEqual(["Ana (old)", "ben"]);
+    expect(commentMentionedNames({ ...sent, body: "Hi @ben" }, [ana, ben]).map(({ name }) => name)).toEqual(["Ana (old)", "ben"]);
+    expect(commentMentionedNames(message({ body: "Hi @Ben Soto", mentions: ["ben"] }), [ben])).toEqual([{ id: "ben", name: "Ben Soto" }]);
   });
 
   it("returns empty immediately without scanning known people when a message has no mentions", () => {
@@ -129,6 +130,24 @@ describe("mentions", () => {
 
   it("lets a later known person replace an earlier one", () => {
     expect(commentMentionedNames(message({ mentions: ["ben"] }), [ben, { id: "ben", name: "Benito" }])).toEqual([{ id: "ben", name: "Benito" }]);
+  });
+
+  it("keeps a newly selected shorter name when an edit replaces the recipient", () => {
+    const original = message({ body: "@Ana Ruiz", mentions: ["long"] });
+    const edit = { body: "@Ana Ruiz", mentions: ["short"], mentionNames: { short: "Ana" } };
+    expect(commentSavedMentions(original, edit, [{ id: "long", name: "Ana Ruiz" }])).toEqual(["short"]);
+  });
+
+  it("checks a submitted prefix against a longer stored name missing from the directory", () => {
+    const original = message({ body: "@Ana @Ana Ruiz", mentions: ["short", "long"] });
+    const edit = { body: "@Ana Ruiz", mentions: ["short"], mentionNames: { short: "Ana" } };
+    expect(commentSavedMentions(original, edit, [{ id: "short", name: "Ana" }, { id: "long", name: "Ana Ruiz" }])).toEqual(["long"]);
+  });
+
+  it("does not restore a removed name from the start of a new mention", () => {
+    const original = message({ body: "Hi @Ana", mentions: ["short"] });
+    const edit = { body: "Hi @Ana Ruiz", mentions: ["long"], mentionNames: { long: "Ana Ruiz" } };
+    expect(commentSavedMentions(original, edit, [{ id: "short", name: "Ana" }])).toEqual(["long"]);
   });
 
   it("keeps the mentions of an unchanged body, and checks the names of a changed one", () => {
@@ -217,7 +236,7 @@ describe("watchThreadOutsidePress", () => {
   };
 
   beforeEach(() => {
-    document.body.innerHTML = `<section id="thread"><button id="in"></button></section><div id="portal"></div><button id="out"></button><span data-slot="comment-pin" id="pin"></span><div class="vh-comment-menu" id="menu"></div>`;
+    document.body.innerHTML = `<section id="thread"><button id="in"></button></section><div id="portal"></div><button id="out"></button><span data-slot="comment-pin" id="pin"></span><div class="vh-comment-menu" id="menu"></div><div class="vh-comment-image-editor-overlay" id="backdrop"></div>`;
     inside = document.getElementById("in")!;
     portal = document.getElementById("portal")!;
     outside = document.getElementById("out")!;
@@ -236,8 +255,8 @@ describe("watchThreadOutsidePress", () => {
     expect(close).toHaveBeenCalledTimes(1);
   });
 
-  it("ignores a press inside the thread, inside a portal, on a pin, or on a menu", () => {
-    for (const target of [inside, portal, document.getElementById("pin")!, document.getElementById("menu")!]) press(target);
+  it("ignores a press inside the thread, inside a portal, on a pin, on a menu, or on the backdrop of the image overlay", () => {
+    for (const target of [inside, portal, document.getElementById("pin")!, document.getElementById("menu")!, document.getElementById("backdrop")!]) press(target);
     expect(close).not.toHaveBeenCalled();
   });
 

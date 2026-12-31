@@ -82,7 +82,7 @@
   async function send(submit: CommentComposerSubmit) {
     if (!onReply) return;
     const snapshot = commentReplySnapshot({ files: fileList, mentions: picked, reply: replyText });
-    await run(() => onReply(submit.body, [...submit.mentions], [...submit.files]), () => {
+    await run(() => onReply(submit.body, [...submit.mentions], [...submit.files], ...(submit.mentionNames ? [submit.mentionNames] : [])), () => {
       if (commentReplyUnchanged(snapshot, { files: fileList, mentions: picked, reply: replyText })) {
         setReply("");
         setPicked([]);

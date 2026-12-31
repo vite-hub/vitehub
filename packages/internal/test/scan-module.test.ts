@@ -131,6 +131,19 @@ describe("moduleTokens", () => {
     expect([...lineBreaks]).toEqual([8, 12, 16])
   })
 
+  it("decodes both fixed and braced Unicode identifier escapes across adjacent literal and comment spans", () => {
+    const source = '/*lead*/"a"/*tail*/\nconst \\u0061\\u{62}c = ["x"/*mid*/,"y"]\nconst f\\u{00E9}\\u0031 = 1'
+    const { lineBreaks, starts, tokens } = moduleTokens(scanModule(source))
+    expect(tokens).toEqual([
+      '"a"',
+      "const", "abc", "=", "[", '"x"', ",", '"y"', "]",
+      "const", "f\u00E91", "=", "1",
+    ])
+    expect(starts[2]).toBe(source.indexOf("\\u0061"))
+    expect(starts[10]).toBe(source.indexOf("f\\u{00E9}"))
+    expect([...lineBreaks]).toEqual([1, 9])
+  })
+
   it("lists template substitutions without their delimiters", () => {
     expect(templateExpressionSources("`a${ b }c${`d${e}`}`")).toEqual([" b ", "`d${e}`"])
   })

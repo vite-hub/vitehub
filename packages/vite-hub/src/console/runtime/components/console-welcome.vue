@@ -50,7 +50,7 @@ async function copyPrompt() {
       <Button data-variant="ghost" data-size="sm" @click="$emit('manual')">Link an app manually</Button>
       <Button data-variant="ghost" data-size="sm" @click="$emit('skip')">Skip to dashboard</Button>
     </div>
-    <a v-if="intro" href="https://vitehub.dev/docs/console/get-started" target="_blank" rel="noopener" class="text-xs text-muted hover:underline">Read the docs ↗</a>
+    <a v-if="intro" href="https://vitehub.dev/docs/console/get-started" target="_blank" rel="noopener" class="inline-flex items-center gap-1 text-xs text-muted hover:underline">Read the docs<Icon name="i-lucide-external-link" class="size-3" aria-hidden="true" /></a>
   </section>
   <ConsoleDialog v-model:open="blocked" title="Copy setup prompt" description="The browser blocked the clipboard. Select the prompt and copy it.">
     <template #body>

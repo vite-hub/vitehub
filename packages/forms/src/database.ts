@@ -1,6 +1,6 @@
 import { isRecord } from "@vite-hub/internal/object"
 import { canStageHubEvent, emitCommittedHubEvent, emitHubEvent, hasHubEventListeners, stageHubEvent } from "@vite-hub/runtime/internal/hub-events"
-import { and, asc, desc, eq, is, isNotNull, lt, lte, ne, or, sql } from "drizzle-orm"
+import { and, asc, desc, eq, is, isNotNull, lte, ne, sql } from "drizzle-orm"
 import { bigint, index as pgIndex, PgAsyncDatabase, pgTable, text as pgText } from "drizzle-orm/pg-core"
 import { index, integer, sqliteTable, text } from "drizzle-orm/sqlite-core"
 import * as v from "valibot"
@@ -281,13 +281,14 @@ export function createDrizzleFormsStore(database: FormsDatabase | (() => FormsDa
     list: (options: ListFormSubmissionsOptions = {}) => guarded("list submissions", async () => {
       const limit = Math.min(Math.max(options.limit ?? 100, 1), 500)
       const { before } = options
+      const submissions = table()
       const where = and(
-        ne(table().status, "pending"),
-        options.form ? eq(table().form, options.form) : undefined,
-        options.status ? eq(table().status, options.status) : undefined,
-        before ? or(lt(table().createdAt, before.createdAt), and(eq(table().createdAt, before.createdAt), lt(table().id, before.id))) : undefined,
+        ne(submissions.status, "pending"),
+        options.form ? eq(submissions.form, options.form) : undefined,
+        options.status ? eq(submissions.status, options.status) : undefined,
+        before ? sql`(${submissions.createdAt}, ${submissions.id}) < (${before.createdAt}, ${before.id})` : undefined,
       )
-      const rows = await db().select().from(table()).where(where).orderBy(desc(table().createdAt), desc(table().id)).limit(limit)
+      const rows = await db().select().from(submissions).where(where).orderBy(desc(submissions.createdAt), desc(submissions.id)).limit(limit)
       return rows.map(toSubmission).filter(row => row !== undefined)
     }),
     get: id => guarded("read a submission", async () => {

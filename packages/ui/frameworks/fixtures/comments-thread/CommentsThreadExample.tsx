@@ -48,7 +48,7 @@ export function CommentsThreadExample() {
       throw new Error("The server refused the reply.");
     }
     sent.current++;
-    const next = { ...message(`message-${3 + sent.current}`, open.id, body, ana, 1_700_000_200_000 + sent.current * 60_000), mentionNames: Object.fromEntries(mentions.map(id => [id, id])), mentions };
+    const next = { ...message(`message-${3 + sent.current}`, open.id, body, ana, 1_700_000_200_000 + sent.current * 60_000), mentionNames: Object.fromEntries(mentions.map(id => [id, people.find(person => person.id === id)?.name ?? id])), mentions };
     setOpen(current => ({ ...current, messages: [...current.messages, next], updatedAt: next.createdAt }));
     setLog(`Replied: ${body}`);
   }

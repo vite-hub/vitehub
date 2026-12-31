@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import "../core/vitehub.css";
 import "./browser-frame.css";
-import { ExternalLink, Globe, LoaderCircle, Monitor, RotateCw, Ruler, Smartphone } from "@lucide/vue";
+import { ExternalLink, Globe, LoaderCircle, Monitor, RefreshCw, Ruler, Smartphone } from "@lucide/vue";
 import { computed, ref } from "vue";
 import { DeviceFrame } from "../device-frame/index.ts";
 import BrowserFrameButton from "./BrowserFrameButton.vue";
@@ -54,25 +54,25 @@ const viewports = [
       <span v-if="has('dots')" aria-hidden="true" data-slot="browser-frame-dots"><span /><span /><span /></span>
       <slot name="start" />
       <BrowserFrameButton v-if="has('reload')" :label="reloadLabel" :loading="loading" @click="loading || emit('reload')">
-        <LoaderCircle v-if="loading" aria-hidden="true" data-slot="browser-frame-spinner" :stroke-width="1.75" />
-        <RotateCw v-else aria-hidden="true" :stroke-width="1.75" />
+        <LoaderCircle v-if="loading" aria-hidden="true" data-slot="browser-frame-spinner" :stroke-width="1.5" />
+        <RefreshCw v-else aria-hidden="true" :stroke-width="1.5" />
       </BrowserFrameButton>
       <div v-if="has('address')" data-slot="browser-frame-address">
-        <slot name="address-leading"><Globe aria-hidden="true" data-slot="browser-frame-address-icon" :stroke-width="1.75" /></slot>
+        <slot name="address-leading"><Globe aria-hidden="true" data-slot="browser-frame-address-icon" :stroke-width="1.5" /></slot>
         <span data-slot="browser-frame-url" :title="url">{{ url }}</span>
         <slot name="address-trailing" />
       </div>
       <slot name="actions" />
       <div v-if="has('viewport')" :aria-label="viewportLabel" data-slot="browser-frame-viewports" role="group">
         <BrowserFrameButton v-for="item in viewports" :key="item.id" :label="item.label" :pressed="viewport === item.id" @click="setViewport(item.id)">
-          <component :is="item.icon" aria-hidden="true" :stroke-width="1.75" />
+          <component :is="item.icon" aria-hidden="true" :stroke-width="1.5" />
         </BrowserFrameButton>
       </div>
       <BrowserFrameButton v-if="has('rulers')" :label="rulersLabel" :pressed="rulers" @click="setRulers(!rulers)">
-        <Ruler aria-hidden="true" :stroke-width="1.75" />
+        <Ruler aria-hidden="true" :stroke-width="1.5" />
       </BrowserFrameButton>
       <BrowserFrameButton v-if="has('open') && href" :href="href" :label="openLabel">
-        <ExternalLink aria-hidden="true" :stroke-width="1.75" />
+        <ExternalLink aria-hidden="true" :stroke-width="1.5" />
       </BrowserFrameButton>
       <slot name="end" />
     </div>

@@ -340,6 +340,75 @@ describe("ambiguous and clipped anchors", () => {
     expect(positions.get("a3")).toEqual({ detached: true })
   })
 
+  it("keeps each inline element's own box when a shadow tree has no block ancestor", () => {
+    page('<div id="host"></div>')
+    const shadow = document.getElementById("host")!.attachShadow({ mode: "open" })
+    shadow.innerHTML = '<span id="outer" style="display:inline">One<span id="inner" style="display:inline">Two</span></span>'
+    place(shadow.getElementById("outer")!, { left: 0, top: 0, width: 200, height: 20 })
+    place(shadow.getElementById("inner")!, { left: 0, top: 0, width: 40, height: 20 })
+    const entries = [
+      ["outer", { kind: "text", selector: "#outer", exact: "One", prefix: "", suffix: "Two" }],
+      ["inner", { kind: "text", selector: "#inner", exact: "Two", prefix: "", suffix: "" }],
+    ] as const
+    const positions = resolveAnchors(entries, shadow)
+    expect(resolved(positions.get("inner")!).x).toBe(48)
+    expect(positions.get("inner")).toEqual(resolveAnchor(entries[1][1], shadow))
+  })
+
+  it("caches selector lookups, geometry, computed styles, and ancestor clips per resolveAnchors pass including shadow DOM", () => {
+    page(`<main id="outer" style="overflow: hidden"><div id="mid"><section id="host"></section></div></main>`)
+    const outer = document.getElementById("outer")!
+    const mid = document.getElementById("mid")!
+    const host = document.getElementById("host")!
+    const shadow = host.attachShadow({ mode: "open" })
+    shadow.innerHTML = `<div id="wrap"><p id="para"><span id="s1">Alpha</span> <span id="s2">Beta</span></p><button id="b1">One</button><button id="b2">Two</button></div>`
+    const wrap = shadow.getElementById("wrap")!
+    const para = shadow.getElementById("para")!
+    const s1 = shadow.getElementById("s1")!
+    const s2 = shadow.getElementById("s2")!
+    const b1 = shadow.getElementById("b1")!
+    const b2 = shadow.getElementById("b2")!
+    s1.style.display = "inline"
+    s2.style.display = "inline"
+    para.style.display = "block"
+    place(outer, { left: 0, top: 0, width: 200, height: 100 })
+    place(mid, { left: 0, top: 0, width: 200, height: 100 })
+    place(host, { left: 0, top: 0, width: 200, height: 100 })
+    place(wrap, { left: 0, top: 0, width: 200, height: 100 })
+    place(para, { left: 0, top: 0, width: 120, height: 20 })
+    place(s1, { left: 0, top: 0, width: 50, height: 20 })
+    place(s2, { left: 60, top: 0, width: 50, height: 20 })
+    place(b1, { left: 10, top: 20, width: 40, height: 20 })
+    place(b2, { left: 260, top: 20, width: 40, height: 20 })
+
+    const entries = [
+      ["t1", { kind: "text", selector: "#s1", exact: "Alpha", prefix: "", suffix: "" }],
+      ["t2", { kind: "text", selector: "#s2", exact: "Beta", prefix: "", suffix: "" }],
+      ["t3", { kind: "text", selector: "#para", exact: "Alpha", prefix: "", suffix: " Beta" }],
+      ["t4", { kind: "text", selector: "#para", exact: "Beta", prefix: "Alpha ", suffix: "" }],
+      ["b1", { kind: "element", selector: "#b1", x: 500, y: 500 }],
+      ["b2", { kind: "element", selector: "#b2", x: 500, y: 500 }],
+    ] as const
+
+    const gcs = vi.spyOn(window, "getComputedStyle")
+    const qsa = vi.spyOn(shadow, "querySelectorAll")
+    const pass1 = resolveAnchors(entries, shadow)
+    const ancestorStyleCalls = gcs.mock.calls.filter(([el]) => el === outer || el === host || el === wrap).length
+    expect(ancestorStyleCalls).toBe(3)
+    expect(qsa.mock.calls.filter(([sel]) => sel === "#para")).toHaveLength(1)
+    gcs.mockRestore()
+    qsa.mockRestore()
+
+    for (const [key, anchor] of entries) expect(pass1.get(key)).toEqual(resolveAnchor(anchor, shadow))
+    expect(resolved(pass1.get("b1")!).clipped).toBe(false)
+    expect(resolved(pass1.get("b2")!).clipped).toBe(true)
+
+    place(b2, { left: 50, top: 20, width: 40, height: 20 })
+    const pass2 = resolveAnchors(entries, shadow)
+    expect(resolved(pass2.get("b2")!).clipped).toBe(false)
+    expect(resolved(resolveAnchor(entries[5][1], shadow)).clipped).toBe(false)
+  })
+
   it.each([
     "<p>Go now.</p><p>Go now.</p>",
     "<p>Go now. Go now.</p><p>Go now.</p>",

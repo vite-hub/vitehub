@@ -750,10 +750,10 @@ export function createBlobMedia(context: BlobMediaContext): InternalBlobMedia {
         cursor = nextCursor
       }
 
-      const items = await Promise.all(objects.map(async (object) => {
+      const items = await mapWithLimit(objects, 16, async (object) => {
         const stored = await readRecord(object.pathname)
         return withUrl(stored && isFresh(stored, object) ? stored : objectRecord(object, stored))
-      }))
+      })
       const result: BlobMediaListResult = {
         cursor: nextCursor === cursor ? null : nextCursor,
         folders,

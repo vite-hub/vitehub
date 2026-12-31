@@ -88,6 +88,7 @@ const page = v.pipe(
 const cursor = v.strictObject({ id: v.pipe(v.string(), v.minLength(1), v.maxLength(100)), updatedAt: v.number() })
 const text = v.pipe(v.string(), v.maxLength(maximumCommentBodyLength))
 const id = v.pipe(v.string(), v.minLength(1), v.maxLength(100))
+const mentionNames = v.optional(v.record(id, v.string()))
 const mentions = v.optional(v.pipe(v.array(id), v.maxLength(maximumMentions)))
 const attachments = v.optional(v.pipe(v.array(v.pipe(v.string(), v.minLength(1), v.maxLength(500))), v.maxLength(maximumAttachments)))
 const metadata = v.optional(v.record(v.string(), v.union([v.string(), v.number(), v.boolean(), v.null()])))
@@ -256,9 +257,9 @@ const listInput = v.strictObject({
   subjectKind: v.optional(subjectKind),
 })
 const getInput = v.union([v.strictObject({ threadId: id }), v.strictObject({ n: v.pipe(v.number(), v.integer(), v.minValue(1)), scope: v.pipe(v.string(), v.minLength(1), v.maxLength(200)) })], "comments.get takes { threadId } or { n, scope }")
-const createInput = v.strictObject({ anchor, attachments, body: text, mentions, metadata, requestId: v.optional(requestIdSchema), revision: v.optional(revision), subject })
-const replyInput = v.strictObject({ attachments, body: text, mentions, requestId: v.optional(requestIdSchema), threadId: id })
-const editInput = v.strictObject({ body: text, mentions, messageId: id, threadId: id })
+const createInput = v.strictObject({ anchor, attachments, body: text, mentions, mentionNames, metadata, requestId: v.optional(requestIdSchema), revision: v.optional(revision), subject })
+const replyInput = v.strictObject({ attachments, body: text, mentions, mentionNames, requestId: v.optional(requestIdSchema), threadId: id })
+const editInput = v.strictObject({ body: text, mentions, mentionNames, messageId: id, threadId: id })
 const deleteInput = v.strictObject({ messageId: v.optional(id), threadId: id })
 const usersInput = v.strictObject({
   limit: v.optional(v.pipe(v.number(), v.integer(), v.minValue(1), v.maxValue(maximumSuggestions))),
@@ -383,6 +384,7 @@ export const commentActions = {
       body: input.body,
       author: author(who),
       ...(input.mentions ? { mentions: input.mentions } : {}),
+      ...(input.mentionNames ? { mentionNames: input.mentionNames } : {}),
       ...(input.attachments ? { attachments: input.attachments } : {}),
       ...(input.requestId === undefined ? {} : { requestId: input.requestId }),
       ...(who.actor ? { actor: who.actor } : {}),
@@ -396,7 +398,7 @@ export const commentActions = {
     const target = found.messages.find(entry => entry.id === input.messageId)
     if (!target) throw fail(commentsErrorDiagnostics.COMMENTS_R0003({ messageId: input.messageId }), 404)
     if (!who.user || who.user.guest === true || target.author.guest || target.author.id !== who.user.id) throw fail(commentsErrorDiagnostics.COMMENTS_R0004(), 403)
-    return editMessage(who.runtime, found, target.id, { body: input.body, ...(input.mentions ? { mentions: input.mentions } : {}) }, writeOptions(who))
+    return editMessage(who.runtime, found, target.id, input, writeOptions(who))
   },
 
   async delete(input: CommentDeleteInput, who: CommentsCaller): Promise<CommentThread | null> {
@@ -610,7 +612,7 @@ const reopen = defineOperation({
 })
 
 const users = defineOperation({
-  description: "Find people to mention by name or username. Needs at least two characters and the right to write. Use @username when one is set. Send the selected ids in mentions.",
+  description: "Find people to mention by name or username. Needs at least two characters and the right to write. Use the display name or username. Send the selected ids in mentions.",
   input: usersInput,
   kind: "read",
   mcp: { catalog: true },

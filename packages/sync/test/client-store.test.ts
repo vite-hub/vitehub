@@ -2,10 +2,11 @@ import { afterEach, describe, expect, it } from "vitest"
 
 import { accountOf } from "../src/canonical.ts"
 import { createMemoryStorage, storageLost } from "../src/client/storage.ts"
+import { createSyncStore } from "../src/client/store.ts"
 import { SyncError } from "../src/client/types.ts"
-import { syncLiveRoute } from "../src/protocol.ts"
+import { syncLiveRoute, syncRoute } from "../src/protocol.ts"
 import { createFakeSyncServer, scopeIdOf } from "./client-fake-server.ts"
-import { createHarness, until } from "./client-harness.ts"
+import { createFakeBrowser, createHarness, until } from "./client-harness.ts"
 
 import type { SyncValues } from "../src/protocol.ts"
 import type { SyncStorage } from "../src/client/storage.ts"
@@ -1887,5 +1888,150 @@ describe("startup scope and paged acknowledgments", () => {
     expect(row?.title).toBe(op === "delete" ? undefined : "Eggs")
     expect(observed.every(title => title === (op === "delete" ? undefined : "Eggs"))).toBe(true)
     expect(pulls(h).length).toBeGreaterThan(1)
+  })
+})
+
+describe("sparse view, bulk same-tick updates, and flush cache behavior", () => {
+  it("reads updated frozen rows via get/pending without breaking reference stability when confirmed", async () => {
+    const h = setup()
+    seed(h, Array.from({ length: 100 }, (_, i) => ({ id: `r${String(i).padStart(2, "0")}`, ownerId: "ada", title: `Row ${i}` })))
+    const { store } = h.open()
+    await store.refresh()
+    const writes = []
+    for (let i = 0; i < 20; i++) {
+      const id = `r${String(i).padStart(2, "0")}`
+      const row = store.get(id)!
+      expect(Object.isFrozen(row)).toBe(true)
+      writes.push(store.update(id, { title: `${row.title}!` }))
+      expect(store.pending(id)).toBe(true)
+      expect(store.get(id)?.title).toBe(`Row ${i}!`)
+    }
+    const optimisticRows = store.getState().rows
+    expect(optimisticRows.slice(0, 20).map(r => r.title)).toEqual(Array.from({ length: 20 }, (_, i) => `Row ${i}!`))
+    await Promise.all(writes)
+    expect(store.getState().rows).toBe(optimisticRows)
+    expect(store.pending("r00")).toBe(false)
+  })
+
+  it("merges repeated same-tick updates across many keys, stops merging across deletes and actions, and skips redundant base rebuilds on clean flush", async () => {
+    const h = setup()
+    seed(h, Array.from({ length: 20 }, (_, i) => ({ id: `r${i}`, ownerId: "ada", title: `Row ${i}`, done: false })))
+    const { store, browser } = h.open({
+      actions: {
+        archive() {},
+      },
+    })
+    await store.refresh()
+    h.server.offline = true
+    browser.emit("offline")
+
+    store.update("r0", { title: "v1" })
+    store.update("r1", { title: "r1-v1" })
+    store.update("r0", { done: true })
+    store.delete("r2")
+    store.update("r2", { title: "after-delete" })
+    store.update("r3", { title: "before-action" })
+    store.actions.archive({})
+    store.update("r3", { done: true })
+
+    const beforeFlushState = store.getState()
+    expect(store.get("r0")).toMatchObject({ title: "v1", done: true })
+    expect(store.get("r1")).toMatchObject({ title: "r1-v1" })
+    expect(store.get("r2")).toBeUndefined()
+    expect(store.get("r3")).toMatchObject({ title: "before-action", done: true })
+    let afterFlushState: ReturnType<typeof store.getState> | undefined
+    const stop = store.subscribe(() => {
+      afterFlushState ??= store.getState()
+    })
+    await until(() => afterFlushState !== undefined)
+    stop()
+    expect(afterFlushState).toBe(beforeFlushState)
+    expect(store.getState().rows).toBe(beforeFlushState.rows)
+    expect(beforeFlushState.queued).toBe(7)
+    store.destroy()
+  })
+
+  it("invalidates base on flush when an optimistic action reads another store on the page", async () => {
+    const page: SyncPage = { stores: new Set(), version: 0 }
+    const todos = setup()
+    const comments = createFakeSyncServer("comments")
+    comments.live = false
+    comments.write({ id: "c1", ownerId: "ada", todoId: "t1", body: "Initial" })
+    todos.server.write({ id: "t1", ownerId: "ada", title: "Original" })
+    todos.server.actions.copy = () => ({})
+
+    let runs = 0
+    const todoStore = createSyncStore<Todo>("todos", {
+      url: syncRoute("todos"),
+      fetch: todos.server.fetch,
+      storage: createMemoryStorage(),
+      environment: createFakeBrowser(),
+      interval: false,
+      page,
+      actions: {
+        copy(local) {
+          runs++
+          const comment = local.sync("comments").get("c1")
+          if (comment) local.update("t1", { title: String(comment.body) })
+        },
+      },
+    })
+    const commentStore = createSyncStore<{ id: string, ownerId: string, todoId: string, body: string }>("comments", {
+      url: syncRoute("comments"),
+      fetch: comments.fetch,
+      storage: createMemoryStorage(),
+      environment: createFakeBrowser(),
+      interval: false,
+      page,
+    })
+
+    await Promise.all([todoStore.refresh(), commentStore.refresh()])
+    todos.server.offline = true
+    comments.offline = true
+    todoStore.actions.copy({})
+    expect(todoStore.get("t1")?.title).toBe("Initial")
+    const runsBeforeFlush = runs
+    await new Promise(resolve => setTimeout(resolve, 10))
+    commentStore.update("c1", { body: "Updated" })
+    expect(todoStore.get("t1")?.title).toBe("Updated")
+    expect(runs).toBeGreaterThan(runsBeforeFlush)
+    todoStore.destroy()
+    commentStore.destroy()
+  })
+
+  it("re-keys an unkeyed insert during flush once meta arrives", async () => {
+    const storage = createMemoryStorage()
+    const browser = createFakeBrowser()
+    const rows = new Map<string, { slug: string, ownerId: string, title: string }>()
+    let cursor = 0
+    let releasePull!: () => void
+    const pullGate = new Promise<void>(resolve => { releasePull = resolve })
+    const pullMeta = { key: "slug", scope: { id: "scope:ada", values: { ownerId: "ada" } }, account: "ada", version: "v1", defaults: {} }
+    const gatedFetch: typeof fetch = async (_input, init) => {
+      if ((init?.method ?? "GET") === "GET") {
+        if (!cursor) await pullGate
+        return Response.json({ ...pullMeta, cursor: ++cursor, reset: true, rows: [...rows.values()], deleted: [], more: false })
+      }
+      const body = JSON.parse(String(init?.body)) as { mutations: { id: string, op: string, value: { slug: string, title: string } }[] }
+      const results = body.mutations.map((mutation) => {
+        rows.set(mutation.value.slug, { slug: mutation.value.slug, ownerId: "ada", title: mutation.value.title })
+        return { id: mutation.id, status: "applied" }
+      })
+      return Response.json({ results, pull: { ...pullMeta, cursor: ++cursor, reset: false, rows: [...rows.values()], deleted: [], more: false } })
+    }
+    const store = createSyncStore<{ slug: string, ownerId: string, title: string }>("pages", {
+      url: syncRoute("pages"),
+      fetch: gatedFetch,
+      storage,
+      environment: browser,
+      interval: false,
+    })
+    const write = store.insert({ slug: "about", title: "About" })
+    expect(store.get(write.key)).toMatchObject({ slug: "about", title: "About" })
+    releasePull()
+    await write
+    expect(write.key).toBe("about")
+    expect(store.get("about")).toMatchObject({ slug: "about", title: "About" })
+    store.destroy()
   })
 })

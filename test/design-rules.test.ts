@@ -336,6 +336,14 @@ function scanSpacing(file: string, text: string): Finding[] {
   return findings
 }
 
+function scanIcons(file: string, source: string): Finding[] {
+  const patterns = [
+    /\brotate-cw\b|\bRotateCw\b|\blucide[-:]settings-2\b|\bSettings2\b|↗/g,
+    /\btarget(?:=|:\s*)["']_blank["'](?:(?!<\/(?:a|Button|NuxtLink)>|[{}]\s*,|\n\s*\}).)*?(?:arrow-up-right|ArrowUpRight)/gs,
+  ]
+  return patterns.flatMap(pattern => [...source.matchAll(pattern)].map(match => ({ file, line: source.slice(0, match.index + match[0].length).split("\n").length, rule: "icon", text: match[0].split("\n").at(-1)!.trim() })))
+}
+
 function scanBoxes(scanFile: (file: string, text: string) => Finding[], exempt: string[] = []): Finding[] {
   const files = new Set(boxSurfaces.flatMap((surface) => {
     const root = join(repoRoot, surface)
@@ -344,6 +352,27 @@ function scanBoxes(scanFile: (file: string, text: string) => Finding[], exempt: 
   return [...files].sort()
     .filter(path => !path.endsWith(".test.ts") && ![...allowed, ...exempt].some(prefix => path.startsWith(prefix)))
     .flatMap(path => scanFile(path, readFileSync(join(repoRoot, path), "utf8")))
+}
+
+const drawingsAndDataLines = [
+  "docs/app/components/landing/",
+  "docs/app/pages/cms.vue",
+  "packages/docs/src/navigation.ts",
+  "packages/ui/registry/line-chart/",
+  "packages/ui/src/motion/",
+  "playground/illustrations/",
+  "packages/vite-hub/src/console/runtime/components/console-database.vue",
+]
+
+function scanIconStrokes(file: string, text: string): Finding[] {
+  const source = cssWithoutComments(file, withoutComments(file, text))
+  return [...source.matchAll(/(?<![\w[-])(?:stroke-width|strokeWidth)\\?["']?\s*[:=]\s*\{?\\?["']?(\d*\.?\d+)/g)]
+    .filter((match) => {
+      const stroke = Number(match[1])
+      const checkbox = stroke === 3 && source.slice(Math.max(0, match.index - 700), match.index).includes("checkbox")
+      return stroke !== 1.5 && stroke <= 3 && !checkbox
+    })
+    .map(match => ({ file, line: source.slice(0, match.index).split("\n").length, rule: "icon stroke", text: match[0] }))
 }
 
 describe("design rules", () => {
@@ -404,6 +433,34 @@ describe("design rules", () => {
       ".a { border-top: 1px solid color-mix(in oklab, var(--vh-border) 60%, transparent) }",
       ".b { border: 1px solid color-mix(in oklab, var(--vh-error) 28%, var(--vh-border)) }",
     ].join("\n")).map(finding => finding.line)).toEqual([1])
+  })
+
+  it("uses one icon for one action", () => {
+    const found = [...scanBoxes(scanIcons), ...walkFiles(join(repoRoot, "docs/app/examples"), { ignoreDirs }).flatMap(file => scanIcons(relative(repoRoot, file), readFileSync(file, "utf8")))].map(finding => `${finding.file}:${finding.line} ${finding.text}`)
+    expect(found, `See the icon table in docs/design/components.md.\n${found.join("\n")}`).toEqual([])
+  })
+
+  it("finds a second icon for the same action", () => {
+    const flagged = [
+      `<Icon name="i-lucide-rotate-cw" />`,
+      `icon: "i-lucide-settings-2"`,
+      `<a href="/x" target="_blank">\n  Docs <Icon name="i-lucide-arrow-up-right" />\n</a>`,
+      `{ to: url, target: "_blank", trailingIcon: "i-lucide-arrow-up-right" }`,
+    ]
+    for (const source of flagged) expect(scanIcons("a.vue", source), source).toHaveLength(1)
+    expect(scanIcons("a.vue", `<a target="_blank">Docs</a><RouterLink to="/x"><Icon name="i-lucide-arrow-up-right" /></RouterLink>`)).toEqual([])
+  })
+
+  it("draws every icon with a 1.5px stroke", () => {
+    const found = scanBoxes(scanIconStrokes, drawingsAndDataLines).map(finding => `${finding.file}:${finding.line} ${finding.text}`)
+    expect(found, `Leave the stroke to the design system, or use 1.5. See docs/design/components.md#icons.\n${found.join("\n")}`).toEqual([])
+  })
+
+  it("finds icons with another stroke", () => {
+    const flagged = ["svg { stroke-width: 1.75; }", '<Icon stroke-width="2" />', "<Icon strokeWidth={1.75} />", 'h("path", { "stroke-width": "2" })', '"<g stroke-width=\\"2\\">"']
+    for (const source of flagged) expect(scanIconStrokes("a.ts", source), source).toHaveLength(1)
+    expect(scanIconStrokes("a.ts", 'svg { stroke-width: 1.5; } h("path", { "stroke-width": 1.5 })')).toEqual([])
+    expect(scanIconStrokes("a.css", '[data-slot="checkbox-indicator"] > svg { stroke-width: 3; } .other svg { width: 1rem; } .dot { stroke-width: 5; }')).toEqual([])
   })
 
   it("uses only the spaces of the design system", () => {

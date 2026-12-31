@@ -84,21 +84,7 @@ Gmail accepts only the 102 colors of its [label palette](https://developers.goog
 
 Colors are not case-sensitive. A label without `color` keeps its Gmail color.
 
-To hide unmanaged labels from the Gmail sidebar, set `hideUnmanagedLabels: true`:
-
-```ts
-import { gmail } from 'vite-hub/channels/adapters'
-
-gmail({
-  hideUnmanagedLabels: true,
-  labels: {
-    'GitHub/Bots': { color: { textColor: '#000000', backgroundColor: '#cccccc' } },
-    'Work': { color: { textColor: '#000000', backgroundColor: '#fad165' } },
-  },
-})
-```
-
-`channels sync` then sets `labelListVisibility: labelHide` on each undeclared user label. Labels stay on their messages and in search. Parents of declared nested labels (`GitHub` for `GitHub/Bots`) and system labels such as `INBOX` do not change. To show a hidden label again, declare it or show it in Gmail.
+To hide unmanaged labels from the Gmail sidebar, set `hideUnmanagedLabels: true` in `gmail()`. `channels sync` then sets `labelListVisibility: labelHide` on each undeclared user label. Labels stay on their messages and in search. Parents of declared nested labels (`GitHub` for `GitHub/Bots`) and system labels such as `INBOX` do not change. To show a hidden label again, declare it or show it in Gmail.
 
 ## Message data and methods
 
@@ -192,24 +178,11 @@ The push route returns HTTP 503 until `pubsubAudience`, `pubsubServiceAccount`, 
 
 Access tokens stay in process memory, never in the State Adapter (where the Channel keeps its state).
 
-To call Gmail through another credential owner, pass a `client` function. It receives `{ method, path, query, body }`, with `path` relative to `https://gmail.googleapis.com/gmail/v1/users/me/`, and returns the JSON response body. Query values have Gmail API types: repeated parameters such as `historyTypes` or `labelIds` are arrays, and flags such as `includeSpamTrash` are booleans. For an HTTP error, it throws an error with a numeric `status`.
-
-```ts fragment
-gmail({
-  client: request => broker.call('gmail', request),
-})
-```
+To call Gmail through another credential owner, pass a `client` function (`gmail({ client: request => broker.call('gmail', request) })`). It receives `{ method, path, query, body }`, with `path` relative to `https://gmail.googleapis.com/gmail/v1/users/me/`, and returns the JSON response body. Query values have Gmail API types: repeated parameters such as `historyTypes` or `labelIds` are arrays, and flags such as `includeSpamTrash` are booleans. For an HTTP error, it throws an error with a numeric `status`.
 
 ### Call Gmail through a Connection
 
-To keep the Google grant in a [Connection](/docs/connections/get-started) instead of a refresh token in Server Env, pass the Connection name. The Channel then needs no `clientId`, `clientSecret`, or `refreshToken`. Push still needs the `pubsub*` settings.
-
-```ts [server/lib/inbox.ts] fragment
-export const inbox = gmail({
-  connection: 'google',
-  labels: { /* ... */ },
-})
-```
+To keep the Google grant in a [Connection](/docs/connections/get-started) instead of a refresh token in Server Env, pass the Connection name with `gmail({ connection: 'google', labels })`. The Channel then needs no `clientId`, `clientSecret`, or `refreshToken`. Push still needs the `pubsub*` settings.
 
 ```ts [server/connections/google.ts] fragment
 import { useServerEnv } from 'vite-hub/env'
@@ -333,21 +306,11 @@ Only the Inbox of one mailbox is watched. Mail that a Gmail filter moves past th
 
 ## Failed messages
 
-A failed message does not block later mail. When a message keeps failing (Gmail cannot return it, its body fetch times out, or its Invocation cannot start), the Channel retries it on the next `maxAttempts` syncs (default 5). Then it records the message as skipped in State and lets the cursor move on.
-
-```ts
-import { gmail } from 'vite-hub/channels/adapters'
-
-gmail({ maxAttempts: 3 })
-```
+A failed message does not block later mail. When a message keeps failing (Gmail cannot return it, its body fetch times out, or its Invocation cannot start), the Channel retries it on the next `maxAttempts` syncs (default 5, configured with `gmail({ maxAttempts: 3 })`). Then it records the message as skipped in State and lets the cursor move on.
 
 During retries, the sync stops at a failed fetch, and the cursor stays at a failed Invocation. OAuth token refresh failures and HTTP 401, 403, and 429 errors are account problems, not message attempts. A failed Invocation is normally terminal: the next sync does not rerun it, and the Console shows it. If a Connection error fails an inline Invocation, the next sync retries that Invocation, including its Driver and hooks, without charging a message attempt.
 
-`vitehub channels status` shows sync health and messages:
-
-```sh
-pnpm vitehub channels status labeller gmail --url https://mail.example.com
-```
+Run `pnpm vitehub channels status labeller gmail --url https://mail.example.com` to inspect sync health and messages:
 
 | Field | Value |
 | --- | --- |
@@ -374,13 +337,7 @@ export default defineEventHandler(async () => {
 
 It returns `undefined` when no Agent of the app uses the Channel. When more than one Agent uses it, pass `{ agent: 'labeller' }`. Like `pollGmailChannel()`, it reads the State of the webhook route, and outside a host request it takes `runtime` for Server Env and Cloudflare bindings.
 
-To retry a skipped message, replay it. It leaves `skipped` when its Invocation starts:
-
-```sh
-pnpm vitehub channels replay --agent labeller --channel gmail --ids 18f2c0a1b2c3d4e5 --url https://mail.example.com
-```
-
-Repeat `--ids` for several messages. Add `--force` if the last attempt left a failed Invocation.
+To retry a skipped message, [replay it](#replay-past-mail) with `--ids <id>` (repeatable) and add `--force` if the last attempt left a failed Invocation. It leaves `skipped` when its Invocation starts.
 
 ## Replay past mail
 

@@ -1,4 +1,5 @@
 import { installHubEventEmitter } from "@vite-hub/runtime/internal/hub-events"
+import { SQLiteDialect } from "drizzle-orm/sqlite-core"
 import { afterEach, expect, it, vi } from "vitest"
 
 import { appendAuthEvent, createDatabaseAuthEventStore } from "../src/events.ts"
@@ -19,7 +20,13 @@ it("saves auth.event with the type and user id only, after the store recorded it
 
 function transactionStore() {
   const { db, sqlite } = managedEventDatabase()
-  const tx = { execute: db.all }
+  const dialect = new SQLiteDialect()
+  const tx = {
+    execute(query: Parameters<typeof db.all>[0]) {
+      if (dialect.sqlToQuery(query).sql.startsWith("DO $$")) return []
+      return db.all(query)
+    },
+  }
   const database = {
     ...tx,
     batch() { throw new Error("Postgres stages events in a transaction") },

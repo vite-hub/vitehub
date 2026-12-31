@@ -557,7 +557,7 @@ export default {
     expect(stdout.match(/^ {2}\S+/gm)).toEqual(["  diff", "  push", "  pull"])
   })
 
-  it.each([{ args: [] }, { args: ["--help"] }, { args: ["-h"] }, { args: ["env", "--help"] }, { args: ["kv", "--help"] }, { args: ["inspect", "-h"] }])("prints help and exits 0 when vite is not installed ($args)", async ({ args }) => {
+  it.each([{ args: [] }, { args: ["--help"] }, { args: ["-h"] }, { args: ["env", "--help"] }, { args: ["kv", "--help"] }, { args: ["blob", "-h"] }])("prints help and exits 0 when vite is not installed ($args)", async ({ args }) => {
     const { loadConfig } = missingVite()
 
     const { exitCode, stderr, stdout } = await runCli({ args, cwd: "/empty", loadConfig })

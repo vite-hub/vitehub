@@ -4,6 +4,7 @@ import { join } from "node:path"
 import { describe, expect, it } from "vitest"
 
 import { codemods, formatMigrationReport, runCodemod, runMigration } from "../src/index.ts"
+import { checkEditPath } from "../src/runner.ts"
 import { scratchFolder } from "../src/migrate.ts"
 import { nuxtSafeRuntimeConfig } from "../src/nuxt-safe-runtime-config/index.ts"
 import { cli } from "./support/codemod.ts"
@@ -180,6 +181,23 @@ describe("migrate", () => {
     expect(await readText(directory, "nuxt.config.ts")).toBe(config)
     expect(migration.steps[0]?.error).toContain("symbolic link")
     expect(migration.edits).toEqual([])
+  })
+
+  it("rejects symlinked leaf files and nested symlinked directories even with a warm checkedDirs cache", async () => {
+    const target = await app("checked-dirs-target", { "secret.ts": "export const a = 1\n", "nested.ts": "export const b = 2\n" })
+    const directory = await app("checked-dirs-app", { "server/api/ok.ts": "export const ok = true\n" })
+    await symlink(join(target, "secret.ts"), join(directory, "server/api/linked.ts"))
+    await symlink(target, join(directory, "server/linked-dir"), "dir")
+
+    const checkedDirs = new Set<string>()
+    await expect(checkEditPath(directory, "server/api/ok.ts", checkedDirs)).resolves.toBeUndefined()
+    expect(checkedDirs.has(join(directory, "server"))).toBe(true)
+    expect(checkedDirs.has(join(directory, "server/api"))).toBe(true)
+    expect(checkedDirs.has(join(directory, "server/api/ok.ts"))).toBe(false)
+
+    await expect(checkEditPath(directory, "server/api/linked.ts", checkedDirs)).rejects.toThrow("symbolic link")
+    await expect(checkEditPath(directory, "server/linked-dir/nested.ts", checkedDirs)).rejects.toThrow("symbolic link")
+    expect(checkedDirs.has(join(directory, "server/linked-dir"))).toBe(false)
   })
 
   it("reports an app without supported modules and changes nothing", async () => {

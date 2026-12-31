@@ -223,6 +223,7 @@ export function createProcessWakeDriver(options: ProcessWakeDriverOptions, conte
   async function catchUp(entries: readonly ProcessScheduleEntry[]): Promise<void> {
     if ((!context.latestScheduledAt && !context.latestScheduledAtBatch) || catchUpMs <= 0 || entries.length === 0) return
     const currentMinute = floorUTCMinute(now())
+    if (Math.ceil((currentMinute - catchUpMs) / minuteMs) * minuteMs >= currentMinute) return
     const latestTimes = await resolveLatestScheduledAt(entries)
     const due: ProcessScheduleWake[] = []
     for (let index = 0; index < entries.length; index++) {

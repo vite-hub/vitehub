@@ -2,6 +2,7 @@ import { chmod, mkdtemp, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { delimiter, join } from "node:path"
 
+import { glob } from "@vite-hub/source"
 import { readSourceOrigin } from "@vite-hub/internal/object"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
@@ -1213,6 +1214,25 @@ describe("Workspace Source Resolution", () => {
 
     await expect(workspace.fs.readFile("docs/public.md")).resolves.toBe("public.md\n")
     await expect(workspace.fs.readFile("docs/private.md")).rejects.toThrow("Workspace file does not exist")
+  })
+
+  it("reads only selected glob keys when materializing a scoped overlay", async () => {
+    const getItem = vi.fn(async (key: string) => ({ key, content: key, metadata: { digest: key } }))
+    const definition: WorkspaceDefinition = {
+      name: "scoped-glob",
+      sources: { docs: {
+        ...glob("*.md"),
+        materialize: "startup",
+        async prepare() {},
+        async getKeys() { return ["public.md", "private.md"] },
+        async getMeta(key: string) { return { digest: key } },
+        getItem,
+      } },
+      store: { driver: "memory" },
+    }
+    const { workspace } = await resolveOverlay(facade(createWorkspace({ ...definition, sources: {} })), definition, scope("public", ["docs/public.md"]))
+    await workspace.fs.materializeSources?.({ path: "" })
+    expect(getItem.mock.calls.map(([key]) => key)).toEqual(["public.md"])
   })
 
   it("does not serve root startup snapshots outside the selected scope", async () => {

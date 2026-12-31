@@ -362,8 +362,7 @@ function onLiveReset(reset: ConsoleLiveReset): void {
     return;
   }
   if (Date.now() < ownResetUntil || reset.reason !== "source-changed") return;
-  const what = single.value ? "page" : noun.value.toLowerCase();
-  toast.show({ title: `This ${what} was updated` });
+  toast.show({ title: `This ${noun.value.toLowerCase()} was updated` });
 }
 
 const clipboard = useCopy();
@@ -836,7 +835,7 @@ function onRemoteDigest(digest: string | null): void {
   void load().then(() => {
     if (base.value?.digest === before) return;
     notifyChanged();
-    if (viewing && !dirty.value) toast.show({ title: `This ${single.value ? "page" : noun.value.toLowerCase()} was updated` });
+    if (viewing && !dirty.value) toast.show({ title: `This ${noun.value.toLowerCase()} was updated` });
   });
 }
 
@@ -1724,6 +1723,7 @@ async function openPreviewTab(): Promise<void> {
     openingPreview.value = false;
   }
 }
+const showHeaderBack = useMediaQuery("(min-width: 40rem)");
 const desktop = useMediaQuery("(min-width: 1024px)");
 const { workbench, panelOpen, activeSurface, pillSurfaces, workbenchSurfaces, userClosedPanel, onPanelOpenChange, onPillSurface } = useDocumentPanel(() => ({
   live: Boolean(!creating.value && previewUrl.value && base.value),
@@ -2011,7 +2011,7 @@ const menuItems = computed(() => [[
           <template #description>
             <p>Your edits stay in this tab. Nobody sees them, and nothing saves until you apply them.</p>
             <p v-if="sharedGone" class="mt-1">
-              The shared draft was deleted after your local edits started. They are still here. Copy them, apply them to create the {{ single ? "page" : noun.toLowerCase() }} again after a comparison, or discard them.
+              The shared draft was deleted after your local edits started. They are still here. Copy them, apply them to create the {{ noun.toLowerCase() }} again after a comparison, or discard them.
             </p>
             <p v-if="localLeaseHolder" class="mt-1">{{ localLeaseHolder }} Apply when they stop.</p>
             <p v-if="sharedMoved" class="mt-1">Someone saved the shared draft after your local edits started. Apply compares them before it saves.</p>
@@ -2065,14 +2065,14 @@ const menuItems = computed(() => [[
           :mode="mode"
           :class="{ '*:data-[slot=document-header]:mb-0 *:data-[slot=document-header]:border-b-0 *:data-[slot=document-header]:pb-1': mode === 'rich' && seoPanel }"
         >
-          <template v-if="back || localeOptions.length || schedule" #eyebrow>
+          <template v-if="(back && showHeaderBack) || localeOptions.length || schedule" #eyebrow>
             <RouterLink
-              v-if="back"
+              v-if="back && showHeaderBack"
               :to="back.to"
-              class="inline-flex items-center gap-1.5 rounded-md text-xs text-muted transition-colors hover:text-highlighted"
+              class="inline-flex min-w-0 items-center gap-1.5 rounded-md text-xs text-muted transition-colors hover:text-highlighted"
             >
-              <Icon name="i-lucide-arrow-left" class="size-3.5" aria-hidden="true" />
-              <span>{{ back.label }}</span>
+              <Icon name="i-lucide-arrow-left" class="size-3.5 shrink-0" aria-hidden="true" />
+              <span class="wrap-anywhere">{{ back.label }}</span>
             </RouterLink>
             <nav v-if="localeOptions.length" class="flex shrink-0 items-center rounded-md p-0.5 ring-1 ring-default ring-inset" aria-label="Locales">
               <ConsoleTooltip v-for="option in localeOptions" :key="option.locale" :text="option.hint">
@@ -2601,7 +2601,7 @@ const menuItems = computed(() => [[
 
   <ConsoleDialog
     :open="siteConflictOpen"
-    title="This page also changed on the site"
+    :title="`This ${noun.toLowerCase()} also changed on the site`"
     description="It changed on the site after your draft started from it, for example with a Git commit. Publishing your draft would erase that change, so nothing was published. Compare them and choose what to keep."
     :ui="{ content: 'sm:max-w-3xl' }"
     @update:open="(open) => { if (!open) siteConflictOpen = false }"
@@ -2637,7 +2637,7 @@ const menuItems = computed(() => [[
 
   <ConsoleDialog
     :open="leaseDialogOpen"
-    :title="holderLive ? holderName : holderName === 'You' ? 'You\'re editing this in another tab' : `${holderName} is editing this page`"
+    :title="holderLive ? holderName : holderName === 'You' ? 'You\'re editing this in another tab' : `${holderName} is editing this ${noun.toLowerCase()}`"
     :description="holderLive
       ? (liveDefinition ? 'Join to edit together. Everyone\'s edits save to the draft.' : 'Open it read-only until the live session ends.')
       : holderName === 'You' ? 'Open it read-only here, or take over from the other tab. Everything you saved stays in history.' : `Open it read-only, or take over. Everything ${holderName} saved stays in history.`"

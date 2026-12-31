@@ -11,6 +11,7 @@ import {
   type PropType,
   proxyRefs,
   ref,
+  shallowRef,
   type SlotsType,
   useId,
   watch,
@@ -25,7 +26,9 @@ import {
 } from "../internal/comment-composer-core.ts";
 import type { CommentComposerFrame, CommentComposerSize, CommentComposerSlots } from "../../registry/comments/index.ts";
 import { displayName, toPerson } from "../../registry/comments/person.ts";
+import { mentionName } from "../internal/comment-mentions.ts";
 import { injectComments } from "../internal/comments-context.ts";
+import { CommentImageEditor } from "../internal/comment-image-editor.ts";
 import { CommentImageStack, type CommentStackImage } from "../internal/comment-image-stack.ts";
 import { useViteHubUIIcons } from "../internal/config-base.ts";
 import { Attachment, AttachmentAction, AttachmentActions, AttachmentContent, AttachmentGroup, AttachmentMedia, AttachmentTitle } from "./attachment.ts";
@@ -47,6 +50,8 @@ export const CommentComposer = defineComponent({
   name: "CommentComposer",
   props: {
     modelValue: { default: "", type: String },
+    /** The labels saved with the message at the start of an edit. */
+    initialMentionNames: { type: Object as PropType<Record<string, string>> },
     /** The ids of the people mentioned so far. */
     mentions: { default: () => [], type: Array as PropType<string[]> },
     /** The attached files. Use `v-model:files` to clear them after a send. Without it the composer keeps its own list. */
@@ -64,6 +69,11 @@ export const CommentComposer = defineComponent({
     /** Open an attached picture in the parent's viewer. */
     // SAFETY: Vue checks the function and the image stack supplies the thumbnail and file name.
     previewImage: { type: Function as PropType<(image: HTMLImageElement, name: string) => void> },
+    /**
+     * A click on an attached picture opens it in an overlay where the person can draw on it and write the comment. Off,
+     * or with `previewImage`, a click opens the picture in the viewer instead and each picture keeps its Remove button.
+     */
+    editImages: { default: false, type: Boolean },
     /** Leave Escape to the parent after the mention menu closes. */
     bubbleEscape: Boolean,
     /** A send is running. The box keeps its text and cannot send again. */
@@ -108,7 +118,7 @@ export const CommentComposer = defineComponent({
   setup(props, { emit, expose, slots }) {
     const comments = injectComments();
     const root = ref<HTMLElement | null>(null);
-    const picked = new Map<string, string>();
+    const picked = new Map(Object.entries(props.initialMentionNames ?? {}));
     const menuId = useId();
     const view = proxyRefs({
       dragging: ref(false),
@@ -122,16 +132,14 @@ export const CommentComposer = defineComponent({
     });
 
     const knownPeople = computed(() => [...props.people, ...(comments?.people.value ?? [])]);
-    const nameOf = (id: string): string | undefined => {
-      const person = knownPeople.value.find((entry) => entry.id === id);
-      return picked.get(id) ?? (person ? person.username ?? displayName(person) : undefined);
-    };
     const search = (): ((query: string) => Promise<CommentUser[]>) | undefined => {
       if (props.users) return props.users;
       if (comments) return comments.users;
       return props.people.length > 0 ? async () => props.people : undefined;
     };
     const self = () => props.user?.id ?? comments?.user.value?.id;
+
+    const editing = shallowRef<{ file: File, index: number }>();
 
     const composer = createCommentComposerCore({
       accept: () => props.accept,
@@ -141,11 +149,11 @@ export const CommentComposer = defineComponent({
       busy: () => props.busy,
       cancel: () => emit("cancel"),
       files: () => props.files,
-      guard: () => props.guard,
+      guard: () => props.guard && !edited.value,
       layout: () => props.layout,
       mentions: () => props.mentions,
       menuId,
-      nameOf,
+      personOf: (id) => knownPeople.value.find((person) => person.id === id),
       participants: () => props.participants,
       picked,
       root: () => root.value,
@@ -159,6 +167,11 @@ export const CommentComposer = defineComponent({
       value: () => props.modelValue,
       variant: () => props.variant,
       view,
+    });
+    const editorOn = computed(() => props.editImages && !props.previewImage && composer.attachmentsOn());
+    const edited = computed(() => (editorOn.value && editing.value && composer.files()[editing.value.index] === editing.value.file ? editing.value : undefined));
+    watch(edited, (current) => {
+      if (!current) editing.value = undefined;
     });
     const fileParts = computed(() => composer.files().map(composer.partOf));
     watch([() => props.modelValue, composer.files], composer.sync.content);
@@ -188,7 +201,9 @@ export const CommentComposer = defineComponent({
       return [
         h(CommentImageStack, {
           disabled: props.busy,
+          editable: editorOn.value,
           images,
+          onEdit: (key: string) => openEditor(indices.get(key)),
           onRemove: (key: string) => {
             const index = indices.get(key);
             if (index !== undefined) remove(index);
@@ -212,6 +227,47 @@ export const CommentComposer = defineComponent({
       ];
     };
 
+    const ownEvent = <E extends Event>(handler: (event: E) => void) => (event: E) => {
+      if (!edited.value) handler(event);
+    };
+    function openEditor(index: number | undefined) {
+      const file = index === undefined ? undefined : composer.files()[index];
+      if (index !== undefined && file && !props.busy) editing.value = { file, index };
+    }
+    function closeEditor(next?: File) {
+      const current = edited.value;
+      editing.value = undefined;
+      if (!current) return;
+      const files = [...composer.files()];
+      if (next) {
+        files[current.index] = next;
+        composer.setFiles(files);
+      }
+      return { index: current.index, files };
+    }
+    async function leaveEditor(next?: File) {
+      const current = closeEditor(next);
+      if (!current) return;
+      await nextTick();
+      const position = composer.files().slice(0, current.index).filter((file) => file.type.startsWith("image/")).length;
+      const card = root.value?.querySelectorAll<HTMLElement>("[data-slot=comment-image-stack-card] > button")[position];
+      const stack = root.value?.querySelector<HTMLElement>("[data-slot=comment-image-stack-toggle]");
+      (card && !card.closest("[inert]") ? card : stack)?.focus({ preventScroll: true });
+    }
+    async function sendFromEditor(next?: File) {
+      const current = closeEditor(next);
+      if (!current) return;
+      composer.submit({ text: props.modelValue.trim() }, current.files);
+      await nextTick();
+      composer.focus({ preventScroll: true });
+    }
+    async function removeFromEditor() {
+      const current = closeEditor();
+      if (current) removeFile(current.index);
+      await nextTick();
+      composer.focus({ preventScroll: true });
+    }
+
     const field = () => h(PromptInputTextarea, { maxlength: props.maxlength });
     const attach = () => composer.attachmentsOn()
       ? h(PromptInputAttach, { disabled: props.busy, label: props.attachLabel, variant: props.layout === "row" ? "ghost" : "outline" }, () => h(ViteHubIcon, { name: icons.value.plus }))
@@ -231,13 +287,13 @@ export const CommentComposer = defineComponent({
           "data-size": props.size,
           "data-slot": "comment-composer",
           "data-variant": props.variant,
-          onKeydownCapture: composer.on.keydownCapture,
-          onKeyupCapture: composer.on.select,
-          onClickCapture: composer.on.select,
-          onSelectCapture: composer.on.select,
-          onInputCapture: composer.on.inputCapture,
-          onPasteCapture: composer.on.pasteCapture,
-          onPaste: composer.on.paste,
+          onKeydownCapture: ownEvent(composer.on.keydownCapture),
+          onKeyupCapture: ownEvent(composer.on.select),
+          onClickCapture: ownEvent(composer.on.select),
+          onSelectCapture: ownEvent(composer.on.select),
+          onInputCapture: ownEvent(composer.on.inputCapture),
+          onPasteCapture: ownEvent(composer.on.pasteCapture),
+          onPaste: ownEvent(composer.on.paste),
           onDragover: composer.on.dragover,
           onDragleave: composer.on.dragleave,
           onDrop: composer.on.drop,
@@ -276,7 +332,7 @@ export const CommentComposer = defineComponent({
             view.menu && view.menu.items.length === 0
               ? h(
                   "div",
-                  { "data-slot": "comment-composer-mentions", "data-state": view.menu.failed ? "error" : "empty", role: "status" },
+                  { "data-slot": "comment-composer-mentions", "data-state": view.menu.failed ? "error" : "empty", popover: "manual", role: "status" },
                   [
                     h("p", { "data-slot": "comment-composer-mention-empty" },
                       slots["mention-empty"]?.({ failed: view.menu.failed, query: view.menu.query })
@@ -288,7 +344,7 @@ export const CommentComposer = defineComponent({
               : view.menu
               ? h(
                   "ul",
-                  { "aria-label": "People", "data-slot": "comment-composer-mentions", id: `${menuId}-list`, role: "listbox" },
+                  { "aria-label": "People", "data-slot": "comment-composer-mentions", id: `${menuId}-list`, popover: "manual", role: "listbox" },
                   view.menu.items.map((person, index) => {
                     const active = index === view.menu?.index;
                     return h(
@@ -308,7 +364,7 @@ export const CommentComposer = defineComponent({
                         h(AvatarStack, { "aria-hidden": "true", people: [toPerson(person)], size: "sm" }),
                         h("span", { "data-slot": "comment-composer-mention-label" }, [
                           h("span", { "data-slot": "comment-composer-mention-name" }, displayName(person)),
-                          person.username ? h("span", { "data-slot": "comment-composer-mention-username" }, `@${person.username}`) : null,
+                          mentionName(person, view.menu?.items ?? []) !== displayName(person) ? h("span", { "data-slot": "comment-composer-mention-username" }, `@${person.username}`) : null,
                         ]),
                         person.kind === "agent" ? h("span", { "data-slot": "comment-composer-mention-kind" }, "Agent") : null,
                       ],
@@ -319,6 +375,23 @@ export const CommentComposer = defineComponent({
             (props.error ?? view.hint) ? h("p", { "data-slot": "comment-composer-error", role: "alert" }, props.error ?? view.hint) : null,
             h("p", { "aria-live": "polite", "data-slot": "comment-composer-status" }, view.escaped ? "Press Esc again to discard." : ""),
           ]),
+          editorOn.value
+            ? h(CommentImageEditor, {
+                accept: props.accept,
+                busy: props.busy,
+                canSend: (props.allowEmpty ?? props.variant === "reply") || props.modelValue.trim().length > 0,
+                image: edited.value ? { file: edited.value.file, url: composer.partOf(edited.value.file).url } : undefined,
+                maxlength: props.maxlength,
+                modelValue: props.modelValue,
+                onCancel: () => void leaveEditor(),
+                onClose: leaveEditor,
+                onRemove: removeFromEditor,
+                onSend: sendFromEditor,
+                "onUpdate:modelValue": (value: string) => emit("update:modelValue", value),
+                open: edited.value !== undefined,
+                placeholder: props.placeholder ?? commentComposerPlaceholders[props.variant],
+              })
+            : null,
         ],
       );
   },

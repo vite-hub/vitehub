@@ -82,10 +82,10 @@ The layer loads the threads of the subject, draws a pin for each, and shows a to
 - Hover a pin to preview its thread. Click it to open the thread, reply, resolve, or reopen.
 - Resolved threads have no pin until the Resolved filter is on.
 - `?comment=<n>` in the URL opens thread `n` when the page loads. A thread on the whole page opens in the island.
-- Type `@` to mention a person. The client's `users` call finds people. Names that start with your text come first, then names with a later word that starts with it. Accents and case do not count, so `@jose` finds José. People who already wrote in the thread come first. You are never in the list.
+- Type `@` to mention a person. The client's `users` call finds people. Names that start with your text come first, then names with a later word that starts with it. Accents and case do not count, so `@jose` finds José. Agents come first, then people who already wrote in the thread. You are never in the list.
 - In the mention menu, arrow keys move, `Enter` or `Tab` picks, and `Esc` closes only the menu. `Shift+Enter` still breaks the line.
 - When `@` and two or more letters find no one, the menu shows one line instead of a list: "No one by that name can be mentioned here.", or "Could not load people." when the lookup fails. The composer logs the error with `console.warn`. The line is not an option, so `Enter` and `Tab` do not pick it. After a space, the menu stays closed, because the text is then more likely a sentence.
-- A posted message shows each mention as a chip. A mention of you has another color.
+- The box and the posted message show the chosen name in color. When two people in the list have the same name, the text gets the username instead. A mention of you has a background.
 - Paste, drop, or pick files when the app gives an `upload` function. See [Attachments](#attachments).
 - Select text, then press `C`: the comment is about that text.
 - A pin drops when the pointer goes up without moving. A touch that scrolls drops nothing.
@@ -337,9 +337,10 @@ A composer takes files from paste, drop, and the file button. It sends them as `
 - `attachments: false` turns the file button off. An edit never has files.
 - `accept` limits the file types, such as `image/*`.
 - A new comment needs text unless you set `allowEmpty`. A reply can send files without text.
-- `preview-image` receives the thumbnail element and file name to open a picture in your own viewer.
+- `preview-image` receives the thumbnail element and file name to open a picture in your own viewer. It turns the editor below off.
+- With `edit-images`, a click on a picture opens an overlay of about 90% of the screen: the picture with a floating pill to draw on it (marker, pen, arrow, text, colours, undo), and the same comment text with a Send button. On a phone the text sits under the picture. Escape, the close button, or a click outside keeps the text and the drawing, which is saved onto the picture as a new file in `files`. Cancel drops the drawing of that visit. Remove picture is inside the overlay. Only the Vue components have `edit-images`. Without `edit-images`, a picture opens full size and keeps its round Remove button.
 - `v-model:files` lets the parent clear the files after a send.
-- In the box, the pictures sit in one stack beside the text, with their count. Hover, focus, or a tap fans them out above the box, where each one opens full size and has a round Remove button. A new picture comes out of the text for a paste, the box for a drop, and the attach button for a pick. Other files show their name.
+- In the box, the pictures sit in one stack beside the text, with their count. Hover, focus, or a tap fans them out above the box, where each one opens full size and has a round Remove button, or opens the picture editor with `edit-images`. A new picture comes out of the text for a paste, the box for a drop, and the attach button for a pick. Other files show their name.
 
 `CommentThread` passes the files to `onReply` as the third argument. `CommentLayer` and `CommentPanel` accept an `upload` function that stores the files and returns their keys, such as Blob keys. They send the keys as the message `attachments`, even when the client has an outbox, so a comment with files waits for `upload` before its draft closes.
 
@@ -445,7 +446,7 @@ Or set the tokens on your own class:
 }
 ```
 
-`--vh-comment-mention-bg` and `--vh-comment-mention-self-bg` set mention chip colors.
+`--vh-comment-mention-bg` and `--vh-comment-mention-self-bg` set the backgrounds of mentions.
 
 The buttons read their icons from the app's icon config: Nuxt UI's `appConfig.ui.icons` for names such as `check` and `close`, and `appConfig.viteHubUI.icons` for `edit`, `delete`, `reopen`, and the toolbar. See [Icons](/docs/ui/installation#icons) for every name.
 
@@ -763,6 +764,7 @@ It forwards the slots of `CommentComposer`. By default the parent handles outsid
 | `context` | `PlaceholderContext` | | Select the prompt with `pin`, `quote` or `area`. Without a context, use the pin prompt. A file count or `suggesting: true` makes the note optional. |
 | `modelValue` | `string` | | The text. Use `v-model`. |
 | `files` | `File[]` | | The attached files. Use `v-model:files`. |
+| `editImages` | `boolean` | `false` | Open a picture in the drawing overlay, with Remove inside it. |
 | `mentions` | `string[]` | | The selected user IDs. Use `v-model:mentions`. |
 | `user` | `CommentUser` | | Who writes. They are not in the mention menu. |
 | `people` | `CommentUser[]` | | People the draft may mention. |
@@ -801,6 +803,7 @@ Renders a `div` with `data-slot="comment-composer"`, `data-layout`, `data-size`,
 | Prop | Type | Default | Description |
 | --- | --- | --- | --- |
 | `modelValue` | `string` | `""` | The text. Use `v-model`. |
+| `initialMentionNames` | `Record<string, string>` | | Maps each mentioned user ID to the name saved with the message when an edit starts. |
 | `mentions` | `string[]` | `[]` | The ids of the people mentioned. Use `v-model:mentions`. |
 | `files` | `File[]` | | The attached files. Use `v-model:files` to clear them after a send. Without it, the box keeps its own list. |
 | `user` | `CommentUser` | | Who writes. They are not in the mention menu. |
@@ -812,6 +815,7 @@ Renders a `div` with `data-slot="comment-composer"`, `data-layout`, `data-size`,
 | `submitLabel` | `string` | | Accessible name of the send button. |
 | `submitTitle` | `string` | | Tooltip for the send button. |
 | `previewImage` | `(image: HTMLImageElement, name: string) => void` | | Opens the picture in the parent's viewer. |
+| `editImages` | `boolean` | `false` | Open a picture in the drawing overlay, with Remove inside it. Ignored when `previewImage` is set. |
 | `bubbleEscape` | `boolean` | `false` | Leave Escape to the parent when the mention menu is closed. |
 | `busy` | `boolean` | `false` | A send is running. The box keeps its text and cannot send again. |
 | `error` | `string` | | Why the last send failed. |

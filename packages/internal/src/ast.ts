@@ -27,9 +27,12 @@ export function walk(root: Node, visit: (node: Node, ancestors: readonly Node[])
   const visitNode = (node: Node) => {
     visit(node, ancestors)
     ancestors.push(node)
-    for (const [key, child] of Object.entries(node)) {
+    // SAFETY: Babel AST nodes are plain objects. Reading their fields by key only selects child nodes and arrays.
+    const fields = node as unknown as Record<string, unknown>
+    for (const key in fields) {
       if (skippedKeys.has(key)) continue
-      const value: unknown = child
+      const value = fields[key]
+      if (typeof value !== "object" || value === null) continue
       if (Array.isArray(value)) {
         for (const item of value) if (isNode(item)) visitNode(item)
       }
