@@ -23,12 +23,22 @@ afterEach(async () => {
 
 class CountingPool extends PGlitePool {
   claims: string[] = []
+  claimQueries = 0
   onClaim?: () => Promise<void>
 
   override async query(text: string, params?: unknown[]) {
     if (text.includes("next_jobs")) {
-      this.claims.push(String(params?.[0]))
+      this.claimQueries++
+      if (text.includes("jsonb_to_recordset")) {
+        const entries = JSON.parse(String(params?.[0] ?? "[]")) as { queue: string }[]
+        for (const entry of entries) this.claims.push(entry.queue)
+      }
+      else {
+        this.claims.push(String(params?.[0]))
+      }
+      const result = await super.query(text, params)
       await this.onClaim?.()
+      return result
     }
     return await super.query(text, params)
   }
@@ -170,5 +180,47 @@ describe("postgres queue pump", { timeout: 30_000 }, () => {
     finally {
       gate.resolve()
     }
+  })
+
+  it("batches multi-queue claims into one query in sorted queue order and keeps single-queue claims separate", async () => {
+    const pool = new CountingPool({ pglite })
+    const batchParams: string[] = []
+    const singleQueues: string[] = []
+    const origQuery = pool.query.bind(pool)
+    vi.spyOn(pool, "query").mockImplementation(async (text, params) => {
+      if (text.includes("next_jobs")) {
+        if (text.includes("jsonb_to_recordset")) batchParams.push(String(params?.[0]))
+        else singleQueues.push(String(params?.[0]))
+      }
+      return await origQuery(text, params)
+    })
+
+    const ran: string[] = []
+    const record = (queue: string) => async (job: { id: string }) => { ran.push(`${queue}:${job.id}`) }
+    const engine = start({
+      zebra: { concurrency: 2, run: record("zebra") },
+      alpha: { concurrency: 2, run: record("alpha") },
+      empty: { concurrency: 1, run: record("empty") },
+      middle: { concurrency: 1, run: record("middle") },
+    }, pool)
+
+    await engine.enqueue("zebra", [{ id: "z1", payload: {} }, { delaySeconds: 0.25, id: "z2-later", payload: {} }])
+    await engine.enqueue("alpha", [{ id: "a1", payload: {} }, { id: "a2", payload: {} }])
+    await engine.enqueue("middle", [{ id: "m1", payload: {} }])
+
+    await engine.start()
+    await vi.waitFor(() => expect(ran).toEqual(expect.arrayContaining(["zebra:z1", "alpha:a1", "alpha:a2", "middle:m1"])), eventually)
+
+    expect(batchParams.length).toBeGreaterThanOrEqual(1)
+    expect(JSON.parse(batchParams[0]!)).toEqual([
+      { lim: 2, queue: "alpha" },
+      { lim: 1, queue: "empty" },
+      { lim: 1, queue: "middle" },
+      { lim: 2, queue: "zebra" },
+    ])
+
+    await engine.enqueue("empty", [{ id: "e1", payload: {} }])
+    await vi.waitFor(() => expect(ran).toContain("empty:e1"), eventually)
+    expect(singleQueues).toContain("empty")
   })
 })

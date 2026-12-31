@@ -125,3 +125,84 @@ it("fails at start on a QUEUE_WORKERS that is not true or false", () => {
   expect(() => startPostgresQueue({ driver: "postgres" })).toThrow(expect.objectContaining({ code: "QUEUE_WORKERS_INVALID" }))
   expect(created).toHaveLength(0)
 })
+
+it("resolves concurrent steady-state sends in parallel without serializing", async () => {
+  vi.stubEnv("QUEUE_POSTGRES_URL", "")
+  const dbClient = postgres("postgres://localhost/queue")
+  let active = 0
+  let maxActive = 0
+  const release = deferred()
+  let waitForConcurrency = false
+  const config = { database: "default", driver: "postgres" } as const
+  startPostgresQueue(config, async () => {
+    active++
+    maxActive = Math.max(maxActive, active)
+    if (waitForConcurrency) {
+      if (active >= 5) release.resolve()
+      await release.promise
+    }
+    active--
+    return { default: { db: { $client: dbClient } } }
+  }, false)
+
+  try {
+    const client = await createPostgresQueueRuntimeClient({ ...config, queue: "jobs" })
+    expect(created).toHaveLength(1)
+
+    waitForConcurrency = true
+    const results = await Promise.all(Array.from({ length: 5 }, (_, index) => client.send({ index })))
+    expect(maxActive).toBe(5)
+    for (const [error] of results) expect(error).toBeUndefined()
+    expect(created).toHaveLength(1)
+  }
+  finally {
+    release.resolve()
+    await closePostgresQueues()
+    await dbClient.end()
+  }
+})
+
+it("does not revert to a stale connection when a slow resolution finishes after a newer swap", async () => {
+  vi.stubEnv("QUEUE_POSTGRES_URL", "")
+  const clientA = postgres("postgres://localhost/queue?application_name=a")
+  const clientB = postgres("postgres://localhost/queue?application_name=b")
+  const slowStarted = deferred()
+  const releaseSlow = deferred()
+  let currentClient = clientA
+  let holdNext = false
+  const config = { database: "default", driver: "postgres" } as const
+
+  startPostgresQueue(config, async () => {
+    const captured = currentClient
+    if (holdNext) {
+      holdNext = false
+      slowStarted.resolve()
+      await releaseSlow.promise
+    }
+    return { default: { db: { $client: captured } } }
+  }, false)
+
+  try {
+    const client = await createPostgresQueueRuntimeClient({ ...config, queue: "jobs" })
+    expect(created).toHaveLength(1)
+
+    holdNext = true
+    const staleSend = client.send({ from: "stale" })
+    await slowStarted.promise
+
+    currentClient = clientB
+    const [freshError] = await client.send({ from: "fresh" })
+    expect(freshError).toBeUndefined()
+    expect(created).toHaveLength(2)
+
+    releaseSlow.resolve()
+    const [staleError] = await staleSend
+    expect(staleError).toBeUndefined()
+    expect(created).toHaveLength(2)
+  }
+  finally {
+    releaseSlow.resolve()
+    await closePostgresQueues()
+    await Promise.all([clientA.end(), clientB.end()])
+  }
+})
