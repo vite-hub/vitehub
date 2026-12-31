@@ -53,8 +53,8 @@ describe("primitives: engine", () => {
     ].join("\n"))
   })
 
-  it("matches escaped option keys when the source lacks the literal token", () => {
-    const code = 'import { defineQueue } from "vite-hub/queue"\ndefineQueue({ "hand\\u006cer": fn })\n'
+  it.each(["hand\\u006cer", "hand\\ler", "hand\\\nler"])("matches escaped option key %j", (key) => {
+    const code = 'import { defineQueue } from "vite-hub/queue"\ndefineQueue({ "' + key + '": fn })\n'
     const result = planRenames("queue.ts", code, [
       { kind: "renamed-option", module: "queue", call: "defineQueue", from: "handler", to: "run" },
     ])
