@@ -522,6 +522,15 @@ describe("@vite-hub/shell workspace inspection", () => {
     expect(started).toEqual(["present.txt", "first-missing.txt", "second-missing.txt"])
   })
 
+  it("reports a missing path before an invalid argument in the same command", async () => {
+    const workspace = new MemoryWorkspace({})
+    await expect(runWorkspaceInspectionCommand(workspace, "cat missing.md ../outside", {
+      fs: createReadonlyWorkspaceFs(workspace),
+    })).resolves.toMatchObject({
+      workspaceGuardrail: { kind: "missing_path", path: "missing.md" },
+    })
+  })
+
   it("returns an earlier missing path without waiting for a later lookup", async () => {
     const workspace = new MemoryWorkspace({})
     const fs = createReadonlyWorkspaceFs(workspace)

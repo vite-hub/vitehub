@@ -286,8 +286,8 @@ async function preflightWorkspaceInspection(
       const resolvedPaths: string[] = []
       let resolutionFailed = false
       for (const path of segment.paths) {
-        if (!isConcreteWorkspacePath(path)) continue
         try {
+          if (!isConcreteWorkspacePath(path)) continue
           const absolutePath = resolvedWorkspaceCwd(segmentCwd, path)
           if (posix.normalize(absolutePath) === devNullPath) continue
           resolvedPaths.push(cleanWorkspaceShellPath(absolutePath))
