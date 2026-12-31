@@ -239,9 +239,10 @@ export function createMessageScrollerCore(host: MessageScrollerHost): MessageScr
           pointerScrolling = false;
         },
         onScroll() {
+          const scrolledByAnchor = prependAnchor !== undefined && view.viewport?.scrollTop === prependAnchor.scrollTop;
           if (view.viewport) reanchor(view.viewport);
           refresh();
-          if (view.atEnd) following = true;
+          if (view.atEnd && !scrolledByAnchor) following = true;
           else if (pointerScrolling) following = false;
           pointerScrolling = false;
         },
