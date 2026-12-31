@@ -5,6 +5,7 @@
  * already serves matching assets before the Worker runs, so production builds drop the middleware
  * and skip `ASSETS.fetch()` on dynamic requests. Does not register Nitro hooks or mutate Wrangler
  * config files. For Markdown pages it adds missing Worker routing rules to the in-memory Nitro options.
+ * Nitro keeps the resolved config in _c12 before Agent Discovery adds its routes during nitro:init.
  */
 import { join } from "node:path"
 
@@ -23,6 +24,9 @@ export interface CloudflareAssetsNitroOptions {
   publicAssets?: Array<{ baseURL?: string, fallthrough?: boolean }>
   rootDir?: string
   viteHubMarkdownPages?: boolean
+  preset?: string
+  runtimeConfig?: { agentDiscovery?: unknown }
+  _c12?: { config?: { cloudflare?: { wrangler?: { assets?: { run_worker_first?: unknown } } } } }
 }
 
 function cloudflareRunWorkerFirstPattern(pattern: string): string {
@@ -55,20 +59,26 @@ export function resolveCloudflareRunWorkerFirst(
   const project = readProjectWranglerConfig(typeof nitroOptions.rootDir === "string" ? nitroOptions.rootDir : fallbackRootDir)
   const projectAssets = isRecord(project?.assets) ? project.assets : undefined
   const configured = { ...projectAssets, ...wranglerAssets }
+  const discovery = nitroOptions.viteHubMarkdownPages && nitroOptions.preset === "cloudflare-module"
+    && Boolean(nitroOptions.runtimeConfig?.agentDiscovery) && nitroOptions._c12?.config
+  if (discovery) {
+    configured.run_worker_first = discovery.cloudflare?.wrangler?.assets?.run_worker_first ?? projectAssets?.run_worker_first
+    if (configured.run_worker_first === undefined) delete configured.run_worker_first
+  }
   const generated: Record<string, unknown> = redirectsPolicy || nitroOptions.viteHubMarkdownPages
     ? cloudflareRedirectsAssets(redirectsPolicy, {
         baseURL: nitroOptions.baseURL ?? "/",
         publicAssets: nitroOptions.publicAssets ?? [],
       }, configured)
     : {}
-  if (nitroOptions.viteHubMarkdownPages && generated.run_worker_first !== undefined) {
+  const assets = { ...generated, ...configured }
+  if (nitroOptions.viteHubMarkdownPages && (discovery || generated.run_worker_first !== undefined)) {
     const target = cloudflare ?? {}
     const config = wrangler ?? {}
-    config.assets = { ...wranglerAssets, run_worker_first: generated.run_worker_first }
+    config.assets = { ...wranglerAssets, run_worker_first: assets.run_worker_first }
     target.wrangler = config
     nitroOptions.cloudflare = target
   }
-  const assets = { ...generated, ...configured }
   return {
     runWorkerFirst: readCloudflareRunWorkerFirst(assets.run_worker_first) ?? false,
     htmlHandling: typeof assets.html_handling === "string" ? assets.html_handling : "auto-trailing-slash",

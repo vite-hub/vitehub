@@ -6007,6 +6007,10 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
     const sync = vi.fn();
     const instance = {
       options: {
+        preset: "cloudflare-module",
+        runtimeConfig: { agentDiscovery: { routes: [{ path: "/docs/**" }] } },
+        _c12: { config: {} },
+        prerender: { routes: ["/about"] },
         viteHubMarkdownPages: markdown,
         publicAssets: [{ baseURL: "/_nuxt/" }, { baseURL: "/_nuxt/builds" }],
         handlers: [{ handler: "application.mjs", route: "/**", middleware: true }],
@@ -6022,6 +6026,7 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
     };
     await fixture.runNitroConfigHook(instance.options);
     for (const hook of fixture.nitroInitHooks) hook(instance);
+    if (markdown) Object.assign(instance.options, { cloudflare: { wrangler: { assets: { run_worker_first: ["/docs/*"] } } } });
     await callbacks.get("build:before")!();
     if (enabled) {
       expect(instance.options).toMatchObject({ cloudflare: { wrangler: { assets: { run_worker_first: ["/*", "!/_nuxt/*"] } } } });
@@ -6029,6 +6034,7 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
       expect(sync).not.toHaveBeenCalled();
       return;
     }
+    if (markdown) expect(instance.options).toMatchObject({ cloudflare: { wrangler: { assets: { run_worker_first: false } } } });
     expect(instance.options.handlers).toEqual([{ handler: "application.mjs", route: "/**", middleware: true }]);
     expect(sync).toHaveBeenCalledOnce();
   });
