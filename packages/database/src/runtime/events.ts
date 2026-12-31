@@ -318,7 +318,6 @@ export function createEvents(db: EventDatabase, outbox: Outbox, { listenerTimeou
         }
       }
       catch (error) {
-        // Earlier deletes may have committed before a later prune statement failed.
         orphanMarkersSwept = false
         throw error
       }
