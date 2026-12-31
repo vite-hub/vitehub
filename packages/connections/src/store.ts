@@ -1,3 +1,4 @@
+/** Stores Connections and coordinates secret access, approvals and removal within the owner namespace. */
 import { createEnvBridge } from "@vite-hub/env/bridge"
 import { createDatabaseEnvStore, envSqlRunner, envTableStatements } from "@vite-hub/env/database"
 import type { EnvSqlBatchStatement, EnvStoreRotation } from "@vite-hub/env/database"
@@ -16,6 +17,7 @@ import * as v from "valibot"
 
 import { connectionsErrorDiagnostics } from "./error-diagnostics.ts"
 import { resolveActivityRetention, type ResolvedActivityRetention } from "./internal/activity-retention.ts"
+import { oauthReferences } from "./internal/oauth-references.ts"
 import { ownerRemoval } from "./internal/owner-removal.ts"
 import { refuseClaim } from "./internal/refresh-takeover.ts"
 import { registerConnectedUse, type ConnectedUseInput, type ConnectedUseResult } from "./internal/store-fast-path.ts"
@@ -599,7 +601,7 @@ export function createDatabaseConnectionStore(options: { activityRetention?: Con
     return { handled: true, value }
   }
 
-  let referencesReady: Promise<void> | undefined
+  const { prepareReferences, retain, retainMany } = oauthReferences(db, namespace, initialize)
   async function assertAtomicRemoval() {
     if (db.postgres) return
     const driver = options.db
@@ -624,45 +626,6 @@ export function createDatabaseConnectionStore(options: { activityRetention?: Con
     const results: unknown = await Reflect.apply(batch, driver, [prepared])
     const rows: unknown = Array.isArray(results) ? results.at(-1) : undefined
     return Array.isArray(rows) ? rows : []
-  }
-
-  async function prepareReferences() {
-    await initialize()
-    await (referencesReady ??= db.define(sql`CREATE TABLE IF NOT EXISTS vitehub_connection_oauth_refs (namespace TEXT NOT NULL, name TEXT NOT NULL, key TEXT NOT NULL, revision TEXT NOT NULL, PRIMARY KEY (namespace, key, name))`).catch((error: unknown) => {
-      referencesReady = undefined
-      throw error
-    }))
-  }
-
-  async function retain(name: string, key: string) {
-    if (!key.startsWith("connections-client/") && !key.startsWith("connections-server/")) return
-    await prepareReferences()
-    await db.run(sql`INSERT INTO vitehub_connection_oauth_refs (namespace, name, key, revision) VALUES (${namespace}, ${name}, ${key}, ${crypto.randomUUID()}) ON CONFLICT (namespace, key, name) DO UPDATE SET revision = excluded.revision`)
-  }
-
-  async function retainMany(entries: ReadonlyArray<readonly [name: string, key: string]>) {
-    const seen = new Set<string>()
-    const unique: Array<readonly [string, string]> = []
-    for (const [name, key] of entries) {
-      if (!key.startsWith("connections-client/") && !key.startsWith("connections-server/")) continue
-      const pair = JSON.stringify([name, key])
-      if (seen.has(pair)) continue
-      seen.add(pair)
-      unique.push([name, key])
-    }
-    if (!unique.length) return
-    if (unique.length === 1) {
-      await retain(unique[0]![0], unique[0]![1])
-      return
-    }
-    await prepareReferences()
-    if (db.postgres) {
-      const payload = JSON.stringify(unique.map(([name, key]) => ({ key, name, revision: crypto.randomUUID() })))
-      await db.run(sql`INSERT INTO vitehub_connection_oauth_refs (namespace, name, key, revision) SELECT ${namespace}, r.name, r.key, r.revision FROM jsonb_to_recordset(${payload}::jsonb) AS r(name TEXT, key TEXT, revision TEXT) ON CONFLICT (namespace, key, name) DO UPDATE SET revision = excluded.revision`)
-      return
-    }
-    const payload = JSON.stringify(unique.map(([name, key]) => [name, key, crypto.randomUUID()]))
-    await db.run(sql`INSERT INTO vitehub_connection_oauth_refs (namespace, name, key, revision) SELECT ${namespace}, json_extract(value, '$[0]'), json_extract(value, '$[1]'), json_extract(value, '$[2]') FROM json_each(${payload}) WHERE true ON CONFLICT (namespace, key, name) DO UPDATE SET revision = excluded.revision`)
   }
 
   const noPendingDeadline = "9999-12-31T23:59:59.999Z"

@@ -454,7 +454,6 @@ describe("Connections D1 batching, indexes, backoff, and bad-condition invariant
       metered.reset()
       const result = await removal.reconcile("svc-0", Date.now(), async name => `connections-server/host-${Number(name.slice(4)) % 3}`)
       expect(result).toEqual({ preserveDiscovery: false })
-      // Constant per-reconcile trips: refs + pending + batched tokens + batched retainMany + 1 stale ref delete (was 3*N+4 = 64).
       expect(metered.stats().rtts).toBeLessThanOrEqual(6)
 
       const remainingRefs = await metered.client.execute({
@@ -464,7 +463,6 @@ describe("Connections D1 batching, indexes, backoff, and bad-condition invariant
       expect(remainingRefs.rows.some(r => r.name === "ghost")).toBe(false)
       expect(remainingRefs.rows.filter(r => r.name === "svc-1")).toHaveLength(2)
 
-      // Unreadable non-target secret preserves discovery without failing reconciliation.
       await metered.client.execute({
         args: ["connections:owner-1", "connection/svc-5"],
         sql: "UPDATE vitehub_env_secrets SET payload = 'not-a-valid-sealed-payload' WHERE namespace = ? AND key = ?",
