@@ -758,7 +758,7 @@ patchedDependencies:
   '@voidzero-dev/vite-plus-core@8.4.2000': 6a1f863ffdc4a7100779c3b5ef4505a3e2edd6b03b31959fcaf487ebd95b7a1e
   env-runner@0.3.11: 06b180d33dd162c165b05cc5639e84db6ab00379d54d6ec999d0cdbb88778199
   nitro@3.0.261103-rc: d4b68e995415b9e1f6cd2417efc51521b82bc47e4e28b9ec1387c18c11cbf11a
-  nuxt-agent-discovery@0.9.0: 0a3f479eb7f88a914faf9107ebd3ce3c740d7f4d32bb75d27eccc3ab9488cc38
+  nuxt-agent-discovery@0.9.0: 3d89d577ced6bc85f0a082851883e3c9dedc03dd11d0bf99ef1f9189182d81e6
   nuxt-link-checker@6.0.1: 7f776725675c6f57c42348bd7cfb65d68282301175e62ace10a80988e38b487a
   vite-doctor@0.9.4: b18bf81fdbe2651a59037419ce9a76a8fbbd84e4599ba516fdc5ade270efd4be
 
@@ -2900,7 +2900,7 @@ importers:
         version: 1.4.0
       nuxt-agent-discovery:
         specifier: ^0.9.0
-        version: 0.9.0(patch_hash=0a3f479eb7f88a914faf9107ebd3ce3c740d7f4d32bb75d27eccc3ab9488cc38)(a7b629d7d21c50b074b6731250651569)
+        version: 0.9.0(patch_hash=3d89d577ced6bc85f0a082851883e3c9dedc03dd11d0bf99ef1f9189182d81e6)(a7b629d7d21c50b074b6731250651569)
       nuxt-link-checker:
         specifier: ^6.0.1
         version: 6.0.1(patch_hash=7f776725675c6f57c42348bd7cfb65d68282301175e62ace10a80988e38b487a)(5653256735c3ab77a3b4a29bc6395f70)
@@ -45368,7 +45368,7 @@ snapshots:
     dependencies:
       boolbase: 2.0.0
 
-  nuxt-agent-discovery@0.9.0(patch_hash=0a3f479eb7f88a914faf9107ebd3ce3c740d7f4d32bb75d27eccc3ab9488cc38)(a7b629d7d21c50b074b6731250651569):
+  nuxt-agent-discovery@0.9.0(patch_hash=3d89d577ced6bc85f0a082851883e3c9dedc03dd11d0bf99ef1f9189182d81e6)(a7b629d7d21c50b074b6731250651569):
     dependencies:
       '@nuxt/kit': 4.7.0(@nuxt/schema@4.7.0)(confbox@0.3.2)(dotenv@17.4.2)(giget@3.3.1)(jiti@2.7.0)(magic-string@1.4.5)(mlly@1.8.2)(oxc-parser@0.153.0)(rolldown@1.2.19)(unplugin@3.7.0(@voidzero-dev/vite-plus-core@8.4.2000(patch_hash=6a1f863ffdc4a7100779c3b5ef4505a3e2edd6b03b31959fcaf487ebd95b7a1e)(@types/node@24.19.5)(@volar/typescript@2.4.33(typescript@6.0.3))(@vue/language-core@3.4.1)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.4.1(typescript@6.0.3))(yaml@2.9.1))(esbuild@0.28.2)(rolldown@1.2.19)(rollup@4.70.2))
       defu: 6.1.7
