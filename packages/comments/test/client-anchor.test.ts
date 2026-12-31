@@ -340,6 +340,21 @@ describe("ambiguous and clipped anchors", () => {
     expect(positions.get("a3")).toEqual({ detached: true })
   })
 
+  it("keeps each inline element's own box when a shadow tree has no block ancestor", () => {
+    page('<div id="host"></div>')
+    const shadow = document.getElementById("host")!.attachShadow({ mode: "open" })
+    shadow.innerHTML = '<span id="outer" style="display:inline">One<span id="inner" style="display:inline">Two</span></span>'
+    place(shadow.getElementById("outer")!, { left: 0, top: 0, width: 200, height: 20 })
+    place(shadow.getElementById("inner")!, { left: 0, top: 0, width: 40, height: 20 })
+    const entries = [
+      ["outer", { kind: "text", selector: "#outer", exact: "One", prefix: "", suffix: "Two" }],
+      ["inner", { kind: "text", selector: "#inner", exact: "Two", prefix: "", suffix: "" }],
+    ] as const
+    const positions = resolveAnchors(entries, shadow)
+    expect(resolved(positions.get("inner")!).x).toBe(48)
+    expect(positions.get("inner")).toEqual(resolveAnchor(entries[1][1], shadow))
+  })
+
   it("caches selector lookups, geometry, computed styles, and ancestor clips per resolveAnchors pass including shadow DOM", () => {
     page(`<main id="outer" style="overflow: hidden"><div id="mid"><section id="host"></section></div></main>`)
     const outer = document.getElementById("outer")!

@@ -264,7 +264,6 @@ function blockBoxOf(element: Element, pass?: ResolvePass): AnchorRect {
   if (block) {
     for (const seen of visited) pass.blockBoxes.set(seen, box)
   }
-  else pass.blockBoxes.set(element, box)
   return box
 }
 
