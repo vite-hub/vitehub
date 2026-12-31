@@ -5,7 +5,7 @@ import { syncPushBytes, syncPushLimit } from "../protocol.ts"
 import { isProvisionalAccount, knownAccount, syncIdentity } from "./account.ts"
 import { addedWrites, applyQueueChange, applyRowChange, storageLost } from "./storage.ts"
 import { SyncError } from "./types.ts"
-import { buildView, clientError, generationOf, isActive, isOwnFailure, isPull, keyColumnOf, keyedWrite, keySourceOf, linkWrite, linkWrites, mergeTarget, pullChange, pushChange, readAnswerError, resolvedKey, retryAfterOf, toMutation, toWireError, whereKey } from "./view.ts"
+import { buildView, clientError, cloneRowView, freezeRow, generationOf, isActive, isOwnFailure, isPull, keyColumnOf, keyedWrite, keySourceOf, linkWrite, linkWrites, LocalMergeIndex, materializeRows, prepareFlushBatch, pullChange, pushChange, readAnswerError, resolvedKey, retryAfterOf, sameRow, stabilizeView, toMutation, toWireError, whereKey } from "./view.ts"
 
 import type { SyncKey, SyncPullResponse, SyncPushRequest, SyncPushResponse, SyncRow, SyncValues } from "../protocol.ts"
 import type { SyncEnvironment } from "./environment.ts"
@@ -140,27 +140,6 @@ function thenable<TValue>(key: () => SyncKey, promise: Promise<TValue | undefine
   }
 }
 
-function sameRow(a: SyncRow, b: SyncRow): boolean {
-  const keys = Object.keys(a)
-  return keys.length === Object.keys(b).length && keys.every(key => Object.is(a[key], b[key]) && Object.hasOwn(b, key))
-}
-
-function stabilize(next: SyncView, previous: SyncView, put: readonly SyncKey[]): void {
-  // SAFETY: `buildView` returns a map that this store owns, either a copy or the confirmed rows.
-  const rows = next.rows as Map<SyncKey, SyncRow>
-  for (const keys of [next.pending, previous.pending, put]) {
-    for (const key of keys) {
-      const row = rows.get(key)
-      const old = previous.rows.get(key)
-      if (row && old && row !== old && sameRow(row, old)) rows.set(key, old)
-    }
-  }
-}
-
-function freezeRow(row: SyncRow): SyncRow {
-  return Object.isFrozen(row) ? row : Object.freeze(row)
-}
-
 /**
  * The `actions` object of a store: `actions.complete(args)` calls `call("complete", args)`. Any name that can be an
  * action works, since the browser does not know the names of the server. `then` is not one, so the object is not
@@ -266,7 +245,10 @@ function createSyncStore<TRow, TArgs = Record<string, unknown>>(name: string, op
   }
 
   let changedKeys: SyncKey[] = []
-  let dirty = true
+  let viewDirty = true
+  let stateDirty = true
+  const emptyLinked: readonly SyncLinkedWrite[] = []
+  const mergeIndex = new LocalMergeIndex()
 
   /** The writes that the actions of the other stores of the page make in this store. */
   function incoming(): SyncLinkedWrite[] {
@@ -289,7 +271,8 @@ function createSyncStore<TRow, TArgs = Record<string, unknown>>(name: string, op
     baseAt = at
     readsPage = false
     try {
-      base = buildView(confirmed, [...writes, ...local], { meta, active: visibleWrite, where, actions: optimistic, report, page: pageReader, held: held.map(item => item.write), handed })
+      const queuedWrites = writes.length && local.length ? [...writes, ...local] : writes.length ? writes : local
+      base = buildView(confirmed, queuedWrites, { meta, active: visibleWrite, where, actions: optimistic, report, page: pageReader, held: held.length ? held.map(item => item.write) : emptyLinked, handed })
     }
     finally {
       basing = false
@@ -303,52 +286,58 @@ function createSyncStore<TRow, TArgs = Record<string, unknown>>(name: string, op
     return base
   }
 
-  /**
-   * Builds the view and the state after a change, once. A build reads the writes of the other stores of the page. A
-   * read of this store during its own build gets the last state.
-   */
-  function current(): SyncState<SyncRow> {
-    if (building) return state
+  /** Builds the overlay view without materializing `state.rows`, keeping `get(key)` and `pending(key)` O(1). */
+  function ensureView(): SyncView {
+    if (building) return view
+    const at = page?.version ?? 0
+    if (!viewDirty && viewAt === at) return view
     building = true
     try {
-      return build()
+      viewAt = at
+      const own = ensureBase()
+      const ownOutgoing = own.outgoing.get(name)
+      const linked = page && page.stores.size > 1 ? [...incoming(), ...ownOutgoing ?? []] : ownOutgoing ?? emptyLinked
+      const text = linked.length ? JSON.stringify(linked) : "[]"
+      if (!viewDirty && own === viewBase && text === incomingText) return view
+      viewDirty = false
+      stateDirty = true
+      viewBase = own
+      incomingText = text
+      const previous = view
+      view = linkWrites(own, linked, where, meta)
+      stabilizeView(view, previous, changedKeys)
+      changedKeys = []
+      return view
     }
     finally {
       building = false
     }
   }
 
-  function build(): SyncState<SyncRow> {
-    const at = page?.version ?? 0
-    if (!dirty && viewAt === at) return state
-    viewAt = at
-    const own = ensureBase()
-    const linked = [...incoming(), ...own.outgoing.get(name) ?? []]
-    const text = JSON.stringify(linked)
-    if (!dirty && own === viewBase && text === incomingText) return state
-    dirty = false
-    viewBase = own
-    incomingText = text
-    const previous = view
-    view = linkWrites(own, linked, where, meta)
-    stabilize(view, previous, changedKeys)
-    changedKeys = []
+  /**
+   * Builds the view and the state after a change, once. A build reads the writes of the other stores of the page. A
+   * read of this store during its own build gets the last state.
+   */
+  function current(): SyncState<SyncRow> {
+    if (building) return state
+    ensureView()
+    if (!stateDirty && state) return state
+    stateDirty = false
     const account = meta?.account
     const failures: SyncFailure[] = []
     let queued = 0
-    for (const write of [...writes, ...local]) {
-      if (visibleWrite(write)) queued++
-    }
     for (const write of writes) {
+      if (visibleWrite(write)) queued++
       if (!isOwnFailure(write, account)) continue
       let failure = failureCache.get(write)
       if (!failure) failureCache.set(write, failure = Object.freeze({ key: write.key, mutation: toMutation(write, meta), error: write.error! }))
       failures.push(failure)
     }
-    const rows = [...view.rows.values()]
-    const previousRows = state?.rows
+    for (const write of local) {
+      if (visibleWrite(write)) queued++
+    }
     state = Object.freeze({
-      rows: previousRows?.length === rows.length && rows.every((row, index) => row === previousRows[index]) ? previousRows : Object.freeze(rows.map(freezeRow)),
+      rows: materializeRows(view.rows, state?.rows),
       status: shownStatus(),
       complete: isComplete(),
       error,
@@ -374,11 +363,14 @@ function createSyncStore<TRow, TArgs = Record<string, unknown>>(name: string, op
     if (pending.size) settleHandles(pending, writes, confirmed, new Set(local.map(write => write.id)), meta?.key)
   }
 
-  function publish(): void {
-    dirty = true
-    baseDirty = true
+  function publish(viewChanged = true): void {
+    if (viewChanged) {
+      baseDirty = true
+      viewDirty = true
+    }
+    stateDirty = true
     for (const listener of listeners) listener()
-    changePage()
+    if (viewChanged) changePage()
   }
 
   /** Tells the other stores of the page: they may show writes of the actions of this store, or read its rows. */
@@ -541,6 +533,7 @@ function createSyncStore<TRow, TArgs = Record<string, unknown>>(name: string, op
       moveHandles(replaces.id, stamped.id)
     }
     const handle = track<TValue>(stamped)
+    mergeIndex.track(stamped, local.length)
     local.push(stamped)
     version++
     publish()
@@ -566,7 +559,8 @@ function createSyncStore<TRow, TArgs = Record<string, unknown>>(name: string, op
       void loading.then(() => flush())
       return
     }
-    const batch = local.filter(write => !storing.has(write.id) && (!keeping || write.account !== null || meta)).map(write => keyedWrite(write.account === null && meta ? { ...write, account: meta.account } : write, meta?.key))
+    const flushMeta = meta
+    const { batch, rekeyed } = prepareFlushBatch(local, storing, meta, keeping)
     const removed = removals
     removals = []
     for (const write of batch) storing.add(write.id)
@@ -582,6 +576,7 @@ function createSyncStore<TRow, TArgs = Record<string, unknown>>(name: string, op
       if (from !== epoch) {
         const ids = new Set(batch.map(write => write.id))
         local = local.filter(write => !ids.has(write.id))
+        mergeIndex.reset(local.length)
         for (const write of batch) {
           for (const handle of pending.get(write.id) ?? []) handle.settle("rejected", lostError())
           pending.delete(write.id)
@@ -592,13 +587,22 @@ function createSyncStore<TRow, TArgs = Record<string, unknown>>(name: string, op
       }
       const known = new Set(writes.map(write => write.id))
       const stored = addedWrites(change, result)
-      const ids = new Set(batch.map(write => write.id))
-      local = local.filter(write => !ids.has(write.id))
-      writes = [...writes, ...stored.filter(write => !known.has(write.id))]
+      const unchangedView = !rekeyed && !readsPage && meta === flushMeta && stored.length === batch.length && batch.length <= local.length && batch.every((write, index) => local[index]!.id === write.id && !known.has(write.id))
+      if (unchangedView) {
+        local = local.slice(batch.length)
+        writes = [...writes, ...stored]
+      }
+      else {
+        const ids = new Set(batch.map(write => write.id))
+        local = local.filter(write => !ids.has(write.id))
+        writes = [...writes, ...stored.filter(write => !known.has(write.id))]
+      }
+      mergeIndex.reset(local.length)
       if (stored.some(write => isProvisionalAccount(write.account))) wantPull = true
       version++
       settlePending()
-      publish()
+      if (unchangedView) for (const listener of listeners) listener()
+      else publish()
       environment.post({ type: "change", id })
       void schedule()
     }, (cause: unknown) => {
@@ -613,6 +617,7 @@ function createSyncStore<TRow, TArgs = Record<string, unknown>>(name: string, op
       if (cause === storageLost) return reload().catch(() => undefined).then(queueFlush)
       const ids = new Set(batch.map(write => write.id))
       local = local.filter(write => !ids.has(write.id))
+      mergeIndex.reset(local.length)
       version++
       for (const write of batch) {
         for (const handle of pending.get(write.id) ?? []) handle.settle("rejected", reason)
@@ -633,8 +638,7 @@ function createSyncStore<TRow, TArgs = Record<string, unknown>>(name: string, op
         publish()
         return
       }
-      const shown = current()
-      if (shown.status !== shownStatus() || shown.error !== error) publish()
+      if (state?.status !== shownStatus() || state?.error !== error) publish(false)
       return
     }
     const priorWrites = writes
@@ -692,6 +696,7 @@ function createSyncStore<TRow, TArgs = Record<string, unknown>>(name: string, op
       const removed = new Set(removals)
       writes = stored.writes.filter(write => !removed.has(write.seq))
       local = local.filter(write => !stored.writes.some(item => item.id === write.id))
+      mergeIndex.reset(local.length)
       loaded = true
       if (status === "idle") status = "loading"
       version++
@@ -737,7 +742,7 @@ function createSyncStore<TRow, TArgs = Record<string, unknown>>(name: string, op
       attempts[operation]++
     }
     else attempts[operation] = 0
-    publish()
+    publish(false)
     return false
   }
 
@@ -932,7 +937,7 @@ function createSyncStore<TRow, TArgs = Record<string, unknown>>(name: string, op
         attempts.push = 0
         if (status !== "ready") {
           recover()
-          publish()
+          publish(false)
         }
         return
       }
@@ -992,7 +997,7 @@ function createSyncStore<TRow, TArgs = Record<string, unknown>>(name: string, op
     if (live === value) return
     live = value
     tick()
-    publish()
+    publish(false)
   }
 
   /** This store in the live stream of its tab. */
@@ -1082,13 +1087,14 @@ function createSyncStore<TRow, TArgs = Record<string, unknown>>(name: string, op
       for (const listener of listeners) listener()
     },
     hold(list) {
-      const rows = new Map(ensureBase().rows)
+      const rows = cloneRowView(ensureBase().rows)
       const shown = list.filter(write => linkWrite(rows, write, where, meta))
       if (!shown.length) return
       const mark = ++holdMark
       held = [...held, ...shown.map(write => ({ mark, write }))]
-      dirty = true
+      viewDirty = true
       baseDirty = true
+      stateDirty = true
       wantPull = true
       void schedule("wake")
     },
@@ -1107,7 +1113,7 @@ function createSyncStore<TRow, TArgs = Record<string, unknown>>(name: string, op
     if (event === "offline") {
       stopLive()
       status = "offline"
-      publish()
+      publish(false)
       return
     }
     wantPull = true
@@ -1161,6 +1167,7 @@ function createSyncStore<TRow, TArgs = Record<string, unknown>>(name: string, op
     confirmed = new Map()
     writes = []
     local = []
+    mergeIndex.reset(0)
     removals = []
     livePulls = []
     held = []
@@ -1208,8 +1215,12 @@ function createSyncStore<TRow, TArgs = Record<string, unknown>>(name: string, op
       listeners.add(listener)
       return () => listeners.delete(listener)
     },
-    get: key => (current(), view.rows.get(key) as TRow | undefined),
-    pending: key => (current(), view.pending.has(key)),
+    get(key) {
+      const row = ensureView().rows.get(key)
+      // SAFETY: the store holds JSON rows of the table of `TRow`.
+      return (row ? freezeRow(row) : undefined) as TRow | undefined
+    },
+    pending: key => ensureView().pending.has(key),
     insert(value) {
       const fields: SyncRow = { ...value }
       const id = randomUUID()
@@ -1221,11 +1232,13 @@ function createSyncStore<TRow, TArgs = Record<string, unknown>>(name: string, op
     update(key, patch) {
       assertOpen()
       const account = owner()
-      const target = mergeTarget(local, key, account, storing)
+      const target = mergeIndex.find(local, key, account, storing)
       const keySource = target?.keySource ?? insertSource(key)
       const write: SyncNewWrite = { id: randomUUID(), account, key, op: "update", patch: { ...target?.patch, ...patch }, ...(keySource ? { keySource } : {}) }
       if (target) {
-        local = local.filter(item => item !== target)
+        if (local.at(-1) === target) local.pop()
+        else local.splice(local.lastIndexOf(target), 1)
+        mergeIndex.forget(key)
         moveHandles(target.id, write.id)
       }
       return enqueue(write)
