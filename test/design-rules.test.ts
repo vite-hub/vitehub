@@ -348,6 +348,18 @@ function scanSpacing(file: string, text: string): Finding[] {
 
 const textSizes = new Set([12, 13, 14, 16])
 
+const initialSelectors = new Set([
+  ".avatar",
+  '&[data-size="sm"] [data-slot="avatar"]',
+  '& [data-slot="comment-reply-header"] [data-slot="avatar-stack-item"]',
+  ".vitehub-app-crumb .vitehub-app-crumb__logo",
+  ".vitehub-account-shell .vitehub-account-shell__logo",
+  '[data-slot="avatar"][data-size="xs"]',
+  '[data-slot="avatar"][data-size="sm"]',
+  ".vitehub-apps__avatar",
+  ".vitehub-switcher__rail .vitehub-switcher__team-logo",
+])
+
 function scanTextSizes(file: string, text: string): Finding[] {
   const source = cssWithoutComments(file, withoutComments(file, text))
   const sizes = /(?<![\w-])(?:font(?:-size|Size)?\s*:\s*["'`]?(?:[1-9]00\s+)?|font-size=["']|text-\[(?:length:)?)(\d*\.?\d+)(rem|px)?(?![\w.%])/g
@@ -358,7 +370,7 @@ function scanTextSizes(file: string, text: string): Finding[] {
     const block = source.lastIndexOf("{", match.index)
     const selector = source.slice(source.lastIndexOf("}", block) + 1, block).split("{").at(-1)!
     const dimensions = [...source.slice(block, source.indexOf("}", match.index)).matchAll(/\b(?:width|height):\s*([\d.]+)(rem|px)\b/g)]
-    const initials = size < 12 && /avatar|logo/.test(selector) && dimensions.length > 0 && dimensions.every(dim => pixels(dim[1]!, dim[2]!) <= 24)
+    const initials = size < 12 && initialSelectors.has(selector.trim()) && dimensions.length > 0 && dimensions.every(dim => pixels(dim[1]!, dim[2]!) <= 24)
     if (initials) return []
     return [{ file, line: source.slice(0, match.index).split("\n").length, rule: "text size", text: match[0] }]
   })
@@ -537,7 +549,8 @@ describe("design rules", () => {
       "<text font-size=\"10\" />",
       "{ fontSize: \"12.5px\" }",
       ".avatar { font-size: 10px; height: 2rem }",
-    ].join("\n")).map(finding => finding.line)).toEqual([2, 3, 4, 8, 9, 11, 12, 13])
+      ".avatar-count { height: 20px; font-size: 10px }",
+    ].join("\n")).map(finding => finding.line)).toEqual([2, 3, 4, 8, 9, 11, 12, 13, 14])
   })
 
   describe("hand-written motion", () => {
