@@ -136,6 +136,7 @@ The forges project moved from `danielroe/forges`. The old links redirect to the 
 | File | Symbol | Upstream | Remove when |
 | --- | --- | --- | --- |
 | `packages/content/src/preview.ts` | `defineContentPreviewPlugin` (the H3 fetch wrapper) | Nitro can capture its fetch handler before asynchronous plugins finish in development. | Nitro dispatches preview requests through the final fetch handler installed by plugins on all hosts. |
+| `packages/vite-hub/src/cloudflare-assets-middleware.ts` | `workerRulesOverride` | Not reported. | Nitro replaces the project `run_worker_first` array with the inline array instead of joining them. |
 | `packages/ui/src/nuxt.ts` | `inlineShikiWasm` | [nitro#5150](https://github.com/nitrojs/nitro/issues/5150) | Nitro stops Vite service environments from resolving the `unwasm` condition without unwasm. |
 | `packages/vite-hub/src/internal/shared-runtime.ts` | `sharedRuntimePlugin` (the `__VITE_ENVIRONMENT_RUNNER_IMPORT__` call in the dev proxy) | Not reported. | Nitro has a public option that makes its service environments import chosen modules from the `nitro` environment in dev. |
 | `packages/vite-hub/src/internal/framework-entry.ts` | `frameworkEntries` (the `react-router` entry) | Not reported. | Nitro serves the server build of React Router with no entry file from the app, or React Router has a Nitro adapter. |

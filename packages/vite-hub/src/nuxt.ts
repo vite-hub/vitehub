@@ -1,7 +1,7 @@
 import { addAnalyticsPlugin, addSyncSignOutPlugin } from "./nuxt-client-plugins.ts"
 import { agentJournalStateUrl, defaultDatabaseD1Binding, explicitWranglerD1Bindings, usesOnlyPostgresDatabases, withCloudflareD1Default, withAnalytics, withComments, withConnectionsDatabase, withDataDir, withWebPush } from "./storage-config.ts"
 import { applyCloudflareNodeCompatOptOut } from "./cloudflare-compatibility.ts"
-import { resolveCloudflareRunWorkerFirst, writeCloudflareAssetsMiddleware } from "./cloudflare-assets-middleware.ts"
+import { finalizeCloudflareDeployment, resolveCloudflareRunWorkerFirst, writeCloudflareAssetsMiddleware } from "./cloudflare-assets-middleware.ts"
 import { readProjectWranglerConfig } from "./cloudflare-custom-domain.ts"
 import { resolveRedirectsPolicy } from "./redirects-vite.ts"
 import { assertAgentInvocationsRetention, assertAgentInvocationsUrl, cloudflareAgentJournalHint, defaultJournalNeedsLibsql, hasAgentDefinitions, VITEHUB_AGENT_JOURNAL_STORE, writeAgentInvocationsNitroPlugin } from "./agent-invocations-vite.ts"
@@ -12,7 +12,6 @@ import { findPackageJSON } from "node:module"
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
 
-import { findNearestFile } from "pkg-types"
 import { mapWithLimit } from "@vite-hub/internal/concurrency"
 import { isFlatDefinitionSourceFile, writeFileIfChanged } from "@vite-hub/internal/definition-catalog"
 import { addViteHubDevPeerDevHandler, addViteHubDevPeerUpgradeSigner, type ViteHubDevPeerUpgradeServer } from "@vite-hub/internal/dev-peer"
@@ -930,10 +929,13 @@ const viteHubNuxtModule: ViteHubNuxtModule = async function viteHubNuxtModule(in
           routing?: { sync?: () => void }
           hooks: { hook: (name: string, callback: () => Promise<void>) => void }
         }) => {
+          let workerRulesOverride: unknown[] | undefined
           instance.hooks.hook("build:before", async () => {
             if (instance.options.dev) return
             const handler = join(projectRoot, ".vitehub/nitro/cloudflare-assets.mjs")
-            const { runWorkerFirst, htmlHandling } = resolveCloudflareRunWorkerFirst(instance.options, rootDir, resolveRedirectsPolicy(options.redirects))
+            const routing = resolveCloudflareRunWorkerFirst(instance.options, rootDir, resolveRedirectsPolicy(options.redirects))
+            workerRulesOverride = routing.workerRulesOverride
+            const { runWorkerFirst, htmlHandling } = routing
             if (runWorkerFirst === false) {
               if (Array.isArray(instance.options.handlers)) {
                 const nextHandlers = instance.options.handlers.filter(entry => !(isRecord(entry) && entry.handler === handler))
@@ -945,12 +947,7 @@ const viteHubNuxtModule: ViteHubNuxtModule = async function viteHubNuxtModule(in
           })
           instance.hooks.hook("compiled", async () => {
             if (instance.options.dev) return
-            const config = await findNearestFile(["wrangler.json", "wrangler.jsonc", "wrangler.toml"], { startingFrom: rootDir }).catch(() => undefined)
-            const generated = config && join(instance.options.output.serverDir, "wrangler.json")
-            if (!config || !generated || !existsSync(generated)) return
-            const redirect = join(dirname(config), ".wrangler/deploy/config.json")
-            await mkdir(dirname(redirect), { recursive: true })
-            await writeFile(redirect, `${JSON.stringify({ configPath: relative(dirname(redirect), generated) })}\n`)
+            await finalizeCloudflareDeployment(rootDir, instance.options.output.serverDir, workerRulesOverride)
           })
         }])
       }

@@ -6088,6 +6088,11 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
     for (const hook of fixture.nitroInitHooks) hook(instance);
     if (stage === "prerender") Object.assign(instance.options, { cloudflare: { wrangler: { assets } } });
     await callbacks.get("build:before")!();
+    const generated = resolve(instance.options.output.serverDir, "wrangler.json");
+    const rules = override ? [...assets.run_worker_first, "/*"] : assets.run_worker_first;
+    await writeSource(generated, JSON.stringify({ assets: { binding: "ASSETS", run_worker_first: rules } }));
+    await callbacks.get("compiled")!();
+    expect(JSON.parse(await readFile(generated, "utf8"))).toEqual({ assets: { binding: "ASSETS", ...assets } });
     const handler = instance.options.handlers.at(-1)!.handler;
     expect(handler).toMatch(/cloudflare-assets\.mjs$/);
     const manifest = resolve(root, "public-assets.mjs");

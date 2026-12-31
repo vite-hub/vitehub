@@ -3,10 +3,12 @@
  * application middleware when `assets.run_worker_first` routes requests through the Worker first.
  * Callers rely on `resolveCloudflareRunWorkerFirst()` returning `runWorkerFirst: false` whenever Cloudflare's edge
  * already serves matching assets before the Worker runs, so production builds drop the middleware
- * and skip `ASSETS.fetch()` on dynamic requests. Does not register Nitro hooks or mutate Wrangler
- * config files. For Markdown pages it adds missing Worker routing rules to the in-memory Nitro options.
+ * and skip `ASSETS.fetch()` on dynamic requests. Leaves the project Wrangler config unchanged. For Markdown pages it adds missing Worker routing rules to the in-memory Nitro options.
  */
-import { join } from "node:path"
+import { existsSync } from "node:fs"
+import { mkdir, readFile, writeFile } from "node:fs/promises"
+import { dirname, join, relative } from "node:path"
+import { findNearestFile } from "pkg-types"
 
 import { writeFileIfChanged } from "@vite-hub/internal/definition-catalog"
 import { isPlainObject as isRecord } from "@vite-hub/internal/object"
@@ -72,9 +74,29 @@ export function resolveCloudflareRunWorkerFirst(
   }
   const assets = { ...configured, ...generated }
   return {
+    workerRulesOverride: markdown && Array.isArray(projectAssets?.run_worker_first) && Array.isArray(wranglerAssets?.run_worker_first)
+      ? wranglerAssets.run_worker_first
+      : undefined,
     runWorkerFirst: readCloudflareRunWorkerFirst(assets.run_worker_first) ?? false,
     htmlHandling: typeof assets.html_handling === "string" ? assets.html_handling : "auto-trailing-slash",
   }
+}
+
+/** Keeps inline routing rules after Nitro joins arrays and points Wrangler at the generated file. */
+export async function finalizeCloudflareDeployment(rootDir: string, serverDir: string, workerRulesOverride?: unknown[]) {
+  const config = await findNearestFile(["wrangler.json", "wrangler.jsonc", "wrangler.toml"], { startingFrom: rootDir }).catch(() => undefined)
+  const generated = config && join(serverDir, "wrangler.json")
+  if (!config || !generated || !existsSync(generated)) return
+  if (workerRulesOverride) {
+    const output: unknown = JSON.parse(await readFile(generated, "utf8"))
+    if (isRecord(output) && isRecord(output.assets)) {
+      output.assets.run_worker_first = workerRulesOverride
+      await writeFile(generated, JSON.stringify(output, null, 2))
+    }
+  }
+  const redirect = join(dirname(config), ".wrangler/deploy/config.json")
+  await mkdir(dirname(redirect), { recursive: true })
+  await writeFile(redirect, `${JSON.stringify({ configPath: relative(dirname(redirect), generated) })}\n`)
 }
 
 /** Writes the generated Cloudflare assets middleware scoped to `runWorkerFirst` rules. */
