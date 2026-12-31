@@ -58,7 +58,19 @@ export {
 }
 
 const SQLITE_STATE_CLEANUP_INTERVAL_MS = 5 * 60 * 1000
-const SQLITE_STATE_READ_CHUNK_SIZE = 90
+
+function isValidPostgresTextKey(key: string): boolean {
+  for (let index = 0; index < key.length; index++) {
+    const code = key.charCodeAt(index)
+    if (code === 0) return false
+    if (code >= 0xd800 && code <= 0xdbff) {
+      const next = key.charCodeAt(++index)
+      if (!(next >= 0xdc00 && next <= 0xdfff)) return false
+    }
+    else if (code >= 0xdc00 && code <= 0xdfff) return false
+  }
+  return true
+}
 
 function untilHostTime(hostTime: number): number {
   return hostTime - Date.now()
@@ -774,48 +786,35 @@ export class ViteHubSqliteAgentStateAdapter implements WebhookQueueStateAdapter 
   }
 
   private async readLists(keys: readonly string[]): Promise<unknown[][]> {
-    const unique = [...new Set(keys)]
-    const statements: SqliteAgentStateBatchStatement[] = []
-    for (let offset = 0; offset < unique.length; offset += SQLITE_STATE_READ_CHUNK_SIZE) {
-      const chunk = unique.slice(offset, offset + SQLITE_STATE_READ_CHUNK_SIZE)
-      const placeholders = chunk.map(() => "?").join(", ")
-      statements.push({
-        args: chunk,
-        sql: `WITH matched AS (
-          SELECT id, key, value, expires_at
-          FROM ${this.tables.lists}
-          WHERE key IN (${placeholders})
-        )
-        SELECT m.key, m.value
-        FROM matched AS m
-        JOIN (
-          SELECT key, MAX(id) AS max_id
-          FROM matched
-          GROUP BY key
-        ) AS latest ON latest.key = m.key
-        JOIN matched AS tail ON tail.id = latest.max_id
-        WHERE tail.expires_at IS NULL OR tail.expires_at > ${this.dialect.now}
-        ORDER BY m.id ASC`,
-      })
-    }
-    const resultSets = this.dialect.name === "sqlite" && this.driver.batch && statements.length > 1
-      ? await this.batch(statements, "read")
-      : await (async () => {
-          const rowsByChunk: SqliteAgentStateRow[][] = []
-          for (const statement of statements) {
-            rowsByChunk.push(await this.sql(this.driver, statement.sql, statement.args))
-          }
-          return rowsByChunk
-        })()
+    if (keys.length === 0) return []
+    const filter = this.keyFilter(keys)
+    if (!filter) return keys.map(() => [])
+    const resultRows = await this.sql(
+      this.driver,
+      `WITH matched AS (
+        SELECT id, key, value, expires_at
+        FROM ${this.tables.lists}
+        WHERE ${filter.clause}
+      )
+      SELECT m.key, m.value
+      FROM matched AS m
+      JOIN (
+        SELECT key, MAX(id) AS max_id
+        FROM matched
+        GROUP BY key
+      ) AS latest ON latest.key = m.key
+      JOIN matched AS tail ON tail.id = latest.max_id
+      WHERE tail.expires_at IS NULL OR tail.expires_at > ${this.dialect.now}
+      ORDER BY m.id ASC`,
+      filter.args,
+    )
     const lists = new Map<string, unknown[]>()
-    for (const resultRows of resultSets) {
-      for (const row of resultRows) {
-        if (typeof row.key !== "string") continue
-        const value: unknown = JSON.parse(String(row.value))
-        const list = lists.get(row.key)
-        if (list) list.push(value)
-        else lists.set(row.key, [value])
-      }
+    for (const row of resultRows) {
+      if (typeof row.key !== "string") continue
+      const value: unknown = JSON.parse(String(row.value))
+      const list = lists.get(row.key)
+      if (list) list.push(value)
+      else lists.set(row.key, [value])
     }
     return keys.map(key => [...(lists.get(key) ?? [])])
   }
@@ -1040,24 +1039,36 @@ export class ViteHubSqliteAgentStateAdapter implements WebhookQueueStateAdapter 
     }
   }
 
+  private keyFilter(keys: readonly string[]): { args: [string], clause: string } | undefined {
+    const unique = [...new Set(keys)]
+    if (this.dialect.name === "postgresql") {
+      const valid = unique.filter(isValidPostgresTextKey)
+      if (valid.length === 0) return undefined
+      return {
+        args: [JSON.stringify(valid)],
+        clause: "key IN (SELECT jsonb_array_elements_text(?::text::jsonb))",
+      }
+    }
+    if (unique.length === 0) return undefined
+    return {
+      args: [JSON.stringify(unique)],
+      clause: "key IN (SELECT value FROM json_each(?))",
+    }
+  }
+
   private cacheReadStatements(
     keys: readonly string[],
     guardSql?: string,
     guardArgs: readonly unknown[] = [],
   ): SqliteAgentStateBatchStatement[] {
     if (keys.length === 0) return []
-    const unique = [...new Set(keys)]
-    const statements: SqliteAgentStateBatchStatement[] = []
-    for (let offset = 0; offset < unique.length; offset += SQLITE_STATE_READ_CHUNK_SIZE) {
-      const chunk = unique.slice(offset, offset + SQLITE_STATE_READ_CHUNK_SIZE)
-      const placeholders = chunk.map(() => "?").join(", ")
-      statements.push({
-        args: [...chunk, ...guardArgs],
-        sql: `SELECT key, value FROM ${this.tables.cache}
-          WHERE key IN (${placeholders}) AND (expires_at IS NULL OR expires_at > ${this.dialect.now})${guardSql ? ` AND ${guardSql}` : ""}`,
-      })
-    }
-    return statements
+    const filter = this.keyFilter(keys)
+    if (!filter) return []
+    return [{
+      args: [...filter.args, ...guardArgs],
+      sql: `SELECT key, value FROM ${this.tables.cache}
+        WHERE ${filter.clause} AND (expires_at IS NULL OR expires_at > ${this.dialect.now})${guardSql ? ` AND ${guardSql}` : ""}`,
+    }]
   }
 
   private mapCacheReadResults(keys: readonly string[], resultSets: readonly SqliteAgentStateRow[][]): unknown[] {
@@ -1074,16 +1085,11 @@ export class ViteHubSqliteAgentStateAdapter implements WebhookQueueStateAdapter 
   }
 
   private async readManyCacheKeys(executor: SqliteAgentStateExecutor, keys: readonly string[]): Promise<unknown[]> {
+    if (keys.length === 0) return []
     const statements = this.cacheReadStatements(keys)
-    if (statements.length === 0) return []
-    if (executor === this.driver && this.dialect.name === "sqlite" && this.driver.batch && statements.length > 1) {
-      return this.mapCacheReadResults(keys, await this.batch(statements, "read"))
-    }
-    const resultSets: SqliteAgentStateRow[][] = []
-    for (const statement of statements) {
-      resultSets.push(await this.sql(executor, statement.sql, statement.args))
-    }
-    return this.mapCacheReadResults(keys, resultSets)
+    if (statements.length === 0) return keys.map(() => null)
+    const statement = statements[0]!
+    return this.mapCacheReadResults(keys, [await this.sql(executor, statement.sql, statement.args)])
   }
 
   private parseWebhook(value: string): WebhookQueueDelivery {

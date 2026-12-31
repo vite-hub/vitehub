@@ -129,6 +129,7 @@ export function d1AgentInvocationSchema(options: Pick<D1AgentInvocationStoreOpti
     )`,
     `CREATE INDEX IF NOT EXISTS ${table}_status_sequence ON ${table} (status, sequence DESC)`,
     `CREATE INDEX IF NOT EXISTS ${table}_status_updated_at ON ${table} (status, updated_at)`,
+    `CREATE INDEX IF NOT EXISTS ${table}_updated_at_sequence ON ${table} (updated_at, sequence DESC)`,
     `CREATE INDEX IF NOT EXISTS ${table}_agent_name_sequence ON ${table} (agent_name, sequence DESC)`,
     `CREATE INDEX IF NOT EXISTS ${table}_agent_name_status_sequence ON ${table} (agent_name, status, sequence DESC)`,
     `CREATE INDEX IF NOT EXISTS ${table}_conversation_sequence ON ${table} (json_extract(summary, '$.origin'), json_extract(summary, '$.threadId'), sequence DESC) WHERE json_extract(summary, '$.origin') IS NOT NULL AND json_extract(summary, '$.threadId') IS NOT NULL`,
@@ -726,19 +727,27 @@ export function createD1AgentInvocationStore(options: D1AgentInvocationStoreOpti
       const before = listOptions.cursor === undefined ? undefined : Number(listOptions.cursor)
       const statuses = listOptions.status === undefined ? [] : Array.isArray(listOptions.status) ? listOptions.status : [listOptions.status]
       if (Array.isArray(listOptions.status) && !statuses.length) return { invocations: [] }
+      const updatedSince = typeof listOptions.updatedSince === "string" ? listOptions.updatedSince : undefined
+      const agentName = listOptions.agentName?.trim()
+      const triggeredBy = listOptions.triggeredBy?.trim()
+      const useUpdatedSinceIndex = updatedSince !== undefined && updatedSince !== "" && !agentName && !listOptions.conversation && !triggeredBy
       const filters: string[] = []
       const values: (number | string)[] = []
       if (before !== undefined) {
-        filters.push("sequence < ?")
+        filters.push(useUpdatedSinceIndex ? "+sequence < ?" : "sequence < ?")
         values.push(before)
       }
       if (statuses.length) {
         filters.push(`status IN (${statuses.map(() => "?").join(", ")})`)
         values.push(...statuses)
       }
-      if (listOptions.agentName?.trim()) {
+      if (updatedSince !== undefined) {
+        filters.push("updated_at >= ?")
+        values.push(updatedSince)
+      }
+      if (agentName) {
         filters.push("agent_name = ?")
-        values.push(listOptions.agentName.trim())
+        values.push(agentName)
       }
       if (listOptions.conversation) {
         filters.push("json_extract(summary, '$.threadId') = ? AND json_extract(summary, '$.origin') = ?")
@@ -752,16 +761,20 @@ export function createD1AgentInvocationStore(options: D1AgentInvocationStoreOpti
           )))`)
         values.push(listOptions.capabilityId.trim(), listOptions.capabilityId.trim())
       }
-      if (listOptions.triggeredBy?.trim()) {
+      if (triggeredBy) {
         filters.push(`json_type(summary, '$.annotations.triggeredBy') = 'text' AND trim(json_extract(summary, '$.annotations.triggeredBy'), ${sqlTrimWhitespaceLiteral}) = ?`)
-        values.push(listOptions.triggeredBy.trim())
+        values.push(triggeredBy)
       }
       if (search) {
         filters.push("search LIKE ? ESCAPE '\\'")
         values.push(`%${search.toLowerCase().replace(/[\\%_]/g, match => `\\${match}`)}%`)
       }
       const db = await database()
-      const result = await db.prepare(`SELECT sequence, summary FROM ${table}${filters.length ? ` WHERE ${filters.join(" AND ")}` : ""} ORDER BY sequence DESC LIMIT ?`)
+      const where = filters.length ? ` WHERE ${filters.join(" AND ")}` : ""
+      const sql = useUpdatedSinceIndex
+        ? `SELECT sequence, summary FROM ${table} WHERE sequence IN (SELECT sequence FROM ${table}${where} ORDER BY +sequence DESC LIMIT ?) ORDER BY sequence DESC`
+        : `SELECT sequence, summary FROM ${table}${where} ORDER BY sequence DESC LIMIT ?`
+      const result = await db.prepare(sql)
         .bind(...values, pageSize + 1).all<{ sequence: number, summary: string }>()
       const invocations = result.results.slice(0, pageSize).map(summary)
       return { ...(result.results.length > pageSize ? { cursor: invocations.at(-1)!.cursor } : {}), invocations }

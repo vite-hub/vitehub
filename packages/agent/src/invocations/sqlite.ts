@@ -1,4 +1,3 @@
-import { agentInvocationStatuses } from "../agent-invocation.ts"
 import { normalizeAgentInvocationListOptions } from "./list-options.ts"
 
 import { applyAgentInvocationStoreUpdateWithBudget, markAtomicTerminalReleaseStore, markBatchObservationUpdatesStore, markInstanceLocalAgentInvocationStore, serializedObservationsByteLength, terminalStatus } from "../invocations.ts"
@@ -922,22 +921,24 @@ function createSqliteJournalStore(options: LibsqlAgentInvocationStoreOptions, ba
       const statuses = listOptions.status === undefined ? [] : Array.isArray(listOptions.status) ? listOptions.status : [listOptions.status]
       if (Array.isArray(listOptions.status) && listOptions.status.length === 0) return { invocations: [] }
       const before = listOptions.cursor === undefined ? undefined : numberValue(listOptions.cursor)
+      const updatedSince = typeof listOptions.updatedSince === "string" ? listOptions.updatedSince : undefined
+      const agentName = listOptions.agentName?.trim()
+      const triggeredBy = listOptions.triggeredBy?.trim()
+      const useUpdatedSinceIndex = updatedSince !== undefined && updatedSince !== "" && !agentName && !listOptions.conversation && !triggeredBy
       const filters: string[] = []
       const args: Array<number | string> = []
       if (before !== undefined) {
-        filters.push("sequence < ?")
+        filters.push(useUpdatedSinceIndex ? "+sequence < ?" : "sequence < ?")
         args.push(before)
       }
       if (statuses.length) {
         filters.push(`status IN (${statuses.map(() => "?").join(", ")})`)
         args.push(...statuses)
       }
-      const updatedSince = typeof listOptions.updatedSince === "string" ? listOptions.updatedSince : undefined
       if (updatedSince !== undefined) {
         filters.push("updated_at >= ?")
         args.push(updatedSince)
       }
-      const agentName = listOptions.agentName?.trim()
       if (agentName) {
         filters.push("agent_name = ?")
         args.push(agentName)
@@ -963,7 +964,6 @@ function createSqliteJournalStore(options: LibsqlAgentInvocationStoreOptions, ba
             AND json_extract(appended.observation, '$."attributes"."capability.id"') = ?))`)
         args.push(capabilityId, capabilityId, capabilityId)
       }
-      const triggeredBy = listOptions.triggeredBy?.trim()
       if (triggeredBy) {
         filters.push(`json_type(summary, '$.annotations.triggeredBy') = 'text' AND trim(json_extract(summary, '$.annotations.triggeredBy'), ${sqlTrimWhitespaceLiteral}) = ?`)
         args.push(triggeredBy)
@@ -973,21 +973,15 @@ function createSqliteJournalStore(options: LibsqlAgentInvocationStoreOptions, ba
         filters.push("search LIKE ? ESCAPE '\\'")
         args.push(`%${escapeLike(search.toLowerCase())}%`)
       }
-      let pageLimit = "?"
-      if (updatedSince !== undefined && !statuses.length) {
-        pageLimit = `CASE WHEN EXISTS (SELECT 1 FROM ${table}
-          WHERE status IN (${agentInvocationStatuses.map(() => "?").join(", ")}) AND updated_at >= ?) THEN ? ELSE 0 END`
-        args.push(...agentInvocationStatuses, updatedSince)
-      }
       args.push(limit + 1)
       const where = filters.length ? ` WHERE ${filters.join(" AND ")}` : ""
       const selectedTable = capabilityId && !agentName && !listOptions.conversation && updatedSince === undefined ? `${table} INDEXED BY ${table}_sequence_capability_ids` : table
       const result = await client.execute({
         args,
         sql: `SELECT sequence, summary${listOptions.includeInputTokens ? `, ${inputTokensProjection(table)}` : ""}
-          FROM ${selectedTable}${updatedSince === undefined
-            ? `${where} ORDER BY sequence DESC LIMIT ?`
-            : ` WHERE sequence IN (SELECT sequence FROM ${table}${where} ORDER BY sequence DESC LIMIT ${pageLimit}) ORDER BY sequence DESC`}`,
+          FROM ${selectedTable}${useUpdatedSinceIndex
+            ? ` WHERE sequence IN (SELECT sequence FROM ${table}${where} ORDER BY +sequence DESC LIMIT ?) ORDER BY sequence DESC`
+            : `${where} ORDER BY sequence DESC LIMIT ?`}`,
       })
       const records = result.rows
         .map(row => {
