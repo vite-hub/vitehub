@@ -484,6 +484,11 @@ describe("design rules", () => {
     expect(found, `Use 12px, 13px, 14px, or 16px. See docs/design/tokens.md#type.\n${found.join("\n")}`).toEqual([])
   })
 
+  it("keeps avatar overflow counts at 12px regardless of the avatar size", () => {
+    const css = readFileSync(join(repoRoot, "packages/ui/registry/avatar-stack/avatar-stack.css"), "utf8")
+    expect(css).toMatch(/\[data-slot="avatar-stack-count"\]\s*\{[^}]*font-size:\s*0\.75rem;/)
+  })
+
   it("finds text sizes off the scale", () => {
     expect(scanTextSizes("example.vue", [
       ".a { font-size: 0.75rem }",

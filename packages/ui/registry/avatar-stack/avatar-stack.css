@@ -39,7 +39,10 @@
 
   [data-slot="avatar-stack-count"] {
     color: var(--vh-muted);
-    font-size: calc(var(--vh-avatar-size) * 0.34);
+    font-size: 0.75rem;
+    min-width: max-content;
+    padding-inline: 0.25rem;
+    box-sizing: border-box;
   }
 
   /* The outline ring takes the person's presence color, so each face matches its caret. */
