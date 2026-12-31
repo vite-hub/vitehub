@@ -207,7 +207,11 @@ function rewriteCalls(file: string, code: string, program: File, output: MagicSt
       followUps.push({ file, line: line(call), message: usageMessage(label, call, ancestors) })
       continue
     }
-    const taken = new Set([...names, ...(declared.get(container) ?? [])])
+    let taken = declared.get(container)
+    if (!taken) {
+      taken = new Set(names)
+      declared.set(container, taken)
+    }
     const errorName = pickName("error", `${feature}Error`, taken)
     taken.add(errorName)
     const semicolon = code[end(statement) - 1] === ";" ? ";" : ""
@@ -234,7 +238,6 @@ function rewriteCalls(file: string, code: string, program: File, output: MagicSt
       }
     }
     output.overwrite(start(statement), end(statement), lines.join("\n"))
-    declared.set(container, taken)
     rewritten++
   }
   return rewritten
