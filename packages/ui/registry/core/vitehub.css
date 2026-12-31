@@ -96,3 +96,10 @@
   color: var(--foreground);
   font-family: var(--font-sans);
 }
+
+/* Every Lucide icon has a 1.5px stroke, also the ones that an app draws. An app rule on the icon wins. */
+@layer base {
+  :where([stroke="currentColor"][stroke-linecap="round"][stroke-linejoin="round"][stroke-width="2"]) {
+    stroke-width: 1.5;
+  }
+}

@@ -92,3 +92,10 @@ it("uses the same radius step override in copied components", async () => {
   expect(registry).toContain("--vh-radius-step: var(--vh-ui-radius-step, var(--radius));");
   expect(registry).toContain(`--vh-radius: ${declarations.get("--vh-radius")};`);
 });
+
+it("sets the same default Lucide stroke in packaged and copied components", async () => {
+  const registry = await readFile(new URL("../registry/core/vitehub.css", import.meta.url), "utf8");
+  for (const sheet of [css, registry]) {
+    expect(sheet).toMatch(/:where\(\[stroke="currentColor"\]\[stroke-linecap="round"\]\[stroke-linejoin="round"\]\[stroke-width="2"\]\)\s*\{\s*stroke-width: 1\.5;/);
+  }
+});
