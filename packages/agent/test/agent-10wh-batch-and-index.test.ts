@@ -6,6 +6,7 @@ import { createClient } from "@libsql/client"
 import { ViteHubError } from "@vite-hub/runtime"
 import { defineWorkspace } from "@vite-hub/workspace"
 import { useWorkspaceFacade } from "@vite-hub/workspace/internal/workspace"
+import * as workspaceRuntime from "@vite-hub/workspace/runtime"
 import { registerWorkspace } from "@vite-hub/workspace/test"
 import { generateDrizzleJson, generateMigration } from "drizzle-kit/api-postgres"
 import { describe, expect, it, vi } from "vitest"
@@ -15,6 +16,8 @@ import { withDevPglite } from "../../database/src/runtime/pglite.ts"
 import { createPostgresDatabase } from "../../database/src/runtime/postgres.ts"
 import { defineCapability, resolveAgentCapabilities, workspacePersistencePathsSymbol } from "../src/capability-runtime.ts"
 import {
+  assertResolvedWorkspaceContributionSources,
+  assertWorkspaceContribution,
   findContributedSourceConflictIndices,
   findOverlappingSourceKeys,
   workspacePathsConflict,
@@ -569,6 +572,27 @@ describe("4. capability-runtime O(P log P) conflict sweep, memoized parent stats
     }
   })
 
+  it("skips provider reads when no pair of Sources needs comparison", async () => {
+    const listWorkspaceSourceKeys = vi.fn(async () => ["guide.md"])
+    const runtime = { ...workspaceRuntime, listWorkspaceSourceKeys }
+    const sources = { docs: { mount: { path: "" }, getKeys: async () => ["guide.md"], getItem: async () => null } }
+    await assertWorkspaceContribution("docs", { sources } as never, { name: "test" } as never, runtime)
+    await assertWorkspaceContribution("rules", { rules: {} }, { name: "test", sources } as never, runtime)
+    expect(listWorkspaceSourceKeys).not.toHaveBeenCalled()
+  })
+
+  it("checks the entire mount for existing files even with probe keys", async () => {
+    const docs = { mount: { path: "docs" }, probeKeys: ["guide.md"], getKeys: async () => ["guide.md"], getItem: async () => null }
+    const fs = { exists: async () => false, list: async (path: string) => path === "docs" ? ["private.md"] : [] }
+    await expect(assertResolvedWorkspaceContributionSources(
+      [{ capabilityId: "docs", rules: [], sources: ["docs"] }],
+      { name: "test", sources: { docs } } as never,
+      undefined,
+      { fs } as never,
+      workspaceRuntime,
+    )).rejects.toThrow("conflicts with an existing Workspace path")
+  })
+
   it("preserves deterministic conflict error selection in configured order including dash-vs-slash prefixes", async () => {
     const rt = { capabilities: {}, memo: () => {}, runtime: "unknown" as const, runtimeConfig: {}, waitUntil: () => {} }
     const emptyWs = {
@@ -612,6 +636,7 @@ describe("4. capability-runtime O(P log P) conflict sweep, memoized parent stats
           ok: makeSrc("z/ok"),
           firstConflict: makeSrc("a/sub"),
           secondConflict: makeSrc("b/sub"),
+          existingB: makeSrc("duplicate"),
         } as never,
       },
     })

@@ -69,144 +69,62 @@ export function compareWorkspacePathSegments(left: string, right: string): numbe
   return left.length - right.length
 }
 
+function conflictingIndices(entries: Array<{ index: number, path: string }>, includeLater: boolean) {
+  entries.sort((left, right) => compareWorkspacePathSegments(left.path, right.path))
+  const conflicts = new Set<number>()
+  const stack: Array<{
+    index: number
+    path: string
+    ancestorMin: number
+    ancestorMax: number
+    subtreeMin: number
+    subtreeMax: number
+  }> = []
+
+  function finishPath() {
+    const frame = stack.pop()!
+    if (Math.min(frame.ancestorMin, frame.subtreeMin) < frame.index
+      || (includeLater && Math.max(frame.ancestorMax, frame.subtreeMax) > frame.index)) {
+      conflicts.add(frame.index)
+    }
+    const parent = stack.at(-1)
+    if (parent) {
+      parent.subtreeMin = Math.min(parent.subtreeMin, frame.subtreeMin)
+      parent.subtreeMax = Math.max(parent.subtreeMax, frame.subtreeMax)
+    }
+  }
+
+  for (const { index, path } of entries) {
+    while (stack.length && !workspacePathContains(stack.at(-1)!.path, path)) finishPath()
+    const parent = stack.at(-1)
+    stack.push({
+      index,
+      path,
+      ancestorMin: Math.min(parent?.ancestorMin ?? index, index),
+      ancestorMax: Math.max(parent?.ancestorMax ?? index, index),
+      subtreeMin: index,
+      subtreeMax: index,
+    })
+  }
+  while (stack.length) finishPath()
+  return conflicts
+}
+
 export function findContributedSourceConflictIndices(
   contributedPaths: readonly (readonly string[])[],
   existingPaths: readonly (readonly string[])[],
 ): Set<number> {
-  const entries: Array<{ existing: boolean, path: string, sourceIndex: number }> = []
-  for (let sourceIndex = 0; sourceIndex < contributedPaths.length; sourceIndex++) {
-    for (const path of contributedPaths[sourceIndex]!) {
-      entries.push({ existing: false, path, sourceIndex })
-    }
+  const entries = contributedPaths.flatMap((paths, index) => paths.map(path => ({ index, path })))
+  for (const paths of existingPaths) {
+    for (const path of paths) entries.push({ index: -1, path })
   }
-  for (let sourceIndex = 0; sourceIndex < existingPaths.length; sourceIndex++) {
-    for (const path of existingPaths[sourceIndex]!) {
-      entries.push({ existing: true, path, sourceIndex })
-    }
-  }
-  entries.sort((left, right) =>
-    compareWorkspacePathSegments(left.path, right.path)
-    || (left.existing === right.existing ? left.sourceIndex - right.sourceIndex : left.existing ? 1 : -1),
-  )
-
-  const throwable = new Set<number>()
-  const stack: Array<{
-    ancHasExisting: boolean
-    ancMinContrib: number
-    contribIndices: number[]
-    markedExisting: boolean
-    path: string
-  }> = []
-
-  for (const entry of entries) {
-    while (stack.length > 0 && !workspacePathContains(stack.at(-1)!.path, entry.path)) {
-      stack.pop()
-    }
-    let frame = stack.at(-1)
-    if (!frame || frame.path !== entry.path) {
-      const parent = frame
-      frame = {
-        ancHasExisting: parent ? parent.ancHasExisting : false,
-        ancMinContrib: parent ? parent.ancMinContrib : Number.POSITIVE_INFINITY,
-        contribIndices: [],
-        markedExisting: false,
-        path: entry.path,
-      }
-      stack.push(frame)
-    }
-
-    if (entry.existing) {
-      for (let index = stack.length - 1; index >= 0; index--) {
-        const ancestor = stack[index]!
-        if (ancestor.markedExisting) break
-        ancestor.markedExisting = true
-        for (const contributedIndex of ancestor.contribIndices) {
-          throwable.add(contributedIndex)
-        }
-        ancestor.contribIndices.length = 0
-      }
-      frame.ancHasExisting = true
-      continue
-    }
-
-    const ci = entry.sourceIndex
-    if (frame.ancHasExisting || frame.ancMinContrib < ci) {
-      throwable.add(ci)
-    }
-    for (let index = stack.length - 1; index >= 0; index--) {
-      const ancestor = stack[index]!
-      while (ancestor.contribIndices.length > 0 && ancestor.contribIndices.at(-1)! > ci) {
-        throwable.add(ancestor.contribIndices.pop()!)
-      }
-    }
-    if (ci < frame.ancMinContrib) frame.ancMinContrib = ci
-    if (!throwable.has(ci) && frame.contribIndices.at(-1) !== ci) {
-      frame.contribIndices.push(ci)
-    }
-  }
-
-  return throwable
+  return conflictingIndices(entries, false)
 }
 
 export function findOverlappingSourceKeys(sourcePaths: ReadonlyMap<string, readonly string[]>): Set<string> {
-  const entries: Array<{ key: string, path: string }> = []
-  for (const [key, paths] of sourcePaths) {
-    for (const path of paths) {
-      entries.push({ key, path })
-    }
-  }
-  entries.sort((left, right) =>
-    compareWorkspacePathSegments(left.path, right.path)
-    || (left.key < right.key ? -1 : left.key > right.key ? 1 : 0),
-  )
-
-  const overlapping = new Set<string>()
-  const stack: Array<{
-    ancFirstKey: string | undefined
-    ancHasMultiple: boolean
-    path: string
-    unmarkedKeys: string[]
-  }> = []
-
-  for (const entry of entries) {
-    while (stack.length > 0 && !workspacePathContains(stack.at(-1)!.path, entry.path)) {
-      stack.pop()
-    }
-    let frame = stack.at(-1)
-    if (!frame || frame.path !== entry.path) {
-      const parent = frame
-      frame = {
-        ancFirstKey: parent?.ancFirstKey,
-        ancHasMultiple: parent ? parent.ancHasMultiple : false,
-        path: entry.path,
-        unmarkedKeys: [],
-      }
-      stack.push(frame)
-    }
-
-    const { key } = entry
-    if (frame.ancHasMultiple || (frame.ancFirstKey !== undefined && frame.ancFirstKey !== key)) {
-      overlapping.add(key)
-    }
-    for (let index = stack.length - 1; index >= 0; index--) {
-      const ancestor = stack[index]!
-      if (ancestor.unmarkedKeys.length === 0) continue
-      let keptSameKey = false
-      for (const candidate of ancestor.unmarkedKeys) {
-        if (candidate === key) keptSameKey = true
-        else overlapping.add(candidate)
-      }
-      ancestor.unmarkedKeys.length = 0
-      if (keptSameKey) ancestor.unmarkedKeys.push(key)
-    }
-    if (frame.ancFirstKey === undefined) frame.ancFirstKey = key
-    else if (frame.ancFirstKey !== key) frame.ancHasMultiple = true
-    if (!overlapping.has(key) && frame.unmarkedKeys.at(-1) !== key) {
-      frame.unmarkedKeys.push(key)
-    }
-  }
-
-  return overlapping
+  const keys = [...sourcePaths.keys()]
+  const entries = keys.flatMap((key, index) => sourcePaths.get(key)!.map(path => ({ index, path })))
+  return new Set([...conflictingIndices(entries, true)].map(index => keys[index]!))
 }
 
 function ruleConflictBase(pattern: string): string {
@@ -294,18 +212,22 @@ export async function assertWorkspaceContribution(
   const rulePatterns = Object.keys(rules)
   const conflictPaths = conflictPathsOnce(definition, runtime)
 
+  let duplicateKey: string | undefined
   const contributedSources: ConflictSource[] = []
   for (const [key, source] of sourceEntries) {
     if (definition.sources?.[key]) {
-      throw agentDiagnostics.AGENT_R0325({ message: `[vitehub] ${capabilityId}() workspace contribution source "${key}" conflicts with an existing Workspace Source.` })
+      duplicateKey = key
+      break
     }
     contributedSources.push(normalizedContributionSource(key, source, runtime))
   }
-  const existingSources = Object.entries(definition.sources || {}).map(([existingKey, existingSource]) =>
+  const eligibleCount = contributedSources.filter(source => !source.requestOnly).length
+  const existingSources = eligibleCount === 0 ? [] : Object.entries(definition.sources || {}).map(([existingKey, existingSource]) =>
     normalizedContributionSource(existingKey, existingSource, runtime),
   )
 
-  const contributedPaths = await mapWithLimit(contributedSources, workspaceCheckConcurrency, async source =>
+  const compareSources = eligibleCount > 1 || existingSources.some(source => !source.requestOnly)
+  const contributedPaths = await mapWithLimit(compareSources ? contributedSources : [], workspaceCheckConcurrency, async source =>
     source.requestOnly ? [] : await conflictPaths(source),
   )
   const existingPaths = await mapWithLimit(existingSources, workspaceCheckConcurrency, async source =>
@@ -331,6 +253,8 @@ export async function assertWorkspaceContribution(
       }
     }
   }
+
+  if (duplicateKey !== undefined) throw agentDiagnostics.AGENT_R0325({ message: `[vitehub] ${capabilityId}() workspace contribution source "${duplicateKey}" conflicts with an existing Workspace Source.` })
 
   for (const pattern of rulePatterns) {
     for (const existingPattern of workspaceRulePatterns(definition)) {
@@ -408,7 +332,8 @@ async function workspaceSourcePathExists(
     }
     return check
   }
-  for (const path of resolvedPaths ?? await sourceConflictPaths(source, definition, runtime)) {
+  const paths = source.mountPath ? [source.mountPath] : resolvedPaths ?? await sourceConflictPaths(source, definition, runtime)
+  for (const path of paths) {
     for (const parent of parentPaths(path)) {
       if (await isNonDirectoryParent(parent)) return true
     }
@@ -516,7 +441,7 @@ export async function assertResolvedWorkspaceContributionSources(
   }
   if (contributedEntries.length === 0) return
 
-  const allSourceKeys = [...normalizedSources.keys()]
+  const allSourceKeys = contributedEntries.some(({ source }) => !source.requestOnly) ? [...normalizedSources.keys()] : []
   const resolvedSourcePaths = await mapWithLimit(allSourceKeys, workspaceCheckConcurrency, async (key) => {
     const source = normalizedSources.get(key)!
     return source.requestOnly ? [] : await conflictPaths(source)
@@ -524,7 +449,7 @@ export async function assertResolvedWorkspaceContributionSources(
   const sourcePathsByKey = new Map<string, readonly string[]>()
   for (let index = 0; index < allSourceKeys.length; index++) {
     const paths = resolvedSourcePaths[index]!
-    if (paths.length) sourcePathsByKey.set(allSourceKeys[index]!, paths)
+    sourcePathsByKey.set(allSourceKeys[index]!, paths)
   }
   const overlappingKeys = findOverlappingSourceKeys(sourcePathsByKey)
 
