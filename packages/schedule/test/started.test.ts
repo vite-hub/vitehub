@@ -367,7 +367,9 @@ describe("a cron Schedule across Workflow windows", () => {
     let maxConcurrentGets = 0
     let activeTerminates = 0
     let maxConcurrentTerminates = 0
-    const instanceStates = new Map<string, "running" | "terminated">([
+    let handoffOnLookup = false
+    let handoffOnCancel = false
+    const instanceStates = new Map<string, "running" | "terminated" | "complete">([
       [currentWindowId, "running"],
       [nextWindowId, "running"],
     ])
@@ -384,6 +386,11 @@ describe("a cron Schedule across Workflow windows", () => {
           if (failMode === "get-order") {
             if (instanceId === prevWindowId) throw new Error("earlier window get error")
             if (instanceId === currentWindowId) throw new Error("later window get error")
+          }
+          if (handoffOnLookup && instanceId === nextWindowId) {
+            handoffOnLookup = false
+            instanceStates.set(nextWindowId, "running")
+            throw new Error("(instance.not_found) Instance not found")
           }
           const state = instanceStates.get(instanceId)
           if (!state) throw new Error("(instance.not_found) Instance not found")
@@ -403,6 +410,9 @@ describe("a cron Schedule across Workflow windows", () => {
                 if (failMode === "cancel-order") {
                   if (instanceId === currentWindowId) throw new Error("earlier window cancel error")
                   if (instanceId === nextWindowId) throw new Error("later window cancel error")
+                }
+                if (handoffOnCancel && instanceId === currentWindowId) {
+                  instanceStates.set(nextWindowId, "running")
                 }
                 instanceStates.set(instanceId, "terminated")
               }
@@ -446,6 +456,17 @@ describe("a cron Schedule across Workflow windows", () => {
     expect(cancelled?.id).toBe(scheduleId)
     expect(maxConcurrentTerminates).toBe(2)
     expect(instanceStates.get(currentWindowId)).toBe("terminated")
+    expect(instanceStates.get(nextWindowId)).toBe("terminated")
+
+    instanceStates.set(currentWindowId, "complete")
+    instanceStates.delete(nextWindowId)
+    handoffOnLookup = true
+    expect((await useSchedule("reminder").get(scheduleId))[1]?.id).toBe(scheduleId)
+
+    instanceStates.set(currentWindowId, "running")
+    instanceStates.delete(nextWindowId)
+    handoffOnCancel = true
+    expect((await useSchedule("reminder").cancel(scheduleId))[0]).toBeUndefined()
     expect(instanceStates.get(nextWindowId)).toBe("terminated")
   })
 })

@@ -10,6 +10,7 @@ import { parseScheduleCronExpression } from "../cron.ts"
 import { createProcessWakeDriver, DEFAULT_CATCH_UP_MS } from "../internal/process-wake-runtime.ts"
 import { scheduleErrorDiagnostics } from "../error-diagnostics.ts"
 import { createScheduleError } from "../errors.ts"
+import { separateRunCheckpoint } from "./store.ts"
 import { createOccurrenceClaims } from "./claims.ts"
 import { isScheduleDue, scheduleOccurrencesBetween } from "./due.ts"
 import { executeStaticSchedule, toRunId } from "./execute.ts"
@@ -377,7 +378,7 @@ async function installRuntime(options: ProcessScheduleRuntimeOptions): Promise<S
       try {
         const schedule = scheduleCronRecord(entry)
         let scanEnd = currentMinute
-        if (latestBySchedule?.has(entry.name)) {
+        if (!(separateRunCheckpoint in options.scheduleRunStore) && latestBySchedule?.has(entry.name)) {
           const latest = latestBySchedule.get(entry.name)
           if (!latest) continue
           const latestMs = latest.scheduledAt.getTime()

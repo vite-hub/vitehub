@@ -237,6 +237,7 @@ describe("Process Schedule Runtime", () => {
       has: async key => kv.has(key),
       keys,
       set: async (key, value) => { kv.set(key, value) },
+      setMany(entries) { for (const [key, value] of entries) kv.set(key, value) },
     } })
     const oldTime = new Date("2026-11-08T09:00:00.000Z")
     const unfinishedTime = new Date("2026-11-09T09:50:00.000Z")
@@ -283,6 +284,7 @@ describe("Process Schedule Runtime", () => {
       has: async key => kv.has(key),
       keys: async (prefix?: string) => [...kv.keys()].filter(key => !prefix || key.startsWith(prefix)),
       set: async (key, value) => { kv.set(key, value) },
+      setMany(entries) { for (const [key, value] of entries) kv.set(key, value) },
     } })
     const staleTime = new Date("2026-11-08T09:00:00.000Z")
     const queuedTime = new Date("2026-11-09T09:20:00.000Z")
@@ -331,7 +333,7 @@ describe("Process Schedule Runtime", () => {
     expect(idleRun).toHaveBeenCalledWith(expect.objectContaining({ scheduledAt: new Date("2026-11-09T10:00:00.000Z") }))
   })
 
-  it("falls back to full catch-up window scan when listRunsBatch throws during startup recovery", async () => {
+  it.each(["failed lookup", "missing checkpoint"])("scans the full recovery window after a %s", async (scenario) => {
     const kv = new Map<string, unknown>()
     const baseStore = createKVScheduleRunStore({ kvStore: {
       delete: async key => { kv.delete(key) },
@@ -344,6 +346,11 @@ describe("Process Schedule Runtime", () => {
     const unfinishedTime = new Date("2026-11-09T09:50:00.000Z")
     await baseStore.createRun({ attemptCount: 1, createdAt: unfinishedTime, id: toRunId("static", "alpha", unfinishedTime), scheduleId: "alpha", scheduledAt: unfinishedTime, status: "running", target: "alpha", updatedAt: unfinishedTime })
 
+    if (scenario === "missing checkpoint") {
+      for (const key of kv.keys()) {
+        if (key.includes("/newest-run/")) kv.delete(key)
+      }
+    }
     const batchFailure = new Error("listRunsBatch unavailable")
     const onError = vi.fn()
     const run = vi.fn()
@@ -352,7 +359,7 @@ describe("Process Schedule Runtime", () => {
       now: () => new Date("2026-11-09T10:00:20.000Z"),
       onError,
       registry: { alpha: async () => ({ cron: "*/10 * * * *", run }) },
-      scheduleRunStore: {
+      scheduleRunStore: scenario === "missing checkpoint" ? baseStore : {
         ...baseStore,
         async listRunsBatch() {
           throw batchFailure
@@ -367,7 +374,7 @@ describe("Process Schedule Runtime", () => {
       await controller.close()
     }
 
-    expect(onError).toHaveBeenCalledWith(batchFailure)
+    if (scenario === "failed lookup") expect(onError).toHaveBeenCalledWith(batchFailure)
   })
 
   it("pools candidate recovery IDs across multiple active schedules into 100-key concurrent batches", async () => {
@@ -397,6 +404,7 @@ describe("Process Schedule Runtime", () => {
       has: async key => kv.has(key),
       keys: async (prefix?: string) => [...kv.keys()].filter(key => !prefix || key.startsWith(prefix)),
       set: async (key, value) => { kv.set(key, value) },
+      setMany(entries) { for (const [key, value] of entries) kv.set(key, value) },
     } })
 
     const names = ["s1", "s2", "s3", "s4"]
