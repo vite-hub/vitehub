@@ -38,7 +38,8 @@ export function github(input: GitHubSourceOptions): GitHubSource {
     pullsAt: async (sha, refOptions) => await (await load()).pullsAt(sha, refOptions),
     resolveRevision: async ctx => await (await load()).resolveRevision(ctx),
     getKeys: async ctx => await (await load()).getKeys(ctx),
-    hasKey: async (key, ctx) => {
+    async hasKey(key, ctx) {
+      if (this && this.getKeys !== source.getKeys) return (await this.getKeys(ctx)).some(candidate => candidate === key)
       const target = await load()
       return target.hasKey ? await target.hasKey(key, ctx) : (await target.getKeys(ctx)).includes(key)
     },

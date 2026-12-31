@@ -664,6 +664,8 @@ export function mcpResources<const TKey extends string = string>(options: McpRes
     return createResourceItem(entry.key, entry.resource, contents)
   }
 
+  const getKeys = async (ctx: SourceContext) => [...(await getEntryMap(ctx)).keys()]
+
   return {
     cache: options.cache,
     fingerprint: {
@@ -677,8 +679,9 @@ export function mcpResources<const TKey extends string = string>(options: McpRes
     },
     name: "mcpResources",
     capabilities: mcpResourcesSourceCapabilities,
-    getKeys: async ctx => [...(await getEntryMap(ctx)).keys()],
-    hasKey: async (key, ctx) => {
+    getKeys,
+    async hasKey(key, ctx) {
+      if (this && this.getKeys !== getKeys) return (await this.getKeys(ctx)).some(candidate => candidate === key)
       const entries = await getEntryMap(ctx)
       // SAFETY: Map.has checks membership for any string key at runtime and returns false for keys outside TKey.
       return entries.has(key as TKey)

@@ -42,7 +42,8 @@ export function files(entries: Record<string, FilesSourceEntry>, options: FilesS
     async getKeys() {
       return keys.slice()
     },
-    async hasKey(key: string) {
+    async hasKey(key, ctx) {
+      if (this && this.getKeys !== source.getKeys) return (await this.getKeys(ctx)).some(candidate => candidate === key)
       return items.has(key)
     },
     async getItem(key: string) {

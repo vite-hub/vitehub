@@ -223,6 +223,25 @@ describe("10WH r8 source optimizations", () => {
       await expect(collection.all({ limit: 0 })).rejects.toThrow("positive integer")
     })
 
+    it("binds a cursor to the input before asynchronous schema validation", async () => {
+      const rows = [{ id: 1 }, { id: 2 }]
+      const started = Promise.withResolvers<void>()
+      const resume = Promise.withResolvers<void>()
+      const schema = v.pipeAsync(v.object({ id: v.number() }), v.transformAsync(async (row) => {
+        started.resolve()
+        await resume.promise
+        return row
+      }))
+      const collection = defineCollection({ route: false, source: array(rows, { schema }) })
+      const pending = collection.page({ limit: 1, query: {} })
+      await started.promise
+      rows.unshift({ id: 0 })
+      resume.resolve()
+      const first = await pending
+      await expect(collection.page({ cursor: first.nextCursor!, limit: 1, query: {} }))
+        .rejects.toMatchObject({ reason: "stale" })
+    })
+
     it("defers cursor hashing for selective single-page queries and still detects in-place mutations on multi-page cursors", async () => {
       const withBigInt = Array.from({ length: 200 }, (_, i) => ({
         category: i === 42 ? "rare" : "common",
@@ -311,6 +330,9 @@ describe("10WH r8 source optimizations", () => {
       const filesSrc = files({ "a.md": "A", "b.md": "B" })
       await expect(filesSrc.hasKey?.("a.md", { rootDir: "/" })).resolves.toBe(true)
       await expect(filesSrc.hasKey?.("c.md", { rootDir: "/" })).resolves.toBe(false)
+
+      const filtered = useSource({ ...filesSrc, async getKeys() { return ["a.md"] } })
+      await expect(filtered.exists("b.md")).resolves.toEqual([undefined, false])
 
       const fileSrc = file({ content: "A", workspacePath: "only.md" })
       await expect(fileSrc.hasKey?.("only.md", { rootDir: "/" })).resolves.toBe(true)

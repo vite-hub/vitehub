@@ -495,7 +495,17 @@ export function array<TItem, const TFilter extends string = never>(
   const maxValues = options.maxLimit ?? defaultMaxLimit
   const signatureFields = JSON.stringify({ search: [...searchFields].sort(), sort: options.sort ? { direction: options.sort.direction ?? "asc", field: options.sort.field, order: "numeric-first-latin-fold-v1" } : null })
 
-  async function snapshot(signal: AbortSignal | undefined): Promise<{ digest: string | undefined, items: readonly TItem[], rawItems: readonly unknown[] }> {
+  function captureCursorInput(items: readonly unknown[]) {
+    try {
+      const serialized = JSON.stringify(items)
+      return () => serialized
+    }
+    catch (error) {
+      return () => { throw error }
+    }
+  }
+
+  async function snapshot(signal: AbortSignal | undefined, pageLimit = Infinity): Promise<{ digest: string | undefined, items: readonly TItem[], cursorInput: () => string }> {
     const result = typeof load === "function" ? await load({ signal }) : load
     signal?.throwIfAborted()
     const items: unknown = Array.isArray(result) ? result : Reflect.get(Object(result), "items")
@@ -508,6 +518,9 @@ export function array<TItem, const TFilter extends string = never>(
     }
     const explicitDigest = digest === undefined ? undefined : String(digest)
     const schema = options.schema
+    const cursorInput = schema && !explicitDigest && items.length > pageLimit
+      ? captureCursorInput(items)
+      : () => JSON.stringify(items)
     if (schema) {
       const parsed = await Promise.all(items.map(async (item, index) => {
         try {
@@ -517,10 +530,10 @@ export function array<TItem, const TFilter extends string = never>(
           throw sourceErrorDiagnostics.SOURCE_R0006({ cause, message: `[vitehub] array() item ${index} does not match its schema: ${cause instanceof Error ? cause.message : String(cause)}` })
         }
       }))
-      return { digest: explicitDigest, items: parsed, rawItems: items }
+      return { digest: explicitDigest, items: parsed, cursorInput }
     }
     // SAFETY: Without a schema, the loader's declared element type is the item contract.
-    return { digest: explicitDigest, items: items as readonly TItem[], rawItems: items }
+    return { digest: explicitDigest, items: items as readonly TItem[], cursorInput }
   }
 
   const querySchema: StandardSchemaV1<ArrayCollectionQueryInput<TFilter>, ArrayCollectionQuery<TFilter>> = {
@@ -565,7 +578,7 @@ export function array<TItem, const TFilter extends string = never>(
     pagination: "provider",
     querySchema,
     async load({ cursor, limit, query, signal }) {
-      const { digest: explicitDigest, items, rawItems } = await snapshot(signal)
+      const { digest: explicitDigest, items, cursorInput } = await snapshot(signal, cursor ? -1 : limit)
       const normalized = normalizeQuery(query)
       const compiledQuery = compileQuery(normalized, compiledFilterPaths)
       const decoded = await cursorCodec.decode(cursor)
@@ -574,7 +587,7 @@ export function array<TItem, const TFilter extends string = never>(
       const ensureCursorState = async () => {
         if (digest) return
         const [resolvedDigest, resolvedSignature] = await Promise.all([
-          explicitDigest !== undefined ? explicitDigest : sha256(JSON.stringify(rawItems)),
+          explicitDigest !== undefined ? explicitDigest : sha256(cursorInput()),
           sha256(`${signatureFields}\n${JSON.stringify(normalized)}`),
         ])
         digest = resolvedDigest

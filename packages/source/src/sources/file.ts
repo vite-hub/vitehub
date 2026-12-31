@@ -91,7 +91,8 @@ export function file<const TKey extends string = string>(input: FileSourceInput<
     async getKeys() {
       return [key]
     },
-    async hasKey(requestedKey: string) {
+    async hasKey(requestedKey, ctx) {
+      if (this && this.getKeys !== source.getKeys) return (await this.getKeys(ctx)).some(candidate => candidate === requestedKey)
       return requestedKey === key
     },
     async getMeta(requestedKey: TKey, ctx: SourceContext) {
