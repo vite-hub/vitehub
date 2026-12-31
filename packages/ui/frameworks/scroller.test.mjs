@@ -11,7 +11,7 @@ import { generate } from "./generate.ts"
 generate()
 
 const root = fileURLToPath(new URL("./", import.meta.url))
-const engines = { "comments/core": "comments-core", diffs: "diffs", "file-tree": "file-tree", highlight: "highlight", "diffs/core": "diffs-core", "editor/core": "editor-core", "file-tree/core": "file-tree-core", "highlight/core": "highlight-core", "markdown": "markdown", "markdown/core": "markdown-core", "markdown/string-core": "markdown-string-core", "message-parts": "message-parts", "motion": "motion" }
+const engines = { "comments/core": "comments-core", diffs: "diffs", "file-tree": "file-tree", highlight: "highlight", "diffs/core": "diffs-core", "editor/core": "editor-core", "file-tree/core": "file-tree-core", "highlight/core": "highlight-core", "markdown": "markdown", "markdown/core": "markdown-core", "markdown/string-core": "markdown-string-core", "message-parts": "message-parts", "motion": "motion", "motion/core": "motion-core" }
 const vueCompiler = await import(createRequire(new URL("../package.json", import.meta.url)).resolve("vue/compiler-sfc"))
 const server = await createServer({
   cacheDir: `${root}node_modules/.vite-scroller`,
@@ -194,6 +194,23 @@ for (const [name, url] of cases) {
     console.log(`${name}: scrollTop per frame after a tall message: ${moves.join(" -> ")}; message offset at the end: ${painted.offset}px`)
     assert.ok(painted.offset <= 64 + 1 && painted.offset >= 0, `the message sits ${painted.offset}px below the top`)
     assert.equal(moves.length, 2, `scrollTop went through ${moves.join(", ")}`)
+    assert.deepEqual(errors, [])
+    await page.close()
+  })
+
+  test(`${name}: a short new message at the end stays where it was put while text grows below it`, async () => {
+    const page = await browser.newPage({ reducedMotion: "reduce", viewport: { height: 700, width: 900 } })
+    const errors = await open(page, url)
+    await page.evaluate(() => window.scroller.send("short", "A short question"))
+    await settled(page)
+    const held = await top(page)
+    const height = await page.locator(viewport).evaluate(node => node.scrollHeight)
+    for (let turn = 0; turn < 4; turn += 1) {
+      await page.evaluate(text => window.scroller.grow("short", text), growth)
+      await frame(page)
+    }
+    assert.ok(await page.locator(viewport).evaluate((node, before) => node.scrollHeight > before + 100, height), "the text did not grow")
+    assert.equal(await top(page), held, "the viewport followed the text below an anchored message")
     assert.deepEqual(errors, [])
     await page.close()
   })

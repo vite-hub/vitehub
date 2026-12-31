@@ -120,7 +120,7 @@ export interface CommentsOutboxState {
   /** Removes the waiting comment or reply. `false` while it is on its way. */
   dismiss: (id: string) => Promise<boolean>;
   /** Changes the text of the waiting comment or reply. A refused one goes back in the queue. `false` while it is on its way. */
-  edit: (id: string, body: string, mentions?: string[]) => Promise<boolean>;
+  edit: (id: string, body: string, mentions?: string[], mentionNames?: Record<string, string>) => Promise<boolean>;
 }
 
 export interface CommentsState {
@@ -190,9 +190,9 @@ export interface CommentsState {
   /** Closes the thread, returning false when unsent text prevents closing or navigation. */
   close: () => boolean;
   /** Starts a thread on the subject. The anchor defaults to the whole page. */
-  create: (input: { body: string; mentions?: string[]; attachments?: string[]; files?: Blob[] | Promise<Blob[]>; anchor?: CommentAnchor }) => Promise<CommentThread>;
-  reply: (threadId: string, body: string, mentions?: string[], attachments?: string[], files?: Blob[] | Promise<Blob[]>) => Promise<CommentThread>;
-  edit: (threadId: string, messageId: string, body: string, mentions?: string[]) => Promise<CommentThread>;
+  create: (input: { body: string; mentions?: string[]; mentionNames?: Record<string, string>; attachments?: string[]; files?: Blob[] | Promise<Blob[]>; anchor?: CommentAnchor }) => Promise<CommentThread>;
+  reply: (threadId: string, body: string, mentions?: string[], attachments?: string[], files?: Blob[] | Promise<Blob[]>, mentionNames?: Record<string, string>) => Promise<CommentThread>;
+  edit: (threadId: string, messageId: string, body: string, mentions?: string[], mentionNames?: Record<string, string>) => Promise<CommentThread>;
   remove: (threadId: string, messageId?: string) => Promise<CommentThread | null>;
   resolve: (threadId: string) => Promise<CommentThread>;
   reopen: (threadId: string) => Promise<CommentThread>;

@@ -623,13 +623,32 @@ it("suggests the right agent by username even when two names match", async () =>
   expect(await call("comments.users", { query: "review-2" })).toEqual({ ok: true, output: [agent] })
 })
 
+it("assigns distinct labels to namesakes and does not count a prefix as a second mention", async () => {
+  const people = [
+    { id: "one", name: "Reviewer", username: "review" },
+    { id: "two", name: "Reviewer", username: "review-2" },
+    { id: "three", name: "Reviewer Team", username: "team" },
+  ]
+  setup(defineComments({ authorize: () => true, people: { byIds: ids => people.filter(user => ids.includes(user.id)), search: () => people } }))
+  const picked = { ...input, body: "@review @Reviewer", mentions: ["one"], mentionNames: { one: "review" } }
+  const created = await create(member, picked)
+  expect(created.messages[0]?.mentionNames).toEqual(picked.mentionNames)
+  expect(await call("comments.create", { ...picked, body: "@Reviewer" })).toMatchObject({ ok: false, failure: { code: "COMMENTS_R0007" } })
+  expect(await call("comments.create", { ...picked, body: "@team", mentionNames: { one: "team" } })).toMatchObject({ ok: false, failure: { code: "COMMENTS_R0007" } })
+  for (const mentions of [["one", "two"], ["two", "one"]]) {
+    const thread = await create(member, { ...input, body: "@Reviewer @review", mentions })
+    expect(thread.messages[0]?.mentionNames).toEqual({ one: "review", two: "Reviewer" })
+  }
+  expect(await call("comments.create", { ...input, body: "@Reviewer Team", mentions: ["one", "three"] })).toMatchObject({ ok: false, failure: { code: "COMMENTS_R0007" } })
+})
+
 it("binds a username to its recipient on create, reply, list and edit across renames", async () => {
   const agent = { id: "session", kind: "agent" as const, name: "Reviewer", username: "review-2" }
   const person = { id: "person", name: "Reviewer", username: "review" }
   const users = [agent, person]
   const onMention = vi.fn()
   setup(defineComments({ authorize: () => true, onMention, people: { byIds: ids => users.filter(user => ids.includes(user.id)), search: () => users } }))
-  for (const body of ["@review-2", "@Reviewer", "text@review"]) {
+  for (const body of ["@review-2", "text@review"]) {
     expect(await call("comments.create", { ...input, body, mentions: [person.id] })).toMatchObject({ ok: false, failure: { code: "COMMENTS_R0007" } })
   }
   const thread = await create(member, { ...input, body: "Hi @review!", mentions: [person.id] })
@@ -637,14 +656,16 @@ it("binds a username to its recipient on create, reply, list and edit across ren
   expect(message).toMatchObject({ mentions: ["person"], mentionNames: { person: "review" } })
   expect(await call("comments.reply", { threadId: thread.id, body: "@review-2", mentions: [agent.id] })).toMatchObject({ ok: true })
   expect(await call("comments.list", { mentions: true }, agent)).toMatchObject({ ok: true, output: [{ messages: [{ id: message.id }, { mentionNames: { session: "review-2" } }] }] })
+  expect(await call("comments.reply", { threadId: thread.id, body: "@Reviewer", mentions: [person.id] })).toMatchObject({ ok: true, output: { messages: [{}, {}, { mentionNames: { person: "Reviewer" } }] } })
+  expect(await call("comments.reply", { threadId: thread.id, body: "@Reviewer", mentions: [person.id, agent.id] })).toMatchObject({ ok: false, failure: { code: "COMMENTS_R0007" } })
   person.username = "renamed"
   agent.username = "review"
   expect(await call("comments.reply", { threadId: thread.id, body: "@review", mentions: [person.id] })).toMatchObject({ ok: false, failure: { code: "COMMENTS_R0007" } })
   const edit = { threadId: thread.id, messageId: message.id, body: "Hi @review! Thanks.", mentions: [person.id] }
-  expect(await call("comments.edit", edit)).toMatchObject({ ok: true, output: { messages: [{ mentions: ["person"], mentionNames: { person: "review" } }, {}] } })
+  expect(await call("comments.edit", edit)).toMatchObject({ ok: true, output: { messages: [{ mentions: ["person"], mentionNames: { person: "review" } }, {}, {}] } })
   expect(await call("comments.edit", { ...edit, mentions: [person.id, agent.id] })).toMatchObject({ ok: false, failure: { code: "COMMENTS_R0007" } })
   await Promise.all(pending)
-  expect(onMention).toHaveBeenCalledTimes(2)
+  expect(onMention).toHaveBeenCalledTimes(3)
 })
 
 it("uses Auth user fields to authorize mentions and keeps suggestions public", async () => {

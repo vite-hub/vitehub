@@ -105,7 +105,7 @@ export interface CommentsOutbox {
   /** Removes a draft and its waiting replies. `false` if it is gone or the server may already have it. */
   dismiss: (id: string) => Promise<boolean>
   /** Changes a draft and requeues a refused entry. `false` if it is gone or the server may already have it. */
-  edit: (id: string, body: string, mentions?: string[]) => Promise<boolean>
+  edit: (id: string, body: string, mentions?: string[], mentionNames?: Record<string, string>) => Promise<boolean>
   /** Removes every entry of the account, such as at sign-out. */
   clear: () => Promise<void>
 }
@@ -402,6 +402,7 @@ export function createOutbox(options: CommentsOutboxOptions, host: CommentsOutbo
     body: entry.input.body,
     author: author(),
     mentions: entry.input.mentions ?? [],
+    ...(entry.input.mentionNames ? { mentionNames: entry.input.mentionNames } : {}),
     attachments: entry.input.attachments ?? [],
     createdAt: entry.createdAt,
     delivery: commentDelivery(entry),
@@ -911,11 +912,16 @@ export function createOutbox(options: CommentsOutboxOptions, host: CommentsOutbo
       kick()
       return true
     },
-    async edit(id, body, mentions) {
+    async edit(id, body, mentions, mentionNames) {
+      function fieldsFor(entry: CommentsOutboxEntry) {
+        const labels = { ...entry.input.mentionNames, ...mentionNames }
+        const kept = Object.fromEntries(Object.entries(labels).filter(([key]) => (mentions ?? entry.input.mentions)?.includes(key)))
+        return { body, ...(mentions ? { mentions } : {}), ...(entry.input.mentionNames || mentionNames ? { mentionNames: kept } : {}) }
+      }
       id = entryId(id)
       const local = await unsavedEntry(id)
       if (local) {
-        const input = { ...local.entry.input, body, ...(mentions ? { mentions } : {}) }
+        const input = { ...local.entry.input, ...fieldsFor(local.entry) }
         // SAFETY: `input` keeps the kind of the entry.
         local.entry = { ...local.entry, input, status: "pending", error: undefined } as CommentsOutboxEntry
         merge()
@@ -925,7 +931,7 @@ export function createOutbox(options: CommentsOutboxOptions, host: CommentsOutbo
       const edited = await update((drafts) => {
         const entry = drafts.get(id)
         if (!entry || !changeable(entry)) return false
-        const fields = { body, ...(mentions ? { mentions } : {}) }
+        const fields = fieldsFor(entry)
         if (entry.kind === "create") drafts.set(id, { ...entry, input: { ...entry.input, ...fields }, status: "pending", error: undefined })
         else drafts.set(id, { ...entry, input: { ...entry.input, ...fields }, status: "pending", error: undefined })
         return true

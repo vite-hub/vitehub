@@ -113,6 +113,7 @@ export type CommentComposerSlots<Children = unknown> = {
 export interface CommentComposerProps {
   modelValue?: string;
   mentions?: string[];
+  initialMentionNames?: Record<string, string>;
   files?: File[];
   user?: CommentUser;
   variant?: CommentComposerVariant;
@@ -185,7 +186,7 @@ export interface CommentReplyProps {
   people?: CommentUser[];
   users?: (query: string) => Promise<CommentUser[]>;
   attachmentUrl?: CommentAttachmentUrl;
-  onEdit?: (messageId: string, body: string, mentions: string[]) => Done;
+  onEdit?: (messageId: string, body: string, mentions: string[], mentionNames?: Record<string, string>) => Done;
   onDelete?: (messageId: string) => Done;
 }
 
@@ -228,8 +229,8 @@ export interface CommentThreadProps {
   defaultMentions?: string[];
   files?: File[];
   defaultFiles?: File[];
-  onReply?: (body: string, mentions: string[], files: File[]) => Done;
-  onEdit?: (messageId: string, body: string, mentions: string[]) => Done;
+  onReply?: (body: string, mentions: string[], files: File[], mentionNames?: Record<string, string>) => Done;
+  onEdit?: (messageId: string, body: string, mentions: string[], mentionNames?: Record<string, string>) => Done;
   onDelete?: (messageId: string) => Done;
   onCopyLink?: () => void | Promise<void>;
   onDeleteThread?: () => void | Promise<void>;

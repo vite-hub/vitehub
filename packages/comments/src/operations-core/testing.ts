@@ -94,7 +94,7 @@ function thread(store: Store, id: string): CommentThread {
   return found
 }
 
-function message(store: Store, user: CommentUser, input: { id?: string, threadId: string, body: string, mentions?: string[], attachments?: string[] }): CommentMessage {
+function message(store: Store, user: CommentUser, input: { id?: string, threadId: string, body: string, mentions?: string[], mentionNames?: Record<string, string>, attachments?: string[] }): CommentMessage {
   const body = input.body.trim()
   if (!body && !input.attachments?.length) throw commentsErrorDiagnostics.COMMENTS_R0005()
   return {
@@ -103,6 +103,7 @@ function message(store: Store, user: CommentUser, input: { id?: string, threadId
     body,
     author: copy(user),
     mentions: [...(input.mentions ?? [])],
+    ...(input.mentionNames ? { mentionNames: copy(input.mentionNames) } : {}),
     attachments: [...(input.attachments ?? [])],
     createdAt: store.now(),
   }
@@ -189,6 +190,7 @@ function view(store: Store, user: CommentUser): MemoryTransport {
       if (!body) throw commentsErrorDiagnostics.COMMENTS_R0005()
       target.body = body
       target.mentions = input.mentions ?? target.mentions
+      if (input.mentionNames) target.mentionNames = copy(input.mentionNames)
       target.editedAt = store.now()
       return save(found)
     },
