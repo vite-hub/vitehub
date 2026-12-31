@@ -152,15 +152,14 @@ export function createPostHogAnalyticsDriver(options: PostHogAnalyticsOptions): 
       return orderGroupedRows(names, rows, row => row.group)
     },
     async funnel(query) {
-      let from = ""
-      const counts = query.steps.map((name, index) => {
-        const conditions = `${inRange(query)} and event = ${quote(eventName(name))} and ${visitor} is not null`
-        from = index === 0
-          ? `(select ${visitor} as visitor, min(timestamp) as reached from events where ${conditions} group by visitor)`
-          : `(select e.visitor as visitor, min(e.at) as reached from (select ${visitor} as visitor, timestamp as at from events where ${conditions}) as e inner join ${from} as p on p.visitor = e.visitor where e.at >= p.reached group by visitor)`
-        return `(select count() from ${from})`
-      })
-      const [row = []] = await hogql(`select ${counts.join(", ")}`)
+      const steps = query.steps.map(name => quote(eventName(name)))
+      const windowMs = Math.max(1, query.until - query.since)
+      const counts = steps.map((_, index) => `countIf(level >= ${index + 1})`).join(", ")
+      const conditions = steps.map(name => `event = ${name}`).join(", ")
+      const names = [...new Set(steps)].join(", ")
+      const [row = []] = await hogql(
+        `select ${counts} from (select windowFunnel(${windowMs})(_toUInt64(toUnixTimestamp64Milli(timestamp)), ${conditions}) as level from events where ${inRange(query)} and event in (${names}) and ${visitor} is not null group by ${visitor})`,
+      )
       return query.steps.map((event, index) => ({ event, visitors: Number(row[index] ?? 0) }))
     },
   }
