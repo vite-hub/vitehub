@@ -23,6 +23,7 @@ const textSurfaces = [
   ...boxSurfaces,
   "packages/ui/comment-marks.css",
   "packages/internal/src/runtime",
+  "packages/channels/src/simulator/page.ts",
   "packages/comments/src",
   "packages/connections/src",
   "packages/vite-hub/src/page",
@@ -352,8 +353,13 @@ function scanTextSizes(file: string, text: string): Finding[] {
   const sizes = /(?<![\w-])(?:font(?:-size|Size)?\s*:\s*["'`]?(?:[1-9]00\s+)?|font-size=["']|text-\[(?:length:)?)(\d*\.?\d+)(rem|px)?(?![\w.%])/g
   return [...source.matchAll(sizes)].flatMap((match) => {
     const size = pixels(match[1]!, match[2] ?? "px")
-    const initials = size < 12 && /avatar|logo/.test(file + source.slice(source.lastIndexOf("}", match.index), match.index))
-    if (size === 0 || size > 16 || textSizes.has(Number(size.toFixed(3))) || initials) return []
+    if (size === 0 || size > 16 || textSizes.has(Number(size.toFixed(3)))) return []
+    if (size < 12 && file.endsWith("/console-avatar.vue") && /\bsize-[1-6]\s+$/.test(source.slice(0, match.index))) return []
+    const block = source.lastIndexOf("{", match.index)
+    const selector = source.slice(source.lastIndexOf("}", block) + 1, block).split("{").at(-1)!
+    const dimensions = [...source.slice(block, source.indexOf("}", match.index)).matchAll(/\b(?:width|height):\s*([\d.]+)(rem|px)\b/g)]
+    const initials = size < 12 && /avatar|logo/.test(selector) && dimensions.length > 0 && dimensions.every(dim => pixels(dim[1]!, dim[2]!) <= 24)
+    if (initials) return []
     return [{ file, line: source.slice(0, match.index).split("\n").length, rule: "text size", text: match[0] }]
   })
 }
@@ -369,7 +375,7 @@ function scanIcons(file: string, source: string): Finding[] {
 function scanBoxes(scanFile: (file: string, text: string) => Finding[], exempt: string[] = [], roots = boxSurfaces): Finding[] {
   const files = new Set(roots.flatMap((surface) => {
     const root = join(repoRoot, surface)
-    return surface.endsWith(".css") ? [root] : walkFiles(root, { ignoreDirs }).filter(file => sourceFile.test(file) || /\.(tsx|svelte)$/.test(file))
+    return /\.(css|ts)$/.test(surface) ? [root] : walkFiles(root, { ignoreDirs }).filter(file => sourceFile.test(file) || /\.(tsx|svelte)$/.test(file))
   }).map(file => relative(repoRoot, file)))
   return [...files].sort()
     .filter(path => !path.endsWith(".test.ts") && ![...allowed, ...exempt].some(prefix => path.startsWith(prefix)))
@@ -486,13 +492,14 @@ describe("design rules", () => {
       ".d { font-size: 15px }",
       ".e { font-size: 1.5rem }",
       ".f { font-size: max(0.85em, 0.75rem) }",
-      ".avatar { font-size: 9px }",
+      ".avatar { font-size: 9px; height: 24px }",
       ".avatar { font-size: 15px }",
       "<i class=\"text-[10px]/3\" />",
       "<i class=\"text-[13px]\" />",
       "<text font-size=\"10\" />",
       "{ fontSize: \"12.5px\" }",
-    ].join("\n")).map(finding => finding.line)).toEqual([2, 3, 4, 8, 9, 11, 12])
+      ".avatar { font-size: 10px; height: 2rem }",
+    ].join("\n")).map(finding => finding.line)).toEqual([2, 3, 4, 8, 9, 11, 12, 13])
   })
 
   describe("hand-written motion", () => {
