@@ -8,7 +8,7 @@ import { scheduleKVSetManyPartial } from "./kv-storage.ts"
 import type { ScheduleKVSetOptions, ScheduleKVStorage, ScheduleKVWriteEntry } from "./kv-storage.ts"
 import { scheduleErrorDiagnostics } from "../error-diagnostics.ts"
 
-export const separateRunCheckpoint = Symbol("vitehub.schedule.separate-run-checkpoint")
+export const separateRunCheckpoint: unique symbol = Symbol("vitehub.schedule.separate-run-checkpoint")
 export const scheduleRunStoreBatch: unique symbol = Symbol("vitehub.schedule.run-store-batch")
 
 export interface ScheduleRunStoreBatch {
