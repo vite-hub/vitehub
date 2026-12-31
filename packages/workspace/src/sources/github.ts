@@ -2,7 +2,7 @@ import { forgeEnv, readForgeEnv } from "@vite-hub/internal/forge"
 import { markSourceOrigin } from "@vite-hub/internal/object"
 import { github as createGitHubSource, type GitHubSourceOptions as SourcePackageGitHubSourceOptions } from "@vite-hub/source"
 
-import { matchesAny } from "../core/glob.ts"
+import { createMatchesAny } from "../core/glob.ts"
 import { resolveGitHubIgnore } from "./github-ignore.ts"
 import { prepareWorkspaceSource } from "./preparation.ts"
 import { withWorkspaceRuntimeOptions } from "./runtime-options.ts"
@@ -97,7 +97,7 @@ export function github(input: GitHubSourceInput): WorkspaceSource {
       const { cache, ignore, include: sourceInclude, ref, repo, root } = options
       const subset = github({ auth: options.auth, cache, ignore, include: [...include], ref, repo, root })
       if (!sourceInclude) return subset
-      const holds = (key: string) => matchesAny(key, typeof sourceInclude === "string" ? sourceInclude : [...sourceInclude])
+      const holds = createMatchesAny(sourceInclude)
       const getKeys = async (ctx: Parameters<WorkspaceSource["getKeys"]>[0]) => (await subset.getKeys(ctx)).filter(holds)
       const filtered: WorkspaceSource = {
         ...subset,

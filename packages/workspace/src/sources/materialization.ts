@@ -1,5 +1,6 @@
 import { posix } from "node:path"
 import { createHash } from "node:crypto"
+import { mapWithLimit } from "@vite-hub/internal/concurrency"
 
 import { workspaceError } from "../core/errors.ts"
 import { contentStreamChunks, contentStreamToBytes, decodeFile, isWorkspaceBytes, normalizeWorkspacePath, sha256 } from "../core/path.ts"
@@ -7,7 +8,6 @@ import { createSourceContext, normalizeWorkspaceSources, sourceMountContainsPath
 import { prepareWorkspaceSource } from "./preparation.ts"
 import { normalizeMetadataValue, normalizeSourceFileMetadata } from "./file-metadata.ts"
 import { normalizeSourceItemPath, normalizeWorkspaceSourceItemPath, sourceItemContent } from "./source-items.ts"
-import { createSearchRegExp, searchText } from "../core/search.ts"
 import { withWorkspaceStoreMutation } from "../storage/mutation.ts"
 import { workspaceStoreIdentity } from "../storage/identity.ts"
 import { resolveWorkspaceStoreTarget } from "../storage/target.ts"
@@ -20,9 +20,6 @@ import type {
   ReadFileOptions,
   ReadFileResult,
   SourceContext,
-  WorkspaceFile,
-  WorkspaceSearchHit,
-  WorkspaceSearchQuery,
   WorkspaceSourceItem,
   WorkspaceContentStream,
   WorkspaceStat,
@@ -276,8 +273,11 @@ function checkpointItems(items: Record<string, LazyMaterializedMetadata>) {
   return Object.keys(items).length ? items : undefined
 }
 
+const materializationConcurrency = 16
+const utf8Encoder = new TextEncoder()
+
 function contentSize(content: string | Uint8Array) {
-  return isWorkspaceBytes(content) ? content.byteLength : new TextEncoder().encode(content).byteLength
+  return isWorkspaceBytes(content) ? content.byteLength : utf8Encoder.encode(content).byteLength
 }
 
 function observableFileMetadata(metadata: Record<string, unknown> | undefined): Record<string, unknown> {
@@ -399,8 +399,8 @@ function materializationPaths(options: WorkspaceMaterializeSourcesOptions | unde
 }
 
 function contentEquals(left: string | Uint8Array, right: string | Uint8Array) {
-  const leftBytes = isWorkspaceBytes(left) ? left : new TextEncoder().encode(left)
-  const rightBytes = isWorkspaceBytes(right) ? right : new TextEncoder().encode(right)
+  const leftBytes = isWorkspaceBytes(left) ? left : utf8Encoder.encode(left)
+  const rightBytes = isWorkspaceBytes(right) ? right : utf8Encoder.encode(right)
   return leftBytes.byteLength === rightBytes.byteLength && leftBytes.every((byte, index) => byte === rightBytes[index])
 }
 
@@ -849,6 +849,7 @@ async function* iterateMaterializationEntries(
   }
 
   for (const key of await source.source.getKeys(ctx)) {
+    throwIfAborted(options?.signal)
     const upstreamMeta = await source.source.getMeta?.(key, ctx)
     const { path, sourcePath } = normalizeWorkspaceSourceItemPath(source, key, { operation: "source materialization" })
     if (!materializationPathMatches(path, options)) continue
@@ -1070,6 +1071,12 @@ async function materializeWorkspaceSourcesInternal(
         })
         lastProgressAt = Date.now()
       }
+      let existingPaths: Map<string, "directory" | "file"> | undefined
+      const recordExistingPath = (path: string, ancestors = parentDirectoryPaths(path)) => {
+        if (!existingPaths) return
+        existingPaths.set(path, "file")
+        for (const directory of ancestors) existingPaths.set(directory, "directory")
+      }
       const writeOne = async (entry: MaterializationEntry, item: WorkspaceSourceItem) => {
         const path = entry.path
         const metadata = normalizeSourceFileMetadata(item.metadata || {})
@@ -1118,6 +1125,7 @@ async function materializeWorkspaceSourcesInternal(
             else delete itemMetadata[path]
           })
         }))
+        recordExistingPath(path)
         sourceFiles++
         sourceBytes += written.size || 0
         persistedBytesDelta += (written.size || 0) - (tracked
@@ -1152,29 +1160,39 @@ async function materializeWorkspaceSourcesInternal(
         pendingDirectories.clear()
         const replaced: typeof batch = []
         const written = await control.mutate(() => withWorkspaceStoreMutation(store, async () => {
-          const existingPaths = new Map((await store.list(source.mountPath, { recursive: true })).map(entry => [entry.path, entry.type]))
-          const verifiedPaths = new Map<string, "directory" | "file" | undefined>()
-          const pathType = async (path: string) => {
-            const listed = existingPaths.get(path)
-            if (listed) return listed
-            if (!verifiedPaths.has(path)) verifiedPaths.set(path, (await store.stat(path))?.type)
-            return verifiedPaths.get(path)
+          if (!existingPaths) {
+            existingPaths = new Map((await store.list(source.mountPath, { recursive: true })).map(entry => [entry.path, entry.type]))
+            if (source.mountPath) {
+              for (const directory of parentDirectoryPaths(source.mountPath)) existingPaths.set(directory, "directory")
+              existingPaths.set(source.mountPath, "directory")
+            }
           }
+          const knownPaths = existingPaths
+          const ancestorMap = new Map(batch.map(({ entry }) => [entry.path, parentDirectoryPaths(entry.path)]))
+          const pathsToStat = [...new Set(batch.flatMap(({ entry }) => [...ancestorMap.get(entry.path)!, entry.path]).filter(path => !knownPaths.has(path)))]
+          const verifiedPaths = new Map<string, "directory" | "file" | undefined>(pathsToStat.length
+            ? await mapWithLimit(pathsToStat, materializationConcurrency, async (path) => {
+                throwIfAborted(options.signal)
+                return [path, (await store.stat(path))?.type] as const
+              })
+            : [])
+          throwIfAborted(options.signal)
+          const pathType = (path: string) => knownPaths.get(path) ?? verifiedPaths.get(path)
           const missingDirectories = new Set<string>()
-          const fresh = []
+          const freshCandidates = []
           for (const { entry, item } of batch) {
-            const ancestors = parentDirectoryPaths(entry.path)
             let blocked = false
-            const absent = []
-            for (const directory of ancestors) {
-              const type = await pathType(directory)
+            const absent: string[] = []
+            for (const directory of ancestorMap.get(entry.path)!) {
+              const type = pathType(directory)
               if (type === "file") {
                 blocked = true
                 break
               }
-              if (!type && directory !== source.mountPath && sourceMountOwnsPath(source, directory)) absent.push(directory)
+              if (type === "directory") knownPaths.set(directory, "directory")
+              else if (directory !== source.mountPath && sourceMountOwnsPath(source, directory)) absent.push(directory)
             }
-            if (blocked || await pathType(entry.path)) {
+            if (blocked || pathType(entry.path)) {
               replaced.push({ entry, item })
               continue
             }
@@ -1185,8 +1203,9 @@ async function materializeWorkspaceSourcesInternal(
               source: source.key,
               workspaceSourceOwner: workspace,
             })
-            fresh.push({ entry, item, fileMetadata, digest: await sha256(entry.content), size: contentSize(entry.content) })
+            freshCandidates.push({ entry, item, fileMetadata, size: contentSize(entry.content) })
           }
+          const fresh = await Promise.all(freshCandidates.map(async candidate => ({ ...candidate, digest: await sha256(candidate.entry.content) })))
           throwIfAborted(options.signal)
           if (fresh.length) {
             await writeWorkspaceOwnedFiles(sourceStore, fresh.map(({ entry, item, fileMetadata, digest }) => ({
@@ -1194,7 +1213,11 @@ async function materializeWorkspaceSourcesInternal(
               owner: { workspace, source: source.key, digest },
             })))
           }
-          for (const directory of missingDirectories) ownedDirectories.add(directory)
+          for (const directory of missingDirectories) {
+            ownedDirectories.add(directory)
+            knownPaths.set(directory, "directory")
+          }
+          for (const { entry } of fresh) recordExistingPath(entry.path, ancestorMap.get(entry.path))
           return fresh
         }))
         const previousFileCount = sourceFiles
@@ -1490,47 +1513,7 @@ export async function statVirtualSourcePath(
   }
 }
 
-const searchReadConcurrency = 16
-const searchUtf8Decoder = new TextDecoder()
-
-export async function searchMaterializedStore(store: WorkspaceStore, query: WorkspaceSearchQuery, seenHits: Set<string>, refreshMatchingFile?: (file: WorkspaceFile) => Promise<boolean>): Promise<WorkspaceSearchHit[] | undefined> {
-  const limit = query.limit ?? 100
-  if (limit <= 0) return []
-  const result: WorkspaceSearchHit[] = []
-  const normalizedPaths = query.paths?.map(path => normalizeWorkspacePath(path))
-  const entries = normalizedPaths?.length && !normalizedPaths.includes("")
-    ? (await Promise.all([...new Set(normalizedPaths)].map(async (path) => {
-        const stat = await store.stat(path)
-        if (stat?.type === "file") return [stat]
-        return await store.list(path, { recursive: true })
-      }))).flat()
-    : await store.glob("**/*")
-
-  const seen = new Set<string>()
-  const uniquePaths: string[] = []
-  for (const entry of entries) {
-    if (entry.type !== "file" || seen.has(entry.path)) continue
-    seen.add(entry.path)
-    uniquePaths.push(entry.path)
-  }
-
-  const expression = createSearchRegExp(query)
-  for (let offset = 0; offset < uniquePaths.length && result.length < limit; offset += searchReadConcurrency) {
-    const batch = uniquePaths.slice(offset, offset + searchReadConcurrency)
-    const files = await Promise.all(batch.map(async path => await store.readFile(path)))
-    for (let index = 0; index < batch.length; index++) {
-      const file = files[index]
-      if (!file) continue
-      const text = isWorkspaceBytes(file.content) ? searchUtf8Decoder.decode(file.content) : file.content
-      const hits = searchText(batch[index]!, text, { ...query, limit: limit - result.length }, seenHits, expression)
-      if (hits.length && refreshMatchingFile && await refreshMatchingFile(file)) return
-      result.push(...hits)
-      if (result.length >= limit) break
-    }
-  }
-
-  return result.slice(0, limit)
-}
+export { searchMaterializedStore } from "./materialization-search.ts"
 
 function createLazyMaterializedMetadata(
   resolution: Pick<ResolvedSourcePath, "sourceKey" | "sourcePath" | "validate">,

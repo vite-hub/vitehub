@@ -22,7 +22,7 @@ Read [README.md](README.md) for the purpose of this doc and its rules. Paths are
 
 **A snapshot retries once on a moved branch.** When another writer moved the branch, the GitHub Store moves the staged writes onto the new head and commits again one time (`src/providers/github/store.ts:580-606`). A path that changed on both sides, or a second move, fails with `WORKSPACE_CONFLICT` (`src/providers/github/store.ts:498-499`, `:607`, #4724).
 
-**Rules compose from the least to the most specific rule.** A more specific rule changes only the fields that it sets, and the validators of all matching rules run (`src/core/rules.ts:119-140`). Before #4298, a `maxBytes` rule on `docs/**` replaced a broader `write: false`.
+**Rules compose from the least to the most specific rule.** A more specific rule changes only the fields that it sets, and the validators of all matching rules run (`src/core/rules.ts:125-140`). Before #4298, a `maxBytes` rule on `docs/**` replaced a broader `write: false`.
 
 **Appends keep every write.** `appendFile` runs one append at a time for each Workspace and path, and retries a conflicting write up to 20 times (`src/fs-ops.ts:77-96`, `:105-122`, #5984). A write hook that calls `appendFile` on the same path fails instead of waiting for itself (`src/fs-ops.ts:78-81`).
 

@@ -1,0 +1,467 @@
+import { gzipSync } from "node:zlib"
+import { afterEach, describe, expect, it, vi } from "vitest"
+
+import { resetWorkspaceAssetsRegistry, setWorkspaceAssetsRegistry } from "../src/asset-registry.ts"
+import { createMatchesAny, matchesAny } from "../src/core/glob.ts"
+import { createWorkspaceWritePolicy, resolveWorkspaceAutoCommit } from "../src/core/rules.ts"
+import { syncWorkspaceDefinition } from "../src/lifecycle.ts"
+import { files as filesLoader } from "../src/loaders/files.ts"
+import { custom } from "../src/sources/custom.ts"
+import { readWorkspaceFileOwner } from "../src/sources/file-ownership.ts"
+import { github } from "../src/sources/github.ts"
+import { materializeWorkspaceSources } from "../src/sources/materialization.ts"
+import { createMemoryWorkspaceStore } from "../src/storage/memory.ts"
+
+import type { LoaderContext, WorkspaceAssets, WorkspaceFile, WorkspaceStore } from "../src/core/types.ts"
+
+const pause = (ms = 2) => new Promise<void>(resolve => setTimeout(resolve, ms))
+
+afterEach(() => {
+  resetWorkspaceAssetsRegistry()
+  vi.restoreAllMocks()
+  vi.unstubAllGlobals()
+})
+
+describe("compiled glob and write rule matchers", () => {
+  it("matches dot files, globstars, negated patterns, braces, and empty patterns identically to matchesAny", () => {
+    const patternSets: Array<string | string[] | undefined> = [
+      undefined,
+      "",
+      [],
+      "**",
+      "docs/**",
+      ["**/*.md", ".github/workflows/*.yml"],
+      ["notes/{draft,final}.md", "packages/*/src/**/*.{ts,tsx}"],
+      ["!*.tmp"],
+      ["!docs/private/**"],
+      ["#comment", "docs/*.md"],
+    ]
+    const paths = [
+      "docs",
+      "docs/readme.md",
+      "docs/.hidden/note.md",
+      "docs/private/secret.md",
+      ".env",
+      ".github/workflows/ci.yml",
+      "notes/draft.md",
+      "notes/final.md",
+      "notes/other.md",
+      "packages/core/src/nested/index.ts",
+      "packages/core/src/nested/app.tsx",
+      "scratch.tmp",
+      "#comment",
+      "/docs/readme.md/",
+    ]
+
+    for (const patterns of patternSets) {
+      const compiled = createMatchesAny(patterns)
+      for (const path of paths) {
+        expect(compiled(path), `pattern=${JSON.stringify(patterns)} path=${path}`).toBe(matchesAny(path, patterns))
+      }
+    }
+  })
+
+  it("enforces dotfile, globstar directory, brace, and cascading rules via compiled matchers", () => {
+    const policy = createWorkspaceWritePolicy({
+      name: "compiled-rules",
+      rules: {
+        "**": { maxBytes: 100, write: false },
+        "docs/**": { write: true },
+        "docs/{a,b}.md": { maxBytes: 4 },
+        ".github/**": { mediaType: "text/yaml", write: true },
+      },
+    })
+
+    expect(() => policy.check({ content: "x", operation: "writeFile", path: ".env", workspace: "compiled-rules" })).toThrow("does not allow writeFile")
+    expect(policy.check({ content: "ok", operation: "mkdir", path: "docs", workspace: "compiled-rules" }).rule?.pattern).toBe("docs/**")
+    expect(policy.check({ content: "ok", operation: "writeFile", path: "docs/.hidden.md", workspace: "compiled-rules" }).rule?.pattern).toBe("docs/**")
+    expect(policy.check({ content: "1234", operation: "writeFile", path: "docs/a.md", workspace: "compiled-rules" }).rule?.maxBytes).toBe(4)
+    expect(() => policy.check({ content: "12345", operation: "writeFile", path: "docs/b.md", workspace: "compiled-rules" })).toThrow("limits writes to 4 bytes")
+    expect(policy.check({ content: "name: ci\n", operation: "writeFile", path: ".github/workflows/ci.yml", workspace: "compiled-rules" }).mediaType).toBe("text/yaml")
+    expect(() => policy.check({ content: "{}", operation: "writeFile", path: ".github/config.json", workspace: "compiled-rules" })).toThrow("does not allow media type application/json")
+
+    expect(resolveWorkspaceAutoCommit({
+      name: "compiled-rules",
+      rules: {
+        ".github/**": { commit: "ci: update workflows", write: true },
+        "docs/**": { commit: true, write: true },
+      },
+    }, {
+      entries: [
+        { after: { type: "file" }, path: ".github/workflows/ci.yml", type: "modified" },
+        { after: { type: "file" }, path: "docs/.hidden.md", type: "added" },
+      ],
+      to: "next",
+    })).toEqual({
+      message: "ci: update workflows",
+      paths: [".github/workflows/ci.yml", "docs/.hidden.md"],
+    })
+  })
+
+  it("filters github().subset() keys with precompiled sourceInclude patterns", async () => {
+    const repoFiles: Record<string, string> = {
+      ".github/workflows/ci.yml": "name: ci\n",
+      "docs/guide.md": "# Guide\n",
+      "docs/internal/secret.md": "# Secret\n",
+      "src/index.ts": "export {}\n",
+    }
+    const blocks: Buffer[] = []
+    for (const [path, value] of Object.entries(repoFiles)) {
+      const content = Buffer.from(value)
+      const header = Buffer.alloc(512)
+      header.write(`archive-main/${path}`, 0, 100)
+      header.write("0000644\0", 100, 8)
+      header.write("0000000\0", 108, 8)
+      header.write("0000000\0", 116, 8)
+      header.write(`${content.length.toString(8).padStart(11, "0")}\0`, 124, 12)
+      header.write("00000000000\0", 136, 12)
+      header.fill(" ", 148, 156)
+      header.write("0", 156, 1)
+      header.write("ustar\0", 257, 6)
+      header.write("00", 263, 2)
+      const checksum = [...header].reduce((sum, byte) => sum + byte, 0)
+      header.write(`${checksum.toString(8).padStart(6, "0")}\0 `, 148, 8)
+      blocks.push(header, content)
+      const padding = (512 - (content.length % 512)) % 512
+      if (padding) blocks.push(Buffer.alloc(padding))
+    }
+    blocks.push(Buffer.alloc(1024))
+    const archive = gzipSync(Buffer.concat(blocks))
+
+    vi.stubGlobal("fetch", vi.fn(async (url: string | URL | Request) => {
+      const requestUrl = String(url)
+      if (requestUrl.startsWith("https://codeload.github.com/")) {
+        return new Response(archive, { status: 200 })
+      }
+      if (requestUrl.includes("/tarball/")) {
+        return new Response(null, {
+          headers: { location: "https://codeload.github.com/acme/app/legacy.tar.gz/abc123" },
+          status: 302,
+        })
+      }
+      if (requestUrl.includes("/repos/acme/app") && !requestUrl.includes("/commits/") && !requestUrl.includes("/git/trees/")) {
+        return new Response(JSON.stringify({ default_branch: "main", full_name: "acme/app" }), { status: 200 })
+      }
+      if (requestUrl.includes("/commits/")) {
+        return new Response(JSON.stringify({ sha: "abc123" }), { status: 200 })
+      }
+      return new Response("not found", { status: 404 })
+    }))
+
+    const source = github({
+      auth: false,
+      include: ["docs/*.md", ".github/**"],
+      repo: "acme/app",
+    })
+    const sub = source.subset!(["**/*"])
+    const keys = await sub.getKeys({ rootDir: process.cwd(), workspace: "gh-subset" })
+    expect(keys).toEqual([".github/workflows/ci.yml", "docs/guide.md"])
+  })
+})
+
+describe("files() loader compiled globs and bounded concurrency", () => {
+  it("loads matching items with bounded concurrency, preserves transform order, and handles duplicate target paths", async () => {
+    const store = createMemoryWorkspaceStore()
+    const keys = Array.from({ length: 24 }, (_, i) => i % 6 === 0 ? `skip/file-${i}.md` : `docs/file-${String(i).padStart(2, "0")}.md`)
+    keys.push("docs/dup-a.md", "docs/dup-b.md", "docs/.hidden.md")
+
+    let activeReads = 0
+    let maxActiveReads = 0
+    const transformOrder: string[] = []
+    const loader = filesLoader({
+      include: ["docs/**/*.md"],
+      exclude: ["skip/**"],
+      async transform(item) {
+        transformOrder.push(item.key)
+        if (item.key === "docs/dup-a.md" || item.key === "docs/dup-b.md") {
+          return { ...item, path: "docs/merged.md", content: `from:${item.key}` }
+        }
+        return item
+      },
+    })
+
+    const ctx: LoaderContext = {
+      workspace: "loader-perf",
+      rootDir: process.cwd(),
+      sources: [{
+        key: "docs",
+        async getKeys() { return keys },
+        async getItem(key) {
+          activeReads++
+          maxActiveReads = Math.max(maxActiveReads, activeReads)
+          await pause(2)
+          activeReads--
+          return { key, path: key, content: `body:${key}` }
+        },
+      }],
+      store,
+      parseData: async input => input.data,
+      generateDigest: input => JSON.stringify(input),
+      logger: console,
+    }
+
+    await loader.load(ctx)
+
+    expect(maxActiveReads).toBeGreaterThan(1)
+    expect(maxActiveReads).toBeLessThanOrEqual(16)
+    expect(transformOrder).toEqual(keys.filter(key => !key.startsWith("skip/")))
+    await expect(store.readFile("docs/merged.md")).resolves.toMatchObject({ content: "from:docs/dup-b.md" })
+    await expect(store.readFile("docs/.hidden.md")).resolves.toMatchObject({ content: "body:docs/.hidden.md" })
+    await expect(store.readFile("skip/file-0.md")).resolves.toBeUndefined()
+  })
+})
+
+describe("batched materialization incremental listing, concurrency, conflicts, and abort", () => {
+  function createBatchTrackingStore() {
+    const base = createMemoryWorkspaceStore()
+    let listCalls = 0
+    let statCalls = 0
+    let activeStats = 0
+    let maxActiveStats = 0
+    let writeFilesCalls = 0
+    let onWriteFilesBatch: ((batchIndex: number) => Promise<void>) | undefined
+
+    const origList = base.list.bind(base)
+    const origStat = base.stat.bind(base)
+    const origWriteFile = base.writeFile.bind(base)
+    const origSetMeta = base.setMeta!.bind(base)
+
+    const store: WorkspaceStore = Object.assign(base, {
+      async list(prefix?: string, options?: { recursive?: boolean }) {
+        listCalls++
+        return await origList(prefix, options)
+      },
+      async stat(path: string) {
+        statCalls++
+        activeStats++
+        maxActiveStats = Math.max(maxActiveStats, activeStats)
+        await pause(1)
+        activeStats--
+        return await origStat(path)
+      },
+      async writeFiles(files: readonly WorkspaceFile[], meta?: Readonly<Record<string, unknown>>, onWrite?: (path: string) => void) {
+        const batchIndex = writeFilesCalls++
+        for (const file of files) {
+          await origWriteFile(file.path, file)
+          onWrite?.(file.path)
+        }
+        if (meta) {
+          for (const [key, value] of Object.entries(meta)) await origSetMeta(key, value)
+        }
+        await onWriteFilesBatch?.(batchIndex)
+      },
+    })
+
+    return {
+      get listCalls() { return listCalls },
+      get maxActiveStats() { return maxActiveStats },
+      set onWriteFilesBatch(fn: ((batchIndex: number) => Promise<void>) | undefined) { onWriteFilesBatch = fn },
+      get statCalls() { return statCalls },
+      store,
+      get writeFilesCalls() { return writeFilesCalls },
+    }
+  }
+
+  it("lists mount once across multiple 512-file batches, stats concurrently, and detects pre-existing and racing conflicts", async () => {
+    const tracked = createBatchTrackingStore()
+    await tracked.store.writeFile("repo/dir-0/file-0.md", {
+      path: "repo/dir-0/file-0.md",
+      content: "pre-existing\n",
+    })
+    tracked.onWriteFilesBatch = async (batchIndex) => {
+      if (batchIndex === 0) {
+        await tracked.store.writeFile("repo/dir-2/file-550.md", {
+          path: "repo/dir-2/file-550.md",
+          content: "raced-between-batches\n",
+        })
+      }
+    }
+
+    const files = Array.from({ length: 600 }, (_, i) => ({
+      content: `content ${i}\n`,
+      path: `dir-${i % 4}/file-${i}.md`,
+    }))
+    const result = await materializeWorkspaceSources({
+      name: "multi-batch",
+      sources: {
+        repo: custom({ files, materialize: "startup", mount: "repo" }),
+      },
+    }, tracked.store)
+
+    expect(result.sources[0]).toMatchObject({
+      counts: { added: 598, updated: 2 },
+      files: 600,
+      status: "ready",
+    })
+    expect(tracked.writeFilesCalls).toBe(2)
+    expect(tracked.listCalls).toBe(2)
+    expect(tracked.maxActiveStats).toBeGreaterThan(1)
+    expect(tracked.maxActiveStats).toBeLessThanOrEqual(16)
+    await expect(tracked.store.readFile("repo/dir-0/file-0.md")).resolves.toMatchObject({ content: "content 0\n" })
+    await expect(tracked.store.readFile("repo/dir-2/file-550.md")).resolves.toMatchObject({ content: "content 550\n" })
+    await expect(tracked.store.readFile("repo/dir-3/file-599.md")).resolves.toMatchObject({ content: "content 599\n" })
+    await expect(readWorkspaceFileOwner(tracked.store, "repo/dir-3/file-599.md")).resolves.toMatchObject({
+      source: "repo",
+      workspace: "multi-batch",
+    })
+  })
+
+  it("routes pre-existing directory and file-as-ancestor conflicts in flush() through writeOne", async () => {
+    const tracked = createBatchTrackingStore()
+    await tracked.store.mkdir("repo/conflict-dir", { recursive: true })
+    await tracked.store.writeFile("repo/blocked-parent", {
+      path: "repo/blocked-parent",
+      content: "i am a file",
+    })
+
+    const dirConflict = await materializeWorkspaceSources({
+      name: "dir-conflict",
+      sources: {
+        repo: custom({
+          files: [
+            { path: "ok.md", content: "ok" },
+            { path: "conflict-dir", content: "cannot overwrite dir" },
+          ],
+          materialize: "startup",
+          mount: "repo",
+        }),
+      },
+    }, tracked.store)
+    expect(dirConflict.sources[0]).toMatchObject({
+      error: expect.stringContaining("Cannot write a file over directory"),
+      status: "error",
+    })
+
+    const ancestorConflict = await materializeWorkspaceSources({
+      name: "ancestor-conflict",
+      sources: {
+        repo: custom({
+          files: [
+            { path: "blocked-parent/child.md", content: "blocked" },
+          ],
+          materialize: "startup",
+          mount: "repo",
+        }),
+      },
+    }, tracked.store)
+    expect(ancestorConflict.sources[0]).toMatchObject({
+      error: expect.stringContaining("parent is not a directory"),
+      status: "error",
+    })
+  })
+
+  it("stops iterating keyed entries immediately when aborted during iterateMaterializationEntries", async () => {
+    const store = createMemoryWorkspaceStore()
+    const abort = new AbortController()
+    const fetched: string[] = []
+    const reason = new DOMException("Canceled", "AbortError")
+
+    await expect(materializeWorkspaceSources({
+      name: "abort-iterate",
+      sources: {
+        docs: custom({
+          materialize: "lazy",
+          mount: "docs",
+          async getKeys() { return ["a.md", "b.md", "c.md", "d.md"] },
+          async getItem(key) {
+            fetched.push(key)
+            if (key === "b.md") abort.abort(reason)
+            return { key, path: key, content: key }
+          },
+        }),
+      },
+    }, store, { signal: abort.signal })).rejects.toBe(reason)
+
+    expect(fetched).toEqual(["a.md", "b.md"])
+  })
+})
+
+describe("bundled build assets completeness and parallel reads", () => {
+  function createTestAssets(
+    entries: Array<{ mediaType: string, metadata: { source: string }, path: string, type: "file" }>,
+    readFile: (path: string) => Promise<string>,
+  ): WorkspaceAssets {
+    return {
+      async exists(path) { return entries.some(entry => entry.path === path) },
+      async glob() { return entries },
+      async list() { return entries },
+      async readFile(path) { return await readFile(path) as never },
+      async search() { return [] },
+      async stat(path) {
+        const entry = entries.find(item => item.path === path)
+        if (!entry) throw new Error(`missing ${path}`)
+        return entry
+      },
+    }
+  }
+
+  it("uses Set lookup for hasCompleteBundledBuildSource and reads bundled assets with bounded concurrency", async () => {
+    const count = 40
+    const keys = Array.from({ length: count }, (_, i) => `section-${i % 4}/doc-${String(i).padStart(2, "0")}.md`)
+    const entries = keys.map(key => ({
+      mediaType: "text/markdown",
+      metadata: { source: "docs" },
+      path: `docs/${key}`,
+      type: "file" as const,
+    }))
+
+    let activeReads = 0
+    let maxActiveReads = 0
+    const assets = createTestAssets(entries, async (path) => {
+      activeReads++
+      maxActiveReads = Math.max(maxActiveReads, activeReads)
+      await pause(2)
+      activeReads--
+      return `bundled:${path}`
+    })
+    setWorkspaceAssetsRegistry({ "bundled-complete": assets })
+
+    const fallbackGetItem = vi.fn(async (key: string) => ({ key, content: `fallback:${key}` }))
+    const store = createMemoryWorkspaceStore()
+    await syncWorkspaceDefinition({
+      name: "bundled-complete",
+      sources: {
+        docs: custom({
+          materialize: "build",
+          mount: "docs",
+          async getKeys() { return keys },
+          getItem: fallbackGetItem,
+        }),
+      },
+    }, store)
+
+    expect(fallbackGetItem).not.toHaveBeenCalled()
+    expect(maxActiveReads).toBeGreaterThan(1)
+    expect(maxActiveReads).toBeLessThanOrEqual(16)
+    await expect(store.readFile(`docs/${keys[39]!}`)).resolves.toMatchObject({ content: `bundled:docs/${keys[39]!}` })
+  })
+
+  it("falls back to loading the build source when bundled assets are missing a source path", async () => {
+    const keys = ["a.md", "b.md"]
+    const entries = [{
+      mediaType: "text/markdown",
+      metadata: { source: "docs" },
+      path: "docs/a.md",
+      type: "file" as const,
+    }]
+    const assets = createTestAssets(entries, async path => `bundled:${path}`)
+    setWorkspaceAssetsRegistry({ "bundled-incomplete": assets })
+
+    const fallbackGetItem = vi.fn(async (key: string) => ({ key, content: `source:${key}` }))
+    const store = createMemoryWorkspaceStore()
+    await syncWorkspaceDefinition({
+      name: "bundled-incomplete",
+      sources: {
+        docs: custom({
+          materialize: "build",
+          mount: "docs",
+          async getKeys() { return keys },
+          getItem: fallbackGetItem,
+        }),
+      },
+    }, store)
+
+    expect(fallbackGetItem).toHaveBeenCalledTimes(2)
+    await expect(store.readFile("docs/b.md")).resolves.toMatchObject({ content: "source:b.md" })
+  })
+})
