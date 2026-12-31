@@ -470,4 +470,91 @@ describe("@vite-hub/shell workspace inspection", () => {
     await expect(promise).rejects.toThrow("cancelled")
   })
 
+  it("stats each cd target only once during preflight", async () => {
+    const workspace = new MemoryWorkspace({
+      "models/orders.sql": "select 1\n",
+    })
+    const fs = createReadonlyWorkspaceFs(workspace)
+    const statSpy = vi.spyOn(fs, "stat")
+
+    await expect(runWorkspaceInspectionCommand(workspace, "cd models && cat missing.sql", {
+      commands: ["cat", "cd"],
+      cwd: workspaceMountPoint,
+      fs,
+    })).resolves.toMatchObject({
+      exitCode: 0,
+      workspaceGuardrail: { kind: "missing_path", path: "models/missing.sql" },
+    })
+    expect(statSpy).toHaveBeenCalledTimes(1)
+    expect(statSpy).toHaveBeenCalledWith("models")
+  })
+
+  it("checks segment paths in parallel and reports the first missing path in argument order", async () => {
+    const workspace = new MemoryWorkspace({ "present.txt": "ok\n" })
+    const fs = createReadonlyWorkspaceFs(workspace)
+    const started: string[] = []
+    let releaseFirst!: () => void
+    const firstGate = new Promise<void>((resolve) => {
+      releaseFirst = resolve
+    })
+
+    fs.exists = vi.fn(async (path: string) => {
+      started.push(path)
+      if (path === "first-missing.txt") {
+        await firstGate
+        return false
+      }
+      if (path === "second-missing.txt") {
+        releaseFirst()
+        return false
+      }
+      return path === "present.txt"
+    })
+
+    await expect(runWorkspaceInspectionCommand(workspace, "cat present.txt first-missing.txt second-missing.txt", {
+      commands: ["cat"],
+      cwd: workspaceMountPoint,
+      fs,
+    })).resolves.toMatchObject({
+      exitCode: 0,
+      workspaceGuardrail: { kind: "missing_path", path: "first-missing.txt" },
+    })
+    expect(started).toEqual(["present.txt", "first-missing.txt", "second-missing.txt"])
+  })
+
+  it("keeps broad-search precedence over missing-path across segments without calling fs.exists", async () => {
+    const workspace = new MemoryWorkspace({ "models/orders.sql": "select 1\n" })
+    const fs = createReadonlyWorkspaceFs(workspace)
+    const existsSpy = vi.spyOn(fs, "exists")
+    const statSpy = vi.spyOn(fs, "stat")
+
+    for (const command of [
+      "cat missing.md && rg needle .",
+      "cat missing.md; rg needle .",
+      "cd models && cat missing.sql && rg needle /workspace",
+    ]) {
+      existsSpy.mockClear()
+      statSpy.mockClear()
+      await expect(runWorkspaceInspectionCommand(workspace, command, {
+        commands: ["cat", "cd", "rg"],
+        cwd: workspaceMountPoint,
+        fs,
+      }), command).resolves.toMatchObject({
+        ...searchTooBroad,
+        workspaceGuardrail: { kind: "broad_search" },
+      })
+      expect(existsSpy).not.toHaveBeenCalled()
+      if (command.startsWith("cd models")) expect(statSpy).toHaveBeenCalledTimes(1)
+    }
+
+    await expect(runWorkspaceInspectionCommand(workspace, "cat missing.md; cd ../outside", {
+      commands: ["cat", "cd"],
+      cwd: workspaceMountPoint,
+      fs,
+    })).resolves.toMatchObject({
+      exitCode: 0,
+      workspaceGuardrail: { kind: "missing_path", path: "missing.md" },
+    })
+  })
+
 })
