@@ -188,4 +188,214 @@ describe("docsSeoProblems", () => {
     const parsed = new Map([[join(dir, "docs/kv.html"), combined.links]])
     expect(() => checkDocsLinks({ dir, siteUrl: origin, parsed })).toThrow(/links to \/missing, which has no page or file/)
   })
+
+  it.each([
+    {
+      name: "fragment without head or body",
+      path: "/frag",
+      siteOrigin: origin,
+      doc: `<h1>Title</h1><p>One two</p><a href="/docs/a">A</a>`,
+      expectedSeo: { title: "", description: "", canonical: null, noindex: false, redirect: false, h1: 1, headingSkip: null, words: 4, links: ["/docs/a"] },
+      expectedLinks: { ids: [], links: ["/docs/a"], base: undefined },
+    },
+    {
+      name: "head without body keeps head metadata out of body words and headings",
+      path: "/head-only",
+      siteOrigin: origin,
+      doc: `<head><title>Head Only Title</title><meta name="description" content="Desc"></head><h1>Main</h1><p>hello world</p>`,
+      expectedSeo: { title: "Head Only Title", description: "Desc", h1: 1, headingSkip: null, words: 3, links: [] },
+      expectedLinks: { ids: ["description"], links: [], base: undefined },
+    },
+    {
+      name: "block tags create word boundaries while inline tags join words",
+      path: "/boundaries",
+      siteOrigin: origin,
+      doc: `<!DOCTYPE html><html><head><title>T</title></head><body><div>a</div><div>b</div><p>c</p><p>d</p><b>e</b>f<span>g</span><span>h</span>i<em></em>j<br>k<hr>l<li>m</li><li>n</li><td>o</td><td>p</td></body></html>`,
+      expectedSeo: { words: 11, h1: 0, headingSkip: null, links: [] },
+      expectedLinks: { ids: [], links: [], base: undefined },
+    },
+    {
+      name: "whitespace entities and numeric character references split words",
+      path: "/entities",
+      siteOrigin: origin,
+      doc: `<html><head><title>A &amp; B &nbsp; &#32; &#x21;</title><meta name="description" content="Desc &quot;1&quot; &amp; &apos;2&apos;"></head><body><p>one&nbsp;two&#32;three&#x09;four&#10;five&amp;six foo<b>&nbsp;</b>bar</p></body></html>`,
+      expectedSeo: { title: "A & B     !", description: "Desc \"1\" & '2'", words: 7 },
+      expectedLinks: { ids: ["description"], links: [], base: undefined },
+    },
+    {
+      name: "script and style exclude content from seo while separating surrounding words",
+      path: "/script-style",
+      siteOrigin: origin,
+      doc: `<html><head></head><body><p>alpha<script src="/app.js"><h1>no</h1><a href="/no">no</a></script>beta<style>.a{content:"no"}</style>gamma</p></body></html>`,
+      expectedSeo: { h1: 0, words: 3, links: [] },
+      expectedLinks: { ids: [], links: ["/app.js"], base: undefined },
+    },
+    {
+      name: "noscript excludes seo headings words and links while keeping link document entries",
+      path: "/noscript",
+      siteOrigin: origin,
+      doc: `<html><head></head><body><p>before</p><noscript><h1 id="ns-h">NS</h1><a href="/ns">NS</a><p>hidden words</p></noscript><p>after</p></body></html>`,
+      expectedSeo: { h1: 0, words: 2, links: [] },
+      expectedLinks: { ids: ["ns-h"], links: ["/ns"], base: undefined },
+    },
+    {
+      name: "svg excludes seo headings words and links while keeping link document entries",
+      path: "/svg",
+      siteOrigin: origin,
+      doc: `<html><head></head><body><p>icon</p><svg id="ic"><text>ignored text</text><a href="/svg-target">svg</a></svg></body></html>`,
+      expectedSeo: { h1: 0, words: 1, links: [] },
+      expectedLinks: { ids: ["ic"], links: ["/svg-target"], base: undefined },
+    },
+    {
+      name: "template excludes seo headings words and links while keeping link document entries",
+      path: "/template",
+      siteOrigin: origin,
+      doc: `<html><head></head><body><h1>Real</h1><template><h1 id="tpl-h">Hidden</h1><a href="/tpl">Tpl</a><p>template text</p></template></body></html>`,
+      expectedSeo: { h1: 1, words: 1, links: [] },
+      expectedLinks: { ids: ["tpl-h"], links: ["/tpl"], base: undefined },
+    },
+    {
+      name: "nested hidden elements stay excluded from seo",
+      path: "/nested-hidden",
+      siteOrigin: origin,
+      doc: `<html><head></head><body><div><template><div><svg><a href="/x" id="s1">x</a></svg><h1>H</h1></div></template><p>visible</p></div></body></html>`,
+      expectedSeo: { h1: 0, words: 1, links: [] },
+      expectedLinks: { ids: ["s1"], links: ["/x"], base: undefined },
+    },
+    {
+      name: "vue ssr comments preserve preceding and surrounding text words",
+      path: "/ssr-comments",
+      siteOrigin: origin,
+      doc: `<html><head><title>SSR</title></head><body><!--[--><h1>Hello</h1><p>one<!--v-if-->two <!-- c1 -->three<!-- c2 --> four</p><!--]--></body></html>`,
+      expectedSeo: { h1: 1, words: 4 },
+      expectedLinks: { ids: [], links: [], base: undefined },
+    },
+    {
+      name: "docs-example-preview matches exact whitespace-delimited class tokens only",
+      path: "/preview-tokens",
+      siteOrigin: origin,
+      doc: `<html><head></head><body><h1>Top</h1><div class="a\tdocs-example-preview\nb"><h1>Demo</h1><h4>Skip</h4><a href="/docs/in-preview">Link</a><p>preview words</p></div><h2>Next</h2><div class="my-docs-example-preview docs-example-preview-2"><h4>Real Skip</h4></div></body></html>`,
+      expectedSeo: { h1: 1, headingSkip: "h2 → h4", words: 9, links: ["/docs/in-preview"] },
+      expectedLinks: { ids: [], links: ["/docs/in-preview"], base: undefined },
+    },
+    {
+      name: "refresh meta requires content attribute to flag redirect",
+      path: "/refresh-empty",
+      siteOrigin: origin,
+      doc: `<html><head><meta http-equiv="refresh"></head><body><p>ok</p></body></html>`,
+      expectedSeo: { redirect: false, words: 1 },
+      expectedLinks: { ids: [], links: [], base: undefined },
+    },
+    {
+      name: "meta robots noindex refresh and open graph variations",
+      path: "/meta-vars",
+      siteOrigin: "https://acme.dev/help",
+      doc: `<html><head><meta http-equiv="refresh" content="0; url=/new"><meta name="robots" content="NOINDEX, follow"><meta name="twitter:card" content=" summary "><link rel="canonical" href="https://acme.dev/help/other/"><meta content="OG" property="OG:Title"><meta property="og:type" content="   "><meta property="og:url" content="https://acme.dev/help/meta-vars"></head><body><a href="/help/a/">A</a><a href="/helper">H</a></body></html>`,
+      expectedSeo: {
+        redirect: true,
+        noindex: true,
+        twitterCard: "summary",
+        canonical: "/other",
+        openGraphMissing: ["og:type", "og:image"],
+        links: ["/a"],
+      },
+      expectedLinks: { ids: ["robots", "twitter:card"], links: ["https://acme.dev/help/other/", "/help/a/", "/helper"], base: undefined },
+    },
+    {
+      name: "meta with both name and property populates both description and open graph",
+      path: "/dual-meta",
+      siteOrigin: origin,
+      doc: `<html><head><meta name="description" property="og:title" content="Dual content"></head><body><p>ok</p></body></html>`,
+      expectedSeo: { description: "Dual content", openGraphMissing: ["og:type", "og:image", "og:url"] },
+      expectedLinks: { ids: ["description"], links: [], base: undefined },
+    },
+    {
+      name: "canonical link with empty href preserves empty string",
+      path: "/canon-empty",
+      siteOrigin: origin,
+      doc: `<html><head><link rel="canonical" href=""><meta name="description"></head><body><p>ok</p></body></html>`,
+      expectedSeo: { canonical: "", description: "" },
+      expectedLinks: { ids: ["description"], links: [], base: undefined },
+    },
+    {
+      name: "canonical link without href yields null",
+      path: "/canon-missing",
+      siteOrigin: origin,
+      doc: `<html><head><link rel="canonical"></head><body><p>ok</p></body></html>`,
+      expectedSeo: { canonical: null },
+      expectedLinks: { ids: [], links: [], base: undefined },
+    },
+    {
+      name: "external canonical url is kept verbatim",
+      path: "/canon-external",
+      siteOrigin: origin,
+      doc: `<html><head><link rel="canonical" href="https://elsewhere.dev/post"></head><body><p>ok</p></body></html>`,
+      expectedSeo: { canonical: "https://elsewhere.dev/post" },
+      expectedLinks: { ids: [], links: ["https://elsewhere.dev/post"], base: undefined },
+    },
+    {
+      name: "first title and first description win when duplicated in head",
+      path: "/dup-head",
+      siteOrigin: origin,
+      doc: `<html><head><title>First</title><title>Second</title><meta name="description" content="First desc"><meta name="description" content="Second desc"></head><body><p>ok</p></body></html>`,
+      expectedSeo: { title: "First", description: "First desc" },
+      expectedLinks: { ids: ["description"], links: [], base: undefined },
+    },
+    {
+      name: "uppercase tags and attributes parse consistently in both seo entry points",
+      path: "/upper",
+      siteOrigin: origin,
+      doc: `<HTML><HEAD><TITLE>Upper &amp; Case</TITLE><META NAME="description" CONTENT="Upper desc"><LINK REL="canonical" HREF="/upper"></HEAD><BODY><H1>One</H1><H3>Three</H3><P>hello world</P><A HREF="/docs/u">U</A></BODY></HTML>`,
+      expectedSeo: { title: "Upper & Case", description: "Upper desc", canonical: "/upper", h1: 1, headingSkip: "h1 → h3", words: 5, links: ["/docs/u"] },
+      expectedLinks: { ids: [], links: [], base: undefined },
+    },
+    {
+      name: "base href media src and nbsp entity semantics in link document",
+      path: "/media",
+      siteOrigin: origin,
+      doc: `<html><head><base href="/sub/"><base href="/ignored/"><link rel="stylesheet" href="/a.css"></head><body><img src="/x.png" id="img&nbsp;1"><video src="/v.mp4"></video><a name="anch&amp;1" href="rel?q=1#h">R</a></body></html>`,
+      expectedSeo: { links: ["/rel"] },
+      expectedLinks: { ids: ["anch&1", "img\u00a01"], links: ["/a.css", "/x.png", "/v.mp4", "rel?q=1#h"], base: "/sub/" },
+    },
+    {
+      name: "dot segments percent encodings trailing slashes and deduplicated links",
+      path: "/docs/kv",
+      siteOrigin: origin,
+      doc: `<html><head></head><body><a href="/docs/kv?a=1#b">Self</a><a href="/docs/kv///">Self2</a><a href="/docs/../about">About</a><a href="/docs/%2e%2e/guide">Guide</a><a href="//cdn.acme.dev/a">CDN</a><a href="#frag">Frag</a><a href="/docs/a b">Spaced</a></body></html>`,
+      expectedSeo: { links: ["/docs/kv", "/about", "/guide", "/docs/a%20b"] },
+      expectedLinks: { ids: [], links: ["/docs/kv?a=1#b", "/docs/kv///", "/docs/../about", "/docs/%2e%2e/guide", "//cdn.acme.dev/a", "#frag", "/docs/a b"], base: undefined },
+    },
+  ])("extracts identical seo and link-check fields for $name", ({ path, siteOrigin, doc, expectedSeo, expectedLinks }) => {
+    const standalone = readDocsSeoPage(path, doc, siteOrigin)
+    const combined = readDocsSeoAndLinks(path, doc, siteOrigin)
+    expect(combined.seo).toEqual(standalone)
+    expect(combined.seo).toMatchObject(expectedSeo)
+    expect([...combined.links.ids].sort()).toEqual(expectedLinks.ids)
+    expect(combined.links.links).toEqual(expectedLinks.links)
+    expect(combined.links.base).toBe(expectedLinks.base)
+  })
+
+  it("groups duplicate titles descriptions broken links and hints across many pages", () => {
+    const redirect = page("/old", { refresh: true })
+    const shared = Array.from({ length: 50 }, (_, index) => page(`/docs/p-${index}`, {
+      title: index < 25 ? "Shared title across pages · Acme" : `Unique title number ${index} · Acme`,
+      description: index < 30
+        ? "Shared description across many pages for testing push-in-place grouping without quadratic copies."
+        : `Unique description number ${index} covering storage and routing across Node, Cloudflare, and Vercel.`,
+      body: `<h1>Page ${index}</h1><p>${words(160)}</p><a href="/old">Old</a><a href="/mcp">MCP</a><a href="/docs/p-${(index + 1) % 50}">Next</a>`,
+    }))
+    const problems = docsSeoProblems([home, redirect, ...shared], [], { endpoints: ["/mcp"] })
+    expect(problems.filter(problem => problem.code === "DOCS_SEO_LINK_NOT_PAGE").map(problem => problem.message)).toEqual([
+      "/docs/p-0, /docs/p-1, /docs/p-2 and 47 more pages link to /old, which redirects. Link to the page that it redirects to.",
+      "/docs/p-0, /docs/p-1, /docs/p-2 and 47 more pages link to /mcp, an endpoint that answers a browser with an error. Write the URL as code, or link to the page that explains it.",
+    ])
+    expect(problems.filter(problem => problem.code === "DOCS_SEO_TITLE_INVALID")).toHaveLength(1)
+    expect(problems.filter(problem => problem.code === "DOCS_SEO_DESCRIPTION_INVALID")).toHaveLength(1)
+    const hints = docsSeoHints(problems)
+    expect(hints.map(hint => hint.code)).toEqual([
+      "DOCS_SEO_LINK_NOT_PAGE",
+      "DOCS_SEO_TITLE_INVALID",
+      "DOCS_SEO_DESCRIPTION_INVALID",
+    ])
+  })
 })
