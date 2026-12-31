@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 import { stripe, webhook } from "../src/adapters.ts"
 import { defineChannel } from "../src/index.ts"
 import { handleChannelWebhook, setChannelRuntimeRegistry } from "../src/server.ts"
-import { openWebhookInbox, replayWebhookInbox, type WebhookStateAdapter } from "../src/server/internal.ts"
+import { createWebhookQueue, openWebhookInbox, replayWebhookInbox, type WebhookQueueDelivery, type WebhookQueueLease, type WebhookQueueStateAdapter, type WebhookStateAdapter } from "../src/server/internal.ts"
 
 import type { ChannelHandler } from "../src/index.ts"
 
@@ -349,5 +349,179 @@ describe("replayWebhookInbox()", () => {
     expect(maxActiveDeletes).toBeGreaterThan(1)
     for (let i = 0; i < 4; i++) expect(cache.has(`wh:inbox:dropped-${i}`)).toBe(false)
     expect(getManyCalls).toBe(6)
+  })
+})
+
+function queueLease(id: string, overrides: Partial<WebhookQueueLease> = {}): WebhookQueueLease {
+  return {
+    attempts: 1,
+    concurrencyGroup: "group:default",
+    concurrencyLimit: 2,
+    deliveryId: id,
+    enqueuedAt: 0,
+    leaseExpiresAt: Date.now() + 60_000,
+    leaseToken: `lease-${id}`,
+    leaseTtlMs: 60_000,
+    request: { body: "", headers: {}, method: "POST", url: "https://example.com/webhook" },
+    scope: "scope-1",
+    webhookId: "github",
+    ...overrides,
+  }
+}
+
+function createQueueMemoryState(claimsByScope: Record<string, WebhookQueueLease[]> = {}) {
+  const queues = new Map<string, WebhookQueueLease[]>(Object.entries(claimsByScope).map(([scope, items]) => [scope, [...items]]))
+  const deliveries = new Map<string, WebhookQueueDelivery[]>()
+  let persistedScopes: string[] = []
+  const state: WebhookQueueStateAdapter = {
+    acquireLock: vi.fn(async () => null),
+    appendToList: vi.fn(async () => {}),
+    claimWebhookDelivery: vi.fn(async (scope: string) => queues.get(scope)?.shift() ?? null),
+    claimWebhookSteering: vi.fn(async () => true),
+    completeWebhookDelivery: vi.fn(async () => true),
+    delete: vi.fn(async () => {}),
+    enqueueWebhookDelivery: vi.fn(async () => true),
+    extendWebhookDeliveryLease: vi.fn(async () => true),
+    get: vi.fn(async () => null),
+    getList: vi.fn(async () => []),
+    queuedWebhookDeliveries: vi.fn(async () => []),
+    releaseLock: vi.fn(async () => {}),
+    retryWebhookDelivery: vi.fn(async () => true),
+    set: vi.fn(async () => {}),
+    webhookDeliveries: vi.fn(async (scope: string) => [...(deliveries.get(scope) ?? [])]),
+    webhookDeliveryScopes: vi.fn(async () => [...persistedScopes]),
+  }
+  return {
+    deliveries,
+    queues,
+    setPersistedScopes: (scopes: string[]) => { persistedScopes = scopes },
+    state,
+  }
+}
+
+describe("createWebhookQueue()", () => {
+  it("tracks multiple concurrent deliveries per queue until the last one completes", async () => {
+    const first = queueLease("d1")
+    const second = queueLease("d2")
+    const { state } = createQueueMemoryState({ "scope-1": [first, second] })
+    const releases = new Map<string, () => void>()
+    const queue = createWebhookQueue({
+      execute: async ({ delivery }) => {
+        await new Promise<void>((resolve) => { releases.set(delivery.deliveryId, resolve) })
+        return undefined
+      },
+      resolveWaitUntil: async () => undefined,
+      retryMs: 60_000,
+    })
+
+    await queue.register({ backendId: "b", options: {}, scope: "scope-1", state })
+    await vi.waitFor(() => expect(releases.size).toBe(2))
+    expect(state.webhookDeliveries).not.toHaveBeenCalled()
+
+    releases.get("d1")!()
+    await vi.waitFor(() => expect(state.claimWebhookDelivery).toHaveBeenCalledTimes(4))
+    expect(state.webhookDeliveries).not.toHaveBeenCalled()
+
+    releases.get("d2")!()
+    await queue.idle()
+    expect(state.webhookDeliveries).toHaveBeenCalledOnce()
+    await queue.stop()
+  })
+
+  it("clears active counts after synchronous throws, async rejections, and waitUntil failures", async () => {
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {})
+    try {
+      const syncFail = queueLease("sync-fail")
+      const asyncFail = queueLease("async-fail")
+      const waitUntilFail = queueLease("wait-until-fail")
+      const { queues, state } = createQueueMemoryState({ "scope-1": [syncFail] })
+      let throwNextWaitUntil = false
+      let releaseLast!: () => void
+      const queue = createWebhookQueue({
+        execute: ({ delivery }) => {
+          if (delivery.deliveryId === "sync-fail") throw new Error("sync boom")
+          if (delivery.deliveryId === "async-fail") return Promise.reject(new Error("async boom"))
+          throwNextWaitUntil = true
+          return new Promise<undefined>((resolve) => { releaseLast = () => resolve(undefined) })
+        },
+        resolveWaitUntil: async () => () => {
+          if (throwNextWaitUntil) {
+            throwNextWaitUntil = false
+            throw new Error("waitUntil boom")
+          }
+        },
+        retryMs: 10,
+      })
+
+      await queue.register({ backendId: "b", options: {}, scope: "scope-1", state })
+      await vi.waitFor(() => expect(state.webhookDeliveries).toHaveBeenCalledTimes(1))
+
+      queues.get("scope-1")!.push(asyncFail)
+      await queue.register({ backendId: "b", options: {}, scope: "scope-1", state })
+      await vi.waitFor(() => expect(state.webhookDeliveries).toHaveBeenCalledTimes(2))
+
+      queues.get("scope-1")!.push(waitUntilFail)
+      await queue.register({ backendId: "b", options: {}, scope: "scope-1", state })
+      await vi.waitFor(() => expect(releaseLast).toBeDefined())
+      releaseLast()
+      await queue.idle()
+      expect(state.webhookDeliveries).toHaveBeenCalledTimes(3)
+      await queue.stop()
+    }
+    finally {
+      errorSpy.mockRestore()
+    }
+  })
+
+  it("keeps active scope concurrency groups during discovery and clears idle or stopped ones", async () => {
+    const activeLease = queueLease("active-1", { concurrencyGroup: "shared", scope: "scope-active" })
+    const peerLease = queueLease("peer-1", { concurrencyGroup: "shared", scope: "scope-peer" })
+    const idleDelivery = queueLease("idle-1", { concurrencyGroup: "shared", scope: "scope-idle" })
+    const { queues, setPersistedScopes, state } = createQueueMemoryState({
+      "scope-active": [activeLease],
+      "scope-idle": [],
+      "scope-peer": [],
+    })
+    let releaseActive!: () => void
+    const queue = createWebhookQueue({
+      execute: async ({ delivery, lifecycleSignal }) => {
+        if (delivery.deliveryId === "active-1") {
+          await new Promise<void>((resolve) => {
+            releaseActive = resolve
+            lifecycleSignal.addEventListener("abort", () => resolve(), { once: true })
+          })
+        }
+        return undefined
+      },
+      resolveWaitUntil: async () => undefined,
+      retryMs: 60_000,
+    })
+
+    await queue.admit({ backendId: "b", options: {}, scope: "scope-idle", state }, idleDelivery)
+    await queue.admit({ backendId: "b", options: {}, scope: "scope-active", state }, activeLease)
+    await vi.waitFor(() => expect(releaseActive).toBeDefined())
+
+    setPersistedScopes([])
+    const stop = queue.resume(async (registrar) => {
+      await registrar.register({ backendId: "b", options: {}, scope: "scope-idle", state })
+      await registrar.register({ backendId: "b", options: {}, scope: "scope-active", state })
+    })
+    await vi.waitFor(() => expect(state.webhookDeliveryScopes).toHaveBeenCalledOnce())
+    await new Promise(resolve => setTimeout(resolve, 10))
+
+    vi.mocked(state.claimWebhookDelivery).mockClear()
+    queues.set("scope-peer", [peerLease])
+    await queue.admit({ backendId: "b", options: {}, scope: "scope-peer", state }, peerLease)
+    await vi.waitFor(() => expect(state.claimWebhookDelivery).toHaveBeenCalledWith("scope-active"))
+    expect(state.claimWebhookDelivery).not.toHaveBeenCalledWith("scope-idle")
+
+    await stop()
+    vi.mocked(state.webhookDeliveries).mockClear()
+    setPersistedScopes(["scope-active"])
+    const stopRestarted = queue.resume(async (registrar) => {
+      await registrar.register({ backendId: "b", options: {}, scope: "scope-active", state })
+    })
+    await vi.waitFor(() => expect(state.webhookDeliveries).toHaveBeenCalledWith("scope-active"))
+    await stopRestarted()
   })
 })

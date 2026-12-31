@@ -222,12 +222,28 @@ export function createWebhookQueue<Options, TState extends WebhookStateAdapter =
   const pending = new Set<string>()
   const scheduled = new Map<string, { at: number; resolve: () => void; timer: ReturnType<typeof setTimeout> }>()
   const active = new Map<Promise<number | undefined>, { controller: AbortController; queueId: string }>()
+  const activeCountByQueue = new Map<string, number>()
   const drains = new Set<Promise<void>>()
   const discoveries = new Set<Promise<void>>()
   const concurrencyGroupScopes = new Map<string, Set<string>>()
   const scopeConcurrencyGroups = new Map<string, Set<string>>()
   let resuming = false
   let stopped = false
+
+  const untrackActive = (task: Promise<number | undefined>) => {
+    const entry = active.get(task)
+    if (!entry) return
+    active.delete(task)
+    const remaining = (activeCountByQueue.get(entry.queueId) ?? 0) - 1
+    if (remaining > 0) activeCountByQueue.set(entry.queueId, remaining)
+    else activeCountByQueue.delete(entry.queueId)
+  }
+
+  const trackActive = (task: Promise<number | undefined>, controller: AbortController, id: string) => {
+    if (active.has(task)) untrackActive(task)
+    active.set(task, { controller, queueId: id })
+    activeCountByQueue.set(id, (activeCountByQueue.get(id) ?? 0) + 1)
+  }
 
   const recordScopeGroup = (id: string, group: string) => {
     let peers = concurrencyGroupScopes.get(group)
@@ -322,7 +338,7 @@ export function createWebhookQueue<Options, TState extends WebhookStateAdapter =
         }
         const delivery = await registration.state.claimWebhookDelivery(registration.scope)
         if (!delivery) {
-          if ((knownPending || !resuming) && ![...active.values()].some(item => item.queueId === id)) {
+          if ((knownPending || !resuming) && !activeCountByQueue.has(id)) {
             const remaining = await registration.state.webhookDeliveries(registration.scope)
             clearScopeGroups(id)
             if (remaining.length > 0) {
@@ -359,9 +375,8 @@ export function createWebhookQueue<Options, TState extends WebhookStateAdapter =
         }
         const controller = new AbortController()
         const task = ownerOptions.execute({ ...registration, delivery, lifecycleSignal: controller.signal })
-        active.set(task, { controller, queueId: id })
-        waitUntil?.(task.then(() => undefined))
-        void task
+        trackActive(task, controller, id)
+        const trackedTask = task
           .then((retryAt) => {
             const peers = concurrencyGroupScopes.get(delivery.concurrencyGroup)
             if (peers) {
@@ -376,7 +391,8 @@ export function createWebhookQueue<Options, TState extends WebhookStateAdapter =
             console.error(`[vitehub] Queued webhook delivery "${delivery.deliveryId}" stopped unexpectedly.`, error)
             schedule(id, Date.now() + retryMs, waitUntil)
           })
-          .finally(() => active.delete(task))
+          .finally(() => untrackActive(task))
+        waitUntil?.(trackedTask)
       }
     }
     catch (error) {
@@ -445,7 +461,7 @@ export function createWebhookQueue<Options, TState extends WebhookStateAdapter =
       const persisted = new Set(await state.webhookDeliveryScopes())
       for (const id of scopeConcurrencyGroups.keys()) {
         const registration = registrations.get(id)
-        if (registration?.state === state && !persisted.has(registration.scope) && !draining.has(id) && ![...active.values()].some(item => item.queueId === id)) clearScopeGroups(id)
+        if (registration?.state === state && !persisted.has(registration.scope) && !draining.has(id) && !activeCountByQueue.has(id)) clearScopeGroups(id)
       }
       if (!persisted.size) continue
       const drainedScopes = new Set<string>()
