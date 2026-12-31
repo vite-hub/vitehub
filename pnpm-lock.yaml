@@ -3187,6 +3187,9 @@ importers:
         specifier: catalog:runtime
         version: 1.6.0(typescript@6.0.3)
     devDependencies:
+      '@electric-sql/pglite':
+        specifier: catalog:database
+        version: 0.5.17
       '@libsql/client':
         specifier: catalog:database
         version: 0.18.0
