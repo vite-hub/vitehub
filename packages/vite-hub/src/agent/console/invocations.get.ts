@@ -194,19 +194,33 @@ export async function listConsoleInvocations(query: ConsoleInvocationListQuery):
     .filter(([key]) => (initialPage ? key !== "history" : key in cursor && (key !== "history" || !primaryPending)))
     .sort(([left], [right]) => Number(cursor[right] === null) - Number(cursor[left] === null))
   const pendingKeys = new Set(pendingGroups.map(([key]) => key))
-  let remainingGroups = pendingGroups.length
-  for (const [key, statuses] of pendingGroups) {
-    if (remainingLimit === 0) {
-      deferredGroups.add(key)
-      remainingGroups--
-      continue
+  if (pendingGroups.length > 1 && pageLimit >= pendingGroups.length) {
+    const baseLimit = Math.floor(pageLimit / pendingGroups.length)
+    const extraLimit = pageLimit % pendingGroups.length
+    const initialPages = await Promise.all(pendingGroups.map(([key, statuses], index) =>
+      listLifecyclePage(statuses, baseLimit + (index < extraLimit ? 1 : 0), cursor[key], agentName, capabilityId, triggeredBy),
+    ))
+    for (let index = 0; index < pendingGroups.length; index++) {
+      pages[pendingGroups[index]![0]] = initialPages[index]!
     }
-    const limit = Math.ceil(remainingLimit / remainingGroups)
-    const page = await listLifecyclePage(statuses, limit, cursor[key], agentName, capabilityId, triggeredBy)
-    pages[key] = page
     const returnedIds = new Set(Object.values(pages).flatMap(current => current.invocations.map(invocation => invocation.id)))
     remainingLimit = Math.max(0, pageLimit - returnedIds.size)
-    remainingGroups--
+  }
+  else {
+    let remainingGroups = pendingGroups.length
+    for (const [key, statuses] of pendingGroups) {
+      if (remainingLimit === 0) {
+        deferredGroups.add(key)
+        remainingGroups--
+        continue
+      }
+      const limit = Math.ceil(remainingLimit / remainingGroups)
+      const page = await listLifecyclePage(statuses, limit, cursor[key], agentName, capabilityId, triggeredBy)
+      pages[key] = page
+      const returnedIds = new Set(Object.values(pages).flatMap(current => current.invocations.map(invocation => invocation.id)))
+      remainingLimit = Math.max(0, pageLimit - returnedIds.size)
+      remainingGroups--
+    }
   }
   for (const [key, statuses] of pendingGroups) {
     if (remainingLimit === 0) break

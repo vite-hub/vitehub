@@ -216,7 +216,10 @@ describe("Console usage projection", () => {
       partial: false,
       totals: { invocations: 1, totalTokens: 10 },
     });
-    expect(invocations.list).toHaveBeenCalledWith({ limit: 100 });
+    expect(invocations.list).toHaveBeenCalledWith({
+      limit: 100,
+      updatedSince: "2026-08-25T12:00:00.000Z",
+    });
   });
 
   it("preserves empty opaque cursors while scanning usage pages", async () => {
@@ -426,13 +429,82 @@ describe("Console session usage history with a custom store", () => {
     });
   });
 
-  it("forwards status to list() and observationNames to legacy get() fallback", async () => {
+  it("forwards status and updatedSince to list() and observationNames to legacy get() fallback", async () => {
     const record = invocationRecord({ totalTokens: 12 });
     const invocations = recordInvocations(record);
     await usageSummary(invocations, { status: "completed" });
-    expect(invocations.list).toHaveBeenCalledWith({ limit: 100, status: "completed" });
+    expect(invocations.list).toHaveBeenCalledWith({
+      limit: 100,
+      status: "completed",
+      updatedSince: "2026-08-25T12:00:00.000Z",
+    });
     expect(invocations.get).toHaveBeenCalledWith(record.id, {
       observationNames: ["agent.invocation.finish", "agent.usage.recorded", "otlp.usage"],
+    });
+  });
+
+  it("bounds usage scans via updatedSince while keeping offset timestamps inside the window", async () => {
+    const historical = Array.from({ length: 300 }, (_, index) => ({
+      completedAt: "2026-07-01T10:00:00.000Z",
+      createdAt: "2026-07-01T10:00:00.000Z",
+      cursor: String(index + 1),
+      id: `old-${index}`,
+      status: "completed" as const,
+      traceId: `trace-old-${index}`,
+      updatedAt: "2026-07-01T10:00:00.000Z",
+      usage: { totalTokens: 999 },
+      usageIncomplete: false,
+    }));
+    const recent = [
+      {
+        completedAt: "2026-08-26T08:00:00-05:00",
+        createdAt: "2026-08-26T08:00:00-05:00",
+        cursor: "301",
+        id: "offset-inside",
+        status: "completed" as const,
+        traceId: "trace-offset-inside",
+        updatedAt: "2026-08-26T08:00:00-05:00",
+        usage: { totalTokens: 15 },
+        usageIncomplete: false,
+      },
+      {
+        completedAt: "2026-08-27T10:00:00.000Z",
+        createdAt: "2026-08-27T10:00:00.000Z",
+        cursor: "302",
+        id: "utc-inside",
+        status: "completed" as const,
+        traceId: "trace-utc-inside",
+        updatedAt: "2026-08-27T10:00:00.000Z",
+        usage: { totalTokens: 25 },
+        usageIncomplete: false,
+      },
+    ];
+    const desc = [...historical, ...recent].reverse();
+    const list = vi.fn(async (options?: { cursor?: string; limit?: number; updatedSince?: string }) => {
+      const before = options?.cursor === undefined ? Number.POSITIVE_INFINITY : Number(options.cursor);
+      const limit = options?.limit ?? 100;
+      const filtered = desc.filter(
+        (item) =>
+          Number(item.cursor) < before &&
+          (options?.updatedSince === undefined || item.updatedAt >= options.updatedSince),
+      );
+      const page = filtered.slice(0, limit);
+      return {
+        ...(filtered.length > limit ? { cursor: page.at(-1)!.cursor } : {}),
+        invocations: page,
+      };
+    });
+
+    await expect(usageSummary({ list })).resolves.toMatchObject({
+      available: true,
+      partial: false,
+      sessionCount: 2,
+      totals: { invocations: 2, totalTokens: 40 },
+    });
+    expect(list).toHaveBeenCalledTimes(1);
+    expect(list).toHaveBeenCalledWith({
+      limit: 100,
+      updatedSince: "2026-08-25T12:00:00.000Z",
     });
   });
 });

@@ -46,11 +46,14 @@ function legacyUsageObservationNames(summaries: readonly AgentInvocationSummary[
   return [...names];
 }
 
+const usageTimestampOffsetBufferMs = 24 * 60 * 60 * 1_000;
+
 export async function createUsageSummary(
   invocations: AgentInvocations,
   options: AgentUsageQuery = {},
 ): Promise<AgentUsageSummary> {
   const period = usageQueryWindow(options);
+  const updatedSince = new Date(Date.parse(period.from) - usageTimestampOffsetBufferMs).toISOString();
   const rows: AgentUsageRow[] = [];
   let cursor: string | undefined;
   do {
@@ -58,12 +61,17 @@ export async function createUsageSummary(
       ...(options.agentName ? { agentName: options.agentName } : {}),
       ...(options.status ? { status: options.status } : {}),
       ...(cursor === undefined ? {} : { cursor }),
+      updatedSince,
       limit: 100,
     });
-    const selected = page.invocations.filter((summary) =>
-      matchesAgentUsageQuery(agentUsageRow(summary), options, period),
-    );
-    const legacy = selected.filter((summary) => summary.usageIncomplete === undefined);
+    const selected: { row: AgentUsageRow; summary: AgentInvocationSummary }[] = [];
+    const legacy: AgentInvocationSummary[] = [];
+    for (const summary of page.invocations) {
+      const row = agentUsageRow(summary);
+      if (!matchesAgentUsageQuery(row, options, period)) continue;
+      selected.push({ row, summary });
+      if (summary.usageIncomplete === undefined) legacy.push(summary);
+    }
     let byId: Map<string, AgentInvocationRecord> | undefined;
     if (legacy.length > 0) {
       const legacyIds = legacy.map((summary) => summary.id);
@@ -75,12 +83,13 @@ export async function createUsageSummary(
           );
       byId = new Map(records.map((record) => [record.id, record]));
     }
-    for (const summary of selected) {
-      rows.push(
-        summary.usageIncomplete !== undefined
-          ? agentUsageRow(summary)
-          : agentUsageRow(byId?.get(summary.id) ?? summary),
-      );
+    for (const { row, summary } of selected) {
+      if (summary.usageIncomplete !== undefined) {
+        rows.push(row);
+      } else {
+        const record = byId?.get(summary.id);
+        rows.push(record ? agentUsageRow(record) : row);
+      }
     }
     cursor = page.cursor;
   } while (cursor !== undefined);
