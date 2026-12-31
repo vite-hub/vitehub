@@ -193,6 +193,14 @@ describe("auth event SQLite store", () => {
     await Promise.all(["a", "b", "c"].map(id => store.append(event(id))))
     expect(queries.filter(query => query.includes("WHERE time <"))).toHaveLength(1)
   })
+  it("keeps the newest events when concurrent appends sample the same excess", async () => {
+    const { db } = database()
+    const store = createDatabaseAuthEventStore({ db, retention: { maxAgeMs: 86400_000, maxRecords: 2 } })
+    const time = new Date().toISOString()
+    await store.append(event("a", time))
+    await Promise.all(["b", "c"].map(id => store.append(event(id, time))))
+    expect((await store.list()).events.map(row => row.id)).toEqual(["c", "b"])
+  })
   it("retries a failed count delete on the next append before resuming sampling", async () => {
     const random = vi.spyOn(Math, "random").mockReturnValue(0.99)
     const { db, queries } = database()
@@ -292,7 +300,7 @@ describe("auth event SQLite store", () => {
     expect((await store.list({ limit: 200 })).events).toHaveLength(50)
     expect((await store.aggregate({ from: "2026-10-22T00:00:00.000Z", to: "2026-10-23T00:00:00.000Z" })).totals.signIns).toBe(50)
 
-    const countPlan = sqlite.prepare(`EXPLAIN QUERY PLAN ${countDeleteSql}`).all(500) as Array<{ detail: string }>
+    const countPlan = sqlite.prepare(`EXPLAIN QUERY PLAN ${countDeleteSql}`).all(654, 500) as Array<{ detail: string }>
     const countDetails = countPlan.map(row => row.detail).join("\n")
     expect(countDetails).toContain("vitehub_auth_events_time")
     expect(countDetails).not.toContain("MULTI-INDEX OR")

@@ -215,7 +215,7 @@ export function createDatabaseAuthEventStore(options: { db: EnvStoreDatabase, re
     sql`CREATE INDEX IF NOT EXISTS vitehub_auth_events_actor ON vitehub_auth_events (actor, time, id)`,
     sql`CREATE TABLE IF NOT EXISTS vitehub_auth_events_meta (id INTEGER PRIMARY KEY, count BIGINT NOT NULL)`,
   ]
-  const seedMeta = sql`INSERT INTO vitehub_auth_events_meta (id, count) SELECT 1, COUNT(*) FROM vitehub_auth_events WHERE 1 = 1 ON CONFLICT (id) DO NOTHING`
+  const seedMeta = sql`INSERT INTO vitehub_auth_events_meta (id, count) SELECT 1, (SELECT COUNT(*) FROM vitehub_auth_events) WHERE NOT EXISTS (SELECT 1 FROM vitehub_auth_events_meta WHERE id = 1) ON CONFLICT (id) DO NOTHING`
   const ddl = db.postgres
     ? [
         ...baseDdl,
@@ -223,7 +223,7 @@ export function createDatabaseAuthEventStore(options: { db: EnvStoreDatabase, re
         sql`DO $$ BEGIN CREATE FUNCTION vitehub_auth_events_meta_dec() RETURNS trigger LANGUAGE plpgsql AS $f$ DECLARE n bigint; BEGIN SELECT COUNT(*) INTO n FROM deleted; IF n > 0 THEN UPDATE vitehub_auth_events_meta SET count = count - n WHERE id = 1; END IF; RETURN NULL; END; $f$; EXCEPTION WHEN duplicate_function OR unique_violation THEN NULL; END $$`,
         sql`DO $$ BEGIN CREATE TRIGGER vitehub_auth_events_ai AFTER INSERT ON vitehub_auth_events REFERENCING NEW TABLE AS inserted FOR EACH STATEMENT EXECUTE FUNCTION vitehub_auth_events_meta_inc(); EXCEPTION WHEN duplicate_object THEN NULL; END $$`,
         sql`DO $$ BEGIN CREATE TRIGGER vitehub_auth_events_ad AFTER DELETE ON vitehub_auth_events REFERENCING OLD TABLE AS deleted FOR EACH STATEMENT EXECUTE FUNCTION vitehub_auth_events_meta_dec(); EXCEPTION WHEN duplicate_object THEN NULL; END $$`,
-        seedMeta,
+        sql`DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM vitehub_auth_events_meta WHERE id = 1) THEN LOCK TABLE vitehub_auth_events IN SHARE MODE; ${seedMeta}; END IF; END $$`,
       ]
     : [
         ...baseDdl,
@@ -295,7 +295,7 @@ export function createDatabaseAuthEventStore(options: { db: EnvStoreDatabase, re
     const count = typeof raw === "bigint" ? Number(raw) : typeof raw === "number" ? raw : typeof raw === "string" ? Number(raw) : 0
     if (!Number.isFinite(count) || count <= retention.maxRecords) return
     const excess = Math.min(count - retention.maxRecords, maxPruneBatchSize)
-    await db.run(sql`DELETE FROM vitehub_auth_events WHERE id IN (SELECT id FROM vitehub_auth_events ORDER BY time ASC, id ASC LIMIT ${excess})`)
+    await db.run(sql`DELETE FROM vitehub_auth_events WHERE id IN (SELECT id FROM vitehub_auth_events ORDER BY time ASC, id ASC LIMIT (SELECT CASE WHEN count >= ${count} THEN ${excess} ELSE 0 END FROM vitehub_auth_events_meta WHERE id = 1))`)
   }
 
   async function append(input: AuthEvent, notify: boolean) {
