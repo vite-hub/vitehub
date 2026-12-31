@@ -303,23 +303,24 @@ export function createEvents(db: EventDatabase, outbox: Outbox, { listenerTimeou
     }
     if (lastPrunedAt === undefined || now < lastPrunedAt || now - lastPrunedAt >= pruneIntervalMs) {
       lastPrunedAt = now
-      const prunedKeys = new Set<string>()
-      result.pruned = outbox.pruneSweep
-        ? await outbox.pruneSweep({ namespace: eventsNamespace, sentBefore: now - sentRetentionMs, failedBefore: now - failedRetentionMs, prunedKeys })
-        : (await outbox.prune(now - sentRetentionMs, { namespace: eventsNamespace }))
-          + (await outbox.prune(now - failedRetentionMs, { namespace: eventsNamespace, state: "failed" }))
-      if (!orphanMarkersSwept) {
-        await outbox.pruneGroups(markerTopic, eventsNamespace)
-        orphanMarkersSwept = true
-      }
-      else if (result.pruned > 0) {
-        try {
+      try {
+        const prunedKeys = new Set<string>()
+        result.pruned = outbox.pruneSweep
+          ? await outbox.pruneSweep({ namespace: eventsNamespace, sentBefore: now - sentRetentionMs, failedBefore: now - failedRetentionMs, prunedKeys })
+          : (await outbox.prune(now - sentRetentionMs, { namespace: eventsNamespace }))
+            + (await outbox.prune(now - failedRetentionMs, { namespace: eventsNamespace, state: "failed" }))
+        if (!orphanMarkersSwept) {
+          await outbox.pruneGroups(markerTopic, eventsNamespace)
+          orphanMarkersSwept = true
+        }
+        else if (result.pruned > 0) {
           await outbox.pruneGroups(markerTopic, eventsNamespace, prunedKeys.size > 0 ? [...prunedKeys] : undefined)
         }
-        catch (error) {
-          orphanMarkersSwept = false
-          throw error
-        }
+      }
+      catch (error) {
+        // Earlier deletes may have committed before a later prune statement failed.
+        orphanMarkersSwept = false
+        throw error
       }
     }
     return result

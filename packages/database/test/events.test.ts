@@ -261,6 +261,25 @@ describe.each(databases)("events on %s", (_, make) => {
     expect(await outbox.list({ id, namespace: "events" })).toMatchObject([{ payload: null, state: "sent" }])
   })
 
+  it("recovers orphan markers when delivery pruning fails after deleting rows", async () => {
+    const { db, outbox } = await open(make)
+    const events = createEvents(db, outbox)
+    installEventListeners({ audit: on("note.saved", () => {}) })
+    await events.emit("note.saved", { note: "n1" }, { key: "k1" })
+    const now = Date.now()
+    await events.sweep({ now })
+
+    const prune = outbox.pruneSweep!
+    outbox.pruneSweep = async (options) => {
+      expect(await prune(options)).toBe(1)
+      throw new Error("partial prune")
+    }
+    await expect(events.sweep({ now: now + 8 * 86_400_000 })).rejects.toThrow("partial prune")
+    outbox.pruneSweep = prune
+    expect(await events.sweep({ now: now + 9 * 86_400_000 })).toMatchObject({ pruned: 0 })
+    expect(await outbox.list({ namespace: "vitehub-event-keys" })).toEqual([])
+  })
+
   it("cleans orphan markers on startup, skips idle pruneGroups cycles, and prunes targeted markers on active cycles", async () => {
     const { db, outbox } = await open(make)
     const calls: Array<readonly string[] | undefined> = []
