@@ -373,4 +373,29 @@ describe("message scroller core", () => {
     expect(scroller.metrics.scrollTo).toHaveBeenLastCalledWith({ behavior: "auto", top: 1000 });
     second();
   });
+
+  it("keeps an anchored message in place when the content ends before it can reach the top", () => {
+    const scroller = setup({ previousItemPeek: () => 40, metrics: { scrollTop: 100 } });
+    scroller.viewport.connect();
+    const node = document.createElement("div");
+    node.getBoundingClientRect = () => new DOMRect(0, 450 - scroller.metrics.scrollTop, 100, 50);
+    scroller.viewportNode.getBoundingClientRect = () => new DOMRect(0, 10, 100, 100);
+    const item = scroller.core.item({ messageId: () => "user", scrollAnchor: () => true });
+    item.setElement(node);
+    item.connect();
+    expect(scroller.metrics.scrollTop).toBe(400);
+
+    scroller.viewport.onScroll();
+    expect(scroller.view.atEnd).toBe(true);
+    scroller.metrics.scrollTo.mockClear();
+    scroller.metrics.scrollHeight = 900;
+    grow();
+    expect(scroller.metrics.scrollTo).not.toHaveBeenCalled();
+    expect(scroller.metrics.scrollTop).toBe(400);
+
+    scrollBy(scroller, 800);
+    scroller.metrics.scrollHeight = 1000;
+    grow();
+    expect(scroller.metrics.scrollTo).toHaveBeenLastCalledWith({ behavior: "auto", top: 1000 });
+  });
 });

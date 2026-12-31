@@ -173,6 +173,7 @@ export const CommentLayer = defineComponent({
           if (!draft || draft.busy || uploadingDraft.value === draft || state.draft.value !== draft) return;
           draft.error = undefined;
           draft.mentions = submit.mentions;
+          draft.mentionNames = submit.mentionNames;
           const files = queued(submit.files);
           if (files) {
             draft.attachments = [];
@@ -289,12 +290,12 @@ export const CommentLayer = defineComponent({
         size: props.size,
         onClose: () => state.close(),
         onDelete: (messageId: string) => state.remove(thread.id, messageId),
-        onEdit: (messageId: string, body: string, mentions: string[]) => state.edit(thread.id, messageId, body, mentions),
+        onEdit: (messageId: string, body: string, mentions: string[], mentionNames?: Record<string, string>) => state.edit(thread.id, messageId, body, mentions, mentionNames),
         onReopen: () => state.reopen(thread.id),
-        onReply: async (body: string, mentions: string[], list: File[]) => {
+        onReply: async (body: string, mentions: string[], list: File[], mentionNames?: Record<string, string>) => {
           const { attachments, files } = await prepare(list);
           if (props.readOnly) throw new DOMException("Comments are read-only.", "AbortError");
-          return state.reply(thread.id, body, mentions, attachments, files);
+          return state.reply(thread.id, body, mentions, attachments, files, mentionNames);
         },
         onResolve: async () => {
           await state.resolve(thread.id);

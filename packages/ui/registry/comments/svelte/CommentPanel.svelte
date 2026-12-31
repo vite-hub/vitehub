@@ -202,11 +202,11 @@
         const at = indexOf(thread.id);
         if (!(await comments.remove(thread.id, messageId)) && threadId === thread.id) close(thread.id, true, at);
       }}
-      onEdit={(messageId, text, ids) => comments.edit(thread.id, messageId, text, ids)}
+      onEdit={(messageId, text, ids, mentionNames) => comments.edit(thread.id, messageId, text, ids, mentionNames)}
       onReopen={() => comments.reopen(thread.id)}
-      onReply={async (text, ids, list) => {
+      onReply={async (text, ids, list, mentionNames) => {
         const prepared = await attachments.prepare(list);
-        return comments.reply(thread.id, text, ids, prepared.attachments, prepared.files);
+        return comments.reply(thread.id, text, ids, prepared.attachments, prepared.files, mentionNames);
       }}
       onResolve={() => comments.resolve(thread.id)}
       {people}

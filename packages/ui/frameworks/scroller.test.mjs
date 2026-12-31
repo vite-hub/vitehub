@@ -203,6 +203,23 @@ for (const [name, url] of cases) {
     await page.close()
   })
 
+  test(`${name}: a short new message at the end stays where it was put while text grows below it`, async () => {
+    const page = await browser.newPage({ reducedMotion: "reduce", viewport: { height: 700, width: 900 } })
+    const errors = await open(page, url)
+    await page.evaluate(() => window.scroller.send("short", "A short question"))
+    await settled(page)
+    const held = await top(page)
+    const height = await page.locator(viewport).evaluate(node => node.scrollHeight)
+    for (let turn = 0; turn < 4; turn += 1) {
+      await page.evaluate(text => window.scroller.grow("short", text), growth)
+      await frame(page)
+    }
+    assert.ok(await page.locator(viewport).evaluate((node, before) => node.scrollHeight > before + 100, height), "the text did not grow")
+    assert.equal(await top(page), held, "the viewport followed the text below an anchored message")
+    assert.deepEqual(errors, [])
+    await page.close()
+  })
+
   test(`${name}: a new message stays where it was put while older messages above it render late`, async () => {
     const page = await browser.newPage({ reducedMotion: "reduce", viewport: { height: 700, width: 900 } })
     const errors = await openTallFixture(page, url)

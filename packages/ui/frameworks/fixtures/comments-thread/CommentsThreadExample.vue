@@ -52,7 +52,7 @@ async function reply(body: string, mentions: string[]) {
     throw new Error("The server refused the reply.");
   }
   sent++;
-  const next = { ...message(`message-${3 + sent}`, open.value.id, body, ana, 1_700_000_200_000 + sent * 60_000), mentionNames: Object.fromEntries(mentions.map(id => [id, id])), mentions };
+  const next = { ...message(`message-${3 + sent}`, open.value.id, body, ana, 1_700_000_200_000 + sent * 60_000), mentionNames: Object.fromEntries(mentions.map(id => [id, people.find(person => person.id === id)?.name ?? id])), mentions };
   open.value = { ...open.value, messages: [...open.value.messages, next], updatedAt: next.createdAt };
   log.value = `Replied: ${body}`;
 }

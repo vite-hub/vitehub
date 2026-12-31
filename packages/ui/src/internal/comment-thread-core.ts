@@ -5,7 +5,7 @@
  * each keeps its own state.
  */
 import { isRecord } from "@vite-hub/internal/object";
-import { hasMention, type CommentMessage, type CommentThread, type CommentUser } from "@vite-hub/comments/client";
+import { hasMention, matchMentionNames, type CommentMessage, type CommentThread, type CommentUser } from "@vite-hub/comments/client";
 import { displayName } from "../../registry/comments/person.ts";
 import type { CommentAttachmentUrl, CommentThreadMenuItem } from "../../registry/comments/types.ts";
 import { consumedPointerEvents, pathOf, shakeDirtyComposers, swallowNextClick } from "./comments-core.ts";
@@ -72,17 +72,19 @@ export interface CommentMentionedName {
 
 /**
  * The people that a message mentions, with the name to show for each. `known` lists the people that the reader knows,
- * and a later entry replaces an earlier one with the same id. A message that has not reached the server shows the
- * `username`, as that is what its text holds.
+ * and a later entry replaces an earlier one with the same id. Without a stored name, it is the one that the text holds.
  */
 export function commentMentionedNames(message: CommentMessage, known: readonly CommentUser[]): CommentMentionedName[] {
   if (message.mentions.length === 0) return [];
   const byId = new Map<string, CommentUser>();
   for (const person of known) byId.set(person.id, person);
+  const matched = matchMentionNames(message.body, message.mentions.map((id) => {
+    const person = byId.get(id);
+    return { id, names: [message.mentionNames?.[id], person && displayName(person), person?.username] };
+  }));
   return message.mentions.flatMap((id) => {
     const person = byId.get(id);
-    const pendingName = message.delivery ? person?.username : undefined;
-    const name = message.mentionNames?.[id] ?? pendingName ?? (person ? displayName(person) : undefined);
+    const name = message.mentionNames?.[id] ?? matched.get(id) ?? (person ? displayName(person) : undefined);
     return name ? [{ id, name }] : [];
   });
 }
@@ -91,9 +93,16 @@ export function commentMentionedNames(message: CommentMessage, known: readonly C
  * The ids that an edit of `message` saves. A body that did not change keeps the mentions of the message. A changed one
  * keeps the mentions whose `@name` is still in the text, and adds the ones that the composer picked.
  */
-export function commentSavedMentions(message: CommentMessage, submit: { body: string; mentions: readonly string[] }, names: readonly CommentMentionedName[]): string[] {
-  const kept = submit.body === message.body ? message.mentions : names.flatMap(({ id, name }) => (hasMention(submit.body, name) ? [id] : []));
-  return [...new Set([...kept, ...submit.mentions])];
+export function commentSavedMentions(message: CommentMessage, submit: { body: string; mentions: readonly string[]; mentionNames?: Record<string, string> }, names: readonly CommentMentionedName[]): string[] {
+  if (submit.body === message.body && !submit.mentionNames) return [...new Set([...message.mentions, ...submit.mentions])];
+  const labels = new Map(Object.entries(submit.mentionNames ?? {}));
+  const added = [...labels].filter(([id]) => !message.mentions.includes(id));
+  for (const { id, name } of names) {
+    if (!submit.mentions.includes(id) && added.some(([, label]) => hasMention(`@${name}`, label))) continue;
+    if (!labels.has(id)) labels.set(id, name);
+  }
+  const kept = matchMentionNames(submit.body, Array.from(labels, ([id, name]) => ({ id, names: [name] })));
+  return [...new Set([...kept.keys(), ...submit.mentions.filter((id) => !labels.has(id))])];
 }
 
 /** The people of a thread, once each: the `extra` people, the authors, and the signed-in user. */
