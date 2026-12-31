@@ -868,7 +868,7 @@ describe("the Comments segment, as in Drop", () => {
     expect(commentsButton(bar)!.getAttribute("aria-expanded")).toBe("false")
   })
 
-  it("updates active text highlights on hover and open without re-resolving DOM ranges, and skips disconnected ranges", async () => {
+  it("reuses text ranges on hover and drops highlights after removal or selector changes", async () => {
     class FakeHighlight {
       ranges: Range[]
       constructor(...ranges: Range[]) {
@@ -911,6 +911,10 @@ describe("the Comments segment, as in Drop", () => {
     pins[1]!.dispatchEvent(new MouseEvent("pointerenter", { bubbles: true }))
     await vi.waitFor(() => expect(highlightsMap.get("vh-comment-active")?.ranges.every(range => range.startContainer.isConnected)).toBe(true))
     expect(highlightsMap.get("vh-comment-active")?.size).toBe(1)
+    expect(highlightsMap.get("vh-comment")?.size).toBe(0)
+
+    document.getElementById("p2")!.id = "renamed"
+    await vi.waitFor(() => expect(highlightsMap.get("vh-comment-active")?.size).toBe(0))
     expect(highlightsMap.get("vh-comment")?.size).toBe(0)
   })
 })

@@ -157,7 +157,7 @@ class CommentsOverlay extends HTMLElement {
       this.changed = true
       schedule()
     })
-    mutations.observe(document.documentElement, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ["class", "style", "hidden"] })
+    mutations.observe(document.documentElement, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ["class", "style", "hidden", "id", "data-testid", "data-comment-id"] })
     this.cleanups.push(() => mutations.disconnect())
 
     const navigate = () => queueMicrotask(() => {
