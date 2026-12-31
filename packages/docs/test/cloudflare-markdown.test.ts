@@ -10,10 +10,10 @@ it("keeps Worker routing disabled when Docs disables Markdown pages and Agent Di
     prefix: ".tmp-cloudflare-markdown-",
     content: { "guide.md": "---\ntitle: Guide\n---\nHello\n" },
     docs: { markdownPages: false, mcp: false, linkChecker: false },
-    config: { nitro: { preset: "cloudflare-module" } },
     modules: [(_options: unknown, nuxt: Nuxt) => {
       nuxt.hook("nitro:config", (config) => {
         Object.assign(config, {
+          preset: "cloudflare-module",
           viteHubCloudflareAssets: true,
           cloudflare: { wrangler: { assets: { run_worker_first: false } } },
         })
