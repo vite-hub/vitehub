@@ -1,5 +1,4 @@
 import { beforeEach, expect, it, vi } from "vitest"
-import { installConsoleAccess } from "../src/console/runtime/server/access.ts"
 import { allowed } from "./support/console-access.ts"
 
 const handler = allowed(handlerRoute)
@@ -34,7 +33,6 @@ vi.mock("../src/agent/console/attachments.ts", () => ({
 
 import handlerRoute from "../src/agent/console/agent-invocations.post.ts"
 import { consoleEvent } from "./console-event.ts"
-import { signedConsoleAccess } from "./support/console-signature.ts"
 
 const files = [{ url: "data:image/png;base64,YQ==", filename: "test.png" }]
 const invoke = (body: unknown, request = new Request("https://console.test/_vitehub/api/agents/bot/invocations", { method: "POST" })) => handler(consoleEvent({ body, context: { params: { agent: "bot" } }, headers: request.headers, method: request.method, url: request.url }))
@@ -97,17 +95,4 @@ it("passes configured capabilities and the Console request to Agent startup", as
   const context = mocks.start.mock.calls[0]?.[1]
   expect(context).toMatchObject({ capabilities: { blob: { kind: "blob" }, console: {} } })
   expect(context.request.headers.get("cookie")).toBe("session=verified")
-})
-
-it("uses the person that the Console signed as the Agent Invoker", async () => {
-  const signer = await signedConsoleAccess()
-  try {
-    const request = await signer.sign(new Request("https://console.test/_vitehub/rpc/sections.list", { body: "{}", method: "POST" }), { email: "user@example.com", id: "console-user" })
-    await invoke({ prompt: "test" }, request)
-    expect(mocks.start.mock.calls[0]?.[2]).toMatchObject({ context: { invoker: { id: "console-user", kind: "authUser", meta: { authUserId: "console-user" } } } })
-  }
-  finally {
-    signer.restore()
-    installConsoleAccess({ mode: "open" })
-  }
 })

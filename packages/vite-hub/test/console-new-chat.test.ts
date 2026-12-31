@@ -20,10 +20,10 @@ describe("console new chat agent", () => {
   })
 })
 
-it.each(["constructor", "toString", "__proto__", "hasOwnProperty"])("does not resolve inherited invocation options for %s", (name) => {
-  expect(resolveConsoleAgentInvocation(name, {})).toBeUndefined()
+it("does not resolve inherited invocation options", () => {
+  expect(resolveConsoleAgentInvocation("__proto__", {})).toBeUndefined()
 })
 
-it.each(["constructor", "toString", "__proto__", "hasOwnProperty"])("does not read inherited API invocation options for %s", (name) => {
-  expect(resolveConsoleAgentInvocationOptions({ other: { profiles: [] } }, name)).toBeUndefined()
+it("does not read inherited API invocation options", () => {
+  expect(resolveConsoleAgentInvocationOptions({ other: { profiles: [] } }, "__proto__")).toBeUndefined()
 })

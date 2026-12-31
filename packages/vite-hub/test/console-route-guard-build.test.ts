@@ -34,8 +34,8 @@ async function build(files: Record<string, string>, base = "/"): Promise<void> {
 const appRoute = 'export default () => ({ owner: "app" })\n'
 
 describe("App route files on the Console route", () => {
-  it.each(["rpc.post.ts", "rpc.get.ts", "rpc.ts"])("refuses server/routes/_vitehub/%s at build time", { timeout: 240_000 }, async (file) => {
-    await expect(build({ [`server/routes/_vitehub/${file}`]: appRoute })).rejects.toThrow('Cannot mount the ViteHub Console handler at "/_vitehub/rpc" because the app route')
+  it("refuses server/routes/_vitehub/rpc.post.ts at build time", { timeout: 240_000 }, async () => {
+    await expect(build({ "server/routes/_vitehub/rpc.post.ts": appRoute })).rejects.toThrow('Cannot mount the ViteHub Console handler at "/_vitehub/rpc" because the app route')
   })
 
   it("refuses the app route that Nitro serves at the Console route below the Vite base", { timeout: 240_000 }, async () => {

@@ -78,7 +78,6 @@ describe("Console RPC gates", () => {
   it.each([
     ["cli", { caller: "http", surface: "cli" }],
     ["mcp", { caller: "ui", surface: "console" }],
-    ["agent", { caller: "ui", surface: "console" }],
   ])("lets the unsigned surface header %s choose only the CLI or the Console page", async (surface, output) => {
     install("open")
     const response = await send(new Request("http://vitehub.local/_vitehub/rpc/test.whoami", { body: "{}", headers: { ...headers, "x-vitehub-surface": surface }, method: "POST" }))

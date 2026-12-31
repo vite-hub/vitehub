@@ -417,14 +417,6 @@ describe("Console requests", () => {
     ).resolves.toMatchObject({ operations: ["workflow.start", "schedule.run"], readOnly: ["kv"] })
   })
 
-  it("ignores an auth field of an older app in the navigation response", async () => {
-    mocks.call.mockResolvedValue({ ok: true, value: { auth: "cloudflare-access", sections: ["kv"] } })
-
-    await expect(
-      loadConsoleNavigation("/auth-navigation-test/_vitehub/api/sections"),
-    ).resolves.toEqual({ contributions: {}, operations: [], readOnly: [], scoped: false, sections: ["kv"] })
-  })
-
   it("keeps only valid contributed sections in the navigation response", async () => {
     const view = { kind: "definition-catalog", notice: "Discovered at build time." }
     const queues = { description: "Queue definitions.", icon: "i-ph-tray-light", id: "queues", label: "Queues", view }

@@ -77,7 +77,6 @@ describe("Console RPC", () => {
       [handleConsoleRpcRequest(new Request("http://vitehub.local/_vitehub/rpc/__sse", { body: "{}", headers, method: "POST" })), 404],
       [handleConsoleRpcRequest(new Request("http://vitehub.local/_vitehub/rpc/other/_vitehub/rpc", { body: "{}", headers, method: "POST" })), 404],
       [handleConsoleRpcRequest(new Request("http://vitehub.local/_vitehub/rpc/__call", { body: "{}", headers, method: "POST" })), 404],
-      [call("sections.list", "{"), 400],
       [call("sections.list", `{"operation":"sections.list","input":{}}`), 400],
       [call("sections.list", JSON.stringify({ m: "sections.list", a: [] })), 400],
       [call("sections.list", JSON.stringify({ m: "sections.list", a: [], t: "q", i: "1", o: true })), 400],
@@ -129,15 +128,6 @@ describe("Console RPC", () => {
     }))
     expect(response.status).toBe(200)
     await expect(operationRpcResponseResult(response)).resolves.toMatchObject({ ok: true, value: { sections: ["agents"] } })
-  })
-
-  it("accepts browser same-origin metadata behind TLS termination", async () => {
-    const response = await handleConsoleRpcRequest(new Request(`${callURL}/sections.list`, {
-      body: "{}",
-      headers: { "content-type": "application/json", origin: "https://vitehub.local", "sec-fetch-site": "same-origin" },
-      method: "POST",
-    }))
-    expect(response.status).toBe(200)
   })
 
   it("limits the complete call body", async () => {

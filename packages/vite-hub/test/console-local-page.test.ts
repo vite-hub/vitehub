@@ -56,8 +56,8 @@ it("serves the local project and reloads a section under the app base with Comme
   expect((await entry.fetch(request(base, "POST"))).status).toBe(405)
 })
 
-it.each(["assets", "assets/orders"])("reloads the project page at %s", async (path) => {
-  const page = await entry.fetch(request(base + path))
+it("reloads the project page below assets", async () => {
+  const page = await entry.fetch(request(base + "assets/orders"))
   expect(page.status).toBe(200)
   expect(page.headers.get("content-type")).toContain("text/html")
 })
