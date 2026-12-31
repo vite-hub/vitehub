@@ -333,7 +333,49 @@ describe("10WH r8 source optimizations", () => {
       expect(typeof github({ auth: false, repo: "acme/docs" }).hasKey).toBe("function")
     })
 
-    it("reads glob() items with batch-scoped caches while detecting symlink swaps across calls and refreshing keyCache: false", async () => {
+    it("honors key and item overrides on a wrapped glob", async () => {
+      const rootDir = await tempRoot("vitehub-glob-wrapper-", tmpdir())
+      await writeFile(join(rootDir, "hidden.md"), "hidden")
+      await writeFile(join(rootDir, "visible.md"), "original")
+      const wrapped = {
+        ...glob("*.md"),
+        async getKeys() { return ["visible.md"] },
+        async getItem(key: string) { return { key, content: "edited" } },
+      }
+      const reader = useSource(wrapped, { rootDir })
+      await expect(reader.exists("hidden.md")).resolves.toEqual([undefined, false])
+      await expect(reader.items()).resolves.toEqual([undefined, [{ key: "visible.md", content: "edited" }]])
+    })
+
+    it.each([".", "docs"])("rechecks directory links during a batch with cwd %s", async (cwd) => {
+      const rootDir = await tempRoot("vitehub-glob-batch-", tmpdir())
+      const outside = await tempRoot("vitehub-glob-outside-", tmpdir())
+      const docs = join(rootDir, "docs")
+      await mkdir(docs)
+      for (let i = 0; i < 33; i++) await writeFile(join(docs, `${i}.md`), "public")
+      const source = glob({ cwd, include: "**/*.md" })
+      const ctx = { rootDir }
+      const last = (await source.getKeys(ctx)).at(-1)!
+      await writeFile(join(outside, last.split("/").at(-1)!), "private")
+      const ready = Promise.withResolvers<void>()
+      let completed = 0
+      const wrapped = {
+        ...source,
+        async getItem(key: string) {
+          if (key === last) {
+            await ready.promise
+            await rm(docs, { recursive: true })
+            await symlink(outside, docs)
+          }
+          const item = await source.getItem(key, ctx)
+          if (++completed === 32) ready.resolve()
+          return item
+        },
+      }
+      await expect(wrapped.getItems!(ctx)).rejects.toThrow(/glob (cwd escapes|could not find)/)
+    })
+
+    it("reads glob() items with shared pending checks while detecting symlink swaps across calls and refreshing keyCache: false", async () => {
       const root = await tempRoot("vitehub-r8-glob-", tmpdir())
       const outside = await tempRoot("vitehub-r8-outside-", tmpdir())
       await mkdir(join(root, "docs", "sub"), { recursive: true })

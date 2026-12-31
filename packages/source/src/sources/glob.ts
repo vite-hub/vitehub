@@ -240,6 +240,7 @@ export function glob(input: GlobInput): FileSource<string> {
       return (await getCachedListing(ctx)).listing.keys.slice()
     },
     async hasKey(key: string, ctx: SourceContext) {
+      if (this && this.getKeys !== source.getKeys) return (await this.getKeys(ctx)).includes(key)
       return (await getCachedListing(ctx)).listing.keySet.has(key)
     },
     async getMeta(key: string, ctx: SourceContext) {
@@ -255,8 +256,8 @@ export function glob(input: GlobInput): FileSource<string> {
       return await readGlobItem(key, ctx, paths)
     },
     async getItems(ctx: SourceContext): Promise<SourceFile<string>[]> {
-      const { listing, paths } = await getCachedListing(ctx)
-      return await mapWithLimit(listing.keys, globReadConcurrency, key => readGlobItem(key, ctx, paths))
+      const readers = this ?? source
+      return await mapWithLimit(await readers.getKeys(ctx), globReadConcurrency, key => readers.getItem(key, ctx))
     },
   }
   return markSourceOrigin(source, "glob")
