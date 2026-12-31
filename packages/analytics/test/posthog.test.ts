@@ -89,14 +89,14 @@ it("runs funnels with a single windowFunnel pass and parses step counts", async 
   const hogql = String(Reflect.get(Object(calls[0]?.body.query), "query"))
   expect(hogql.match(/\bfrom\s+events\b/gi)).toHaveLength(1)
   expect(hogql.match(/\bjoin\b/gi)).toBeNull()
-  expect(hogql).toContain("windowFunnel(86400)(timestamp, event = '$pageview', event = 'sign\\'up\\\\now'")
+  expect(hogql).toContain("windowFunnel(86400000)(toUInt64(toUnixTimestamp64Milli(timestamp)), event = '$pageview', event = 'sign\\'up\\\\now'")
   expect(hogql).toContain("countIf(level >= 1)")
   expect(hogql).toContain("countIf(level >= 10)")
   expect(hogql).toContain("event in ('$pageview', 'sign\\'up\\\\now'")
   expect(hogql).toContain("properties.$vitehub_visitor is not null group by properties.$vitehub_visitor")
 })
 
-it("clamps PostHog funnel window to at least 1 second and handles empty results", async () => {
+it("uses a one-millisecond PostHog funnel window and handles empty results", async () => {
   const since = new Date("2026-12-20T00:00:00.000Z")
   const until = new Date(since.getTime() + 1)
   const { calls, fetch } = platform([])
@@ -106,5 +106,5 @@ it("clamps PostHog funnel window to at least 1 second and handles empty results"
     { event: "signup", visitors: 0 },
   ]])
   const hogql = String(Reflect.get(Object(calls[0]?.body.query), "query"))
-  expect(hogql).toContain("windowFunnel(1)(timestamp, event = '$pageview', event = 'signup')")
+  expect(hogql).toContain("windowFunnel(1)(toUInt64(toUnixTimestamp64Milli(timestamp)), event = '$pageview', event = 'signup')")
 })

@@ -153,12 +153,12 @@ export function createPostHogAnalyticsDriver(options: PostHogAnalyticsOptions): 
     },
     async funnel(query) {
       const steps = query.steps.map(name => quote(eventName(name)))
-      const windowSeconds = Math.max(1, Math.ceil((query.until - query.since) / 1000))
+      const windowMs = Math.max(1, query.until - query.since)
       const counts = steps.map((_, index) => `countIf(level >= ${index + 1})`).join(", ")
       const conditions = steps.map(name => `event = ${name}`).join(", ")
       const names = [...new Set(steps)].join(", ")
       const [row = []] = await hogql(
-        `select ${counts} from (select windowFunnel(${windowSeconds})(timestamp, ${conditions}) as level from events where ${inRange(query)} and event in (${names}) and ${visitor} is not null group by ${visitor})`,
+        `select ${counts} from (select windowFunnel(${windowMs})(toUInt64(toUnixTimestamp64Milli(timestamp)), ${conditions}) as level from events where ${inRange(query)} and event in (${names}) and ${visitor} is not null group by ${visitor})`,
       )
       return query.steps.map((event, index) => ({ event, visitors: Number(row[index] ?? 0) }))
     },
