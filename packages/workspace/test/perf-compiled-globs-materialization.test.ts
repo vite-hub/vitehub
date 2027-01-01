@@ -9,7 +9,7 @@ import { files as filesLoader } from "../src/loaders/files.ts"
 import { custom } from "../src/sources/custom.ts"
 import { readWorkspaceFileOwner } from "../src/sources/file-ownership.ts"
 import { github } from "../src/sources/github.ts"
-import { materializeWorkspaceSources } from "../src/sources/materialization.ts"
+import { materializeWorkspaceSources, sourceSnapshotMetaKey } from "../src/sources/materialization.ts"
 import { createMemoryWorkspaceStore } from "../src/storage/memory.ts"
 
 import type { LoaderContext, WorkspaceAssets, WorkspaceFile, WorkspaceStore } from "../src/core/types.ts"
@@ -393,7 +393,7 @@ describe("batched materialization incremental listing, concurrency, conflicts, a
     await expect(store.readFile("repo/file-0")).resolves.toMatchObject({ content: "ok" })
   })
 
-  it("keeps the startup mount for retry when canceled during its removal checkpoint", async () => {
+  it.each(["sync", "materialize"])("keeps the startup mount for retry when %s is canceled during its removal checkpoint", async (mode) => {
     const store = createMemoryWorkspaceStore()
     const abort = new AbortController()
     const name = "cancel-mount"
@@ -406,13 +406,17 @@ describe("batched materialization incremental listing, concurrency, conflicts, a
       await setMeta(key, value)
       if (value && typeof value === "object" && "ownsMount" in value && value.ownsMount === false) abort.abort()
     }
-    await expect(materializeWorkspaceSources({ name }, store, { signal: abort.signal })).rejects.toThrow()
+    const removal = mode === "sync"
+      ? syncWorkspaceDefinition({ name }, store, abort.signal)
+      : materializeWorkspaceSources({ name }, store, { signal: abort.signal })
+    await expect(removal).rejects.toThrow()
     await expect(store.stat("repo")).resolves.toMatchObject({ type: "directory" })
+    expect(await store.getMeta!(sourceSnapshotMetaKey(name, "repo"))).toMatchObject({ ownsMount: true })
     await materializeWorkspaceSources({ name }, store)
     expect(await store.stat("repo")).toBeFalsy()
   })
 
-  it.each(["file", "source"])("restores ownership when canceled during %s removal", async (removed) => {
+  it.each(["file", "source", "sync"])("restores ownership when canceled during %s removal", async (removed) => {
     const store = createMemoryWorkspaceStore()
     const abort = new AbortController()
     const refresh = (files: { path: string, content: string }[]) => materializeWorkspaceSources({
@@ -430,10 +434,9 @@ describe("batched materialization incremental listing, concurrency, conflicts, a
         abort.abort()
       }
     }
-    const removal = removed === "file" ? refresh([]) : materializeWorkspaceSources({
-      name: "cancel-removal",
-      sources: {},
-    }, store, { signal: abort.signal })
+    const removal = removed === "sync"
+      ? syncWorkspaceDefinition({ name: "cancel-removal" }, store, abort.signal)
+      : removed === "file" ? refresh([]) : materializeWorkspaceSources({ name: "cancel-removal" }, store, { signal: abort.signal })
     await expect(removal).rejects.toThrow()
     expect(removalKey).toBeTruthy()
     await expect(store.readFile("repo/file")).resolves.toMatchObject({ content: "ok" })
@@ -482,6 +485,48 @@ describe("batched materialization incremental listing, concurrency, conflicts, a
       error: expect.stringContaining("parent is not a directory"),
       status: "error",
     })
+  })
+
+  it("keeps ownership when canceled while reading a modified startup file", async () => {
+    const store = createMemoryWorkspaceStore()
+    const abort = new AbortController()
+    const name = "edited"
+    await materializeWorkspaceSources({
+      name,
+      sources: { repo: custom({ files: [{ path: "file", content: "ok" }], materialize: "startup", mount: "repo" }) },
+    }, store)
+    const path = "repo/file"
+    const owner = await readWorkspaceFileOwner(store, path)
+    expect(owner).toBeTruthy()
+    await store.writeFile(path, { path, content: "edited" })
+    const read = store.readFile.bind(store)
+    store.readFile = async (...args) => {
+      const file = await read(...args)
+      abort.abort()
+      return file
+    }
+    await expect(materializeWorkspaceSources({ name }, store, { signal: abort.signal })).rejects.toThrow()
+    expect(await readWorkspaceFileOwner(store, path)).toEqual(owner)
+  })
+
+  it("stops bulk metadata reads when canceled outside the requested path", async () => {
+    const abort = new AbortController()
+    const fetched: string[] = []
+    const files = ["a", "b", "c"].map(path => ({ path, content: path }))
+    await expect(materializeWorkspaceSources({
+      name: "bulk",
+      sources: {
+        docs: {
+          ...custom({ files, materialize: "lazy", mount: "docs" }),
+          async getMeta(key: string) {
+            fetched.push(key)
+            abort.abort()
+            return undefined
+          },
+        },
+      },
+    }, createMemoryWorkspaceStore(), { path: "docs/c", signal: abort.signal })).rejects.toThrow()
+    expect(fetched).toEqual(["a"])
   })
 
   it.each(["getMeta", "getItem"])("stops fetching keyed entries when canceled during %s", async (method) => {

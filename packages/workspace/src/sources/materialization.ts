@@ -591,7 +591,7 @@ export async function reconcileRemovedStartupSources(
   const current = (async () => {
     await previous
     throwIfAborted(signal)
-    await reconcileRemovedStartupSourcesInternal(workspace, store, currentSources, control, signal, activeStartupSourcesByStore.get(materializationStore)?.get(workspace))
+    await reconcileRemovedStartupSourcesInternal(workspace, store, currentSources, control, signal, materializationStore, activeStartupSourcesByStore.get(materializationStore)?.get(workspace))
   })()
   const tail = current.catch(() => {})
   startupReconciliationByStore.set(materializationStore, tail)
@@ -609,6 +609,7 @@ async function reconcileRemovedStartupSourcesInternal(
   currentSources: ResolvedWorkspaceSource[],
   control: MaterializationControl,
   signal: AbortSignal | undefined,
+  recoveryStore: WorkspaceStore,
   activeSources: Set<ResolvedWorkspaceSource> = new Set(),
 ) {
   const workspaceIndex = await readStartupIndex(store, startupWorkspacesMetaKey)
@@ -631,7 +632,7 @@ async function reconcileRemovedStartupSourcesInternal(
   }
   const pendingDirectoryCleanup: MaterializedStartupSource[] = []
   for (const source of previousSources.filter(source => currentMounts.get(source.key) !== source.mountPath && !isActive(source))) {
-    const sourceStore = sourceMaterializationGrants.store(sourceMaterializationGrants.grant(source), store)
+    const sourceStore = sourceMaterializationGrants.store(sourceMaterializationGrants.grant(source), recoveryStore)
     const snapshot = await readSourceSnapshotMetadata(store, workspace, source.key)
     const invalidatedSnapshot = snapshot && snapshot.mountPath === undefined && snapshot.items === undefined
     if (snapshot?.mountPath !== source.mountPath && !invalidatedSnapshot) continue
@@ -651,11 +652,13 @@ async function reconcileRemovedStartupSourcesInternal(
         const recordedDigest = snapshot?.items?.[path]?.materializedContentDigest
         if (file.metadata?.source === undefined
           && (!durableOwner?.digest || await sha256(file.content) !== durableOwner.digest)) {
+          throwIfAborted(signal)
           if (durableOwner?.workspace === workspace && durableOwner.source === source.key) await removeWorkspaceFileOwner(store, path)
           return
         }
         if (snapshot?.items
           && (!recordedDigest || await sha256(file.content) !== recordedDigest)) {
+          throwIfAborted(signal)
           if (durableOwner?.workspace === workspace && durableOwner.source === source.key) await removeWorkspaceFileOwner(store, path)
           return
         }
@@ -663,6 +666,7 @@ async function reconcileRemovedStartupSourcesInternal(
         for (const currentSource of currentSources) {
           const retainedSnapshot = await readSourceSnapshotMetadata(store, workspace, currentSource.key)
           if (retainedSnapshot?.status !== "ready" || !retainedSnapshot.items?.[path]) continue
+          throwIfAborted(signal)
           await writeSourceSnapshotMetadata(store, workspace, { ...retainedSnapshot, status: "updating" })
         }
         await removeWorkspaceOwnedFile(sourceStore, path, signal)
@@ -672,6 +676,7 @@ async function reconcileRemovedStartupSourcesInternal(
     let cleanupSnapshot = snapshot
     const retireDirectory = async (path: string) => {
       if (!cleanupSnapshot) return
+      throwIfAborted(signal)
       const previous = cleanupSnapshot
       const retired = {
         ...cleanupSnapshot,
@@ -684,10 +689,10 @@ async function reconcileRemovedStartupSourcesInternal(
       }
       catch (error) {
         try {
-          await control.checkpoint(() => writeSourceSnapshotMetadata(store, workspace, previous))
+          await control.checkpoint(() => writeSourceSnapshotMetadata(recoveryStore, workspace, previous))
         }
         catch {
-          if (store.setMeta) await store.setMeta(`${sourceSnapshotMetaKey(workspace, source.key)}:recovery`, previous)
+          if (recoveryStore.setMeta) await recoveryStore.setMeta(`${sourceSnapshotMetaKey(workspace, source.key)}:recovery`, previous)
         }
         throw error
       }
@@ -744,10 +749,10 @@ async function reconcileRemovedStartupSourcesInternal(
         catch (error) {
           if (previousSnapshot) {
             try {
-              await control.checkpoint(() => writeSourceSnapshotMetadata(store, workspace, previousSnapshot))
+              await control.checkpoint(() => writeSourceSnapshotMetadata(recoveryStore, workspace, previousSnapshot))
             }
             catch {
-              if (store.setMeta) await store.setMeta(`${sourceSnapshotMetaKey(workspace, source.key)}:recovery`, previousSnapshot)
+              if (recoveryStore.setMeta) await recoveryStore.setMeta(`${sourceSnapshotMetaKey(workspace, source.key)}:recovery`, previousSnapshot)
             }
             cleanupSnapshot = previousSnapshot
           }
@@ -759,6 +764,7 @@ async function reconcileRemovedStartupSourcesInternal(
       pendingDirectoryCleanup.push(source)
       continue
     }
+    throwIfAborted(signal)
     await control.checkpoint(async () => {
       const key = sourceSnapshotMetaKey(workspace, source.key)
       if (!store.getMeta || !store.setMeta) {
@@ -782,7 +788,9 @@ async function reconcileRemovedStartupSourcesInternal(
     seenSources.add(identity)
     uniqueSources.push({ key: source.key, mountPath: source.mountPath })
   }
+  throwIfAborted(signal)
   await control.checkpoint(() => writeStartupIndex(store, startupSourcesMetaKey(workspace), uniqueSources))
+  throwIfAborted(signal)
   if (!uniqueSources.length) {
     workspaces.delete(workspace)
     await control.checkpoint(() => writeStartupIndex(store, startupWorkspacesMetaKey, [...workspaces]))
@@ -864,6 +872,7 @@ async function* iterateMaterializationEntries(
     const items = await source.source.getItems(ctx)
     const batchable = !source.source.getMeta || items.every(item => item.metadata != null)
     for (const item of items) {
+      throwIfAborted(options?.signal)
       const upstreamMeta = item.metadata ?? await source.source.getMeta?.(item.key, ctx)
       const entry = createMaterializationEntry(source, item, upstreamMeta)
       if (materializationPathMatches(entry.path, options)) yield { ...entry, batchable }

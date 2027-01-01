@@ -335,7 +335,11 @@ async function syncWorkspaceDefinitionInternal(definition: WorkspaceDefinition, 
   const buildSources = sources
     .filter(source => source.materialize === "build")
   const startupSources = sources.filter(source => source.materialize === "startup")
-  await reconcileRemovedStartupSources(definition.name, store, startupSources, undefined, materializationStore, abortSignal)
+  await reconcileRemovedStartupSources(definition.name, store, startupSources, trackOperation && {
+    isCurrent: () => !abortSignal?.aborted,
+    mutate: operation => trackOperation(operation()),
+    checkpoint: operation => operation(),
+  }, materializationStore, abortSignal)
   abortSignal?.throwIfAborted()
   const hasBuildSourceState = await reconcileBuildSourceMounts(definition, store, materializationStore, buildSources, startupSources, abortSignal, trackOperation)
   abortSignal?.throwIfAborted()
