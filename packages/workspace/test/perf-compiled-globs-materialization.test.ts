@@ -425,7 +425,27 @@ describe("batched materialization incremental listing, concurrency, conflicts, a
     expect(await store.getMeta!(key)).toMatchObject({ ownsMount: true })
   })
 
-  it("cancels sync without waiting for a stalled cleanup read", async () => {
+  it("keeps the original file when canceled during replacement checkpoint setup", async () => {
+    const store = createMemoryWorkspaceStore()
+    const abort = new AbortController()
+    const refresh = (content: string) => materializeWorkspaceSources({
+      name: "replacement",
+      sources: { repo: custom({ files: [{ path: "file", content }], materialize: "startup", mount: "repo" }) },
+    }, store, { signal: abort.signal })
+    await refresh("ok")
+    const owner = await readWorkspaceFileOwner(store, "repo/file")
+    const setMeta = store.setMeta!.bind(store)
+    store.setMeta = async (key, value) => {
+      await setMeta(key, value)
+      if (key.startsWith("workspace-file-checkpoint:")) abort.abort()
+    }
+    await expect(refresh("new")).rejects.toThrow()
+    expect(abort.signal.aborted).toBe(true)
+    await expect(store.readFile("repo/file")).resolves.toMatchObject({ content: "ok" })
+    await expect(readWorkspaceFileOwner(store, "repo/file")).resolves.toEqual(owner)
+  })
+
+  it.each(["readFile", "owner"])("cancels sync without waiting for a stalled cleanup read of %s", async (method) => {
     const store = createMemoryWorkspaceStore()
     const abort = new AbortController()
     const name = "stalled"
@@ -436,9 +456,20 @@ describe("batched materialization incremental listing, concurrency, conflicts, a
     const readFile = store.readFile.bind(store)
     let release = () => {}
     const gate = new Promise<void>((resolve) => { release = resolve })
+    const getMeta = store.getMeta!.bind(store)
+    let owners = 0
+    store.getMeta = async (key) => {
+      if (method === "owner" && key.startsWith("workspace-file-owner:") && ++owners === 2) {
+        abort.abort()
+        await gate
+      }
+      return getMeta(key)
+    }
     store.readFile = async (path) => {
-      abort.abort()
-      await gate
+      if (method === "readFile") {
+        abort.abort()
+        await gate
+      }
       return readFile(path)
     }
     try {

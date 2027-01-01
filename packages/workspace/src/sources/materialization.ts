@@ -670,7 +670,7 @@ async function reconcileRemovedStartupSourcesInternal(
           await writeSourceSnapshotMetadata(store, workspace, { ...retainedSnapshot, status: "updating" })
         }
         throwIfAborted(signal)
-        await control.checkpoint(() => removeWorkspaceOwnedFile(sourceStore, path, signal))
+        await removeWorkspaceOwnedFile(sourceStore, path, signal, control.checkpoint)
       }))
     }
     let directoryCleanupUnavailable = false
@@ -1117,13 +1117,16 @@ async function materializeWorkspaceSourcesInternal(
         const previousItemMetadata = itemMetadata[path]
         const written = await control.mutate(() => withWorkspaceStoreMutation(store, async () => {
           throwIfAborted(options.signal)
-          const write = () => writeMaterializedFile(sourceStore, path, {
-            path,
-            content: entry.content,
-            contentStream: entry.contentStream,
-            mediaType: item.mediaType,
-            metadata: fileMetadata,
-          }, previous?.content)
+          const write = () => {
+            throwIfAborted(options.signal)
+            return writeMaterializedFile(sourceStore, path, {
+              path,
+              content: entry.content,
+              contentStream: entry.contentStream,
+              mediaType: item.mediaType,
+              metadata: fileMetadata,
+            }, previous?.content)
+          }
           const checkpoint = async (result: Awaited<ReturnType<typeof write>>) => {
             for (const directory of missingDirectories) ownedDirectories.add(directory)
             itemMetadata[path] = {

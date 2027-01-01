@@ -114,24 +114,28 @@ export async function removeWorkspaceFileOwner(store: WorkspaceStore, path: stri
   }
 }
 
-async function markWorkspaceFileRemoval(store: WorkspaceStore, path: string, signal?: AbortSignal) {
+async function prepareWorkspaceFileRemoval(store: WorkspaceStore, path: string) {
   const owner = await readWorkspaceFileOwner(store, path)
-  if (owner) {
-    const revision = (await store.stat(path))?.revision
-    signal?.throwIfAborted()
+  const revision = owner ? (await store.stat(path))?.revision : undefined
+  return async () => {
+    if (!owner) return
     const removal: OwnerRecord = { ...owner, removing: true }
     if (revision) removal.revision = revision
     await recordWorkspaceFileOwner(store, path, removal)
+    return owner
   }
-  return owner
 }
 
-export async function removeWorkspaceOwnedFile(store: WorkspaceStore, path: string, signal?: AbortSignal): Promise<void> {
-  const owner = await markWorkspaceFileRemoval(store, path, signal)
-  if (signal?.aborted && owner) await recordWorkspaceFileOwner(store, path, owner)
-  signal?.throwIfAborted()
-  await store.rm(path, { force: true })
-  await removeWorkspaceFileOwner(store, path)
+export async function removeWorkspaceOwnedFile(store: WorkspaceStore, path: string, signal?: AbortSignal, checkpoint = (operation: () => Promise<void>) => operation()): Promise<void> {
+  const markRemoval = await prepareWorkspaceFileRemoval(store, path)
+  await checkpoint(async () => {
+    signal?.throwIfAborted()
+    const owner = await markRemoval()
+    if (signal?.aborted && owner) await recordWorkspaceFileOwner(store, path, owner)
+    signal?.throwIfAborted()
+    await store.rm(path, { force: true })
+    await removeWorkspaceFileOwner(store, path)
+  })
 }
 
 export async function writeWorkspaceOwnedFiles(store: WorkspaceStore, files: readonly { file: WorkspaceFile, owner: WorkspaceFileOwner }[]): Promise<void> {
@@ -172,7 +176,8 @@ export async function withWorkspaceFileCheckpoint<T>(store: WorkspaceStore, path
       try {
         if (previous) {
           try {
-            await markWorkspaceFileRemoval(store, path)
+            const markRemoval = await prepareWorkspaceFileRemoval(store, path)
+            await markRemoval()
           }
           finally {
             endWorkspaceFileCheckpoint(store, path)
