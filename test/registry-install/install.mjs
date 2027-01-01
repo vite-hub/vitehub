@@ -566,7 +566,7 @@ describe("@vitehub registry install", { concurrency: false }, () => {
 
       if (publishedOnly) {
         await exec("npx", ["--yes", shadcn, "add", "@vitehub/copy-button", "--yes", "--overwrite", "--silent"], cwd);
-        await exec(process.execPath, ["--input-type=module", "-e", 'import { createLayerGesture, missingCommentPanelState } from "@vite-hub/ui/comments/core"'], cwd);
+        await exec(process.execPath, ["--input-type=module", "-e", 'import { createLayerGesture, mentionName, missingCommentPanelState } from "@vite-hub/ui/comments/core"'], cwd);
       }
       await exec("npm", ["run", "build"], cwd);
       if (npmOnly) return;

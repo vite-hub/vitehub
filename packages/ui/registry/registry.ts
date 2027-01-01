@@ -125,17 +125,12 @@ export function importsOf(content: string): string[] {
 }
 
 const selfName = "@vite-hub/ui";
-const commentsCore = `${selfName}@>0.18.0 <1.0.0`;
-const engineImports = new Set([`${selfName}/diffs`, `${selfName}/file-tree`, `${selfName}/highlight`, `${selfName}/markdown`, `${selfName}/editor`, `${selfName}/message-parts`]);
-const coreImports = new Set([`${selfName}/diffs/core`, `${selfName}/editor/core`, `${selfName}/file-tree/core`, `${selfName}/highlight/core`, `${selfName}/markdown/core`, `${selfName}/markdown/string-core`]);
-const uiRanges = [">=0.6.1 <1.0.0", ">=0.6.2 <1.0.0", ">0.17.1 <1.0.0"];
+const selfRange = `${selfName}@>=0.19.1 <1.0.0`;
 
 export function dependenciesOf(item: string, contents: string[], versions: Record<string, string>, implicit: readonly string[] = frameworks.vue.implicit): { registry: string[]; packages: string[] } {
   const registry = new Set<string>();
   const packages = new Set<string>();
-  let uiLevel = -1;
-  const imports = contents.flatMap(importsOf);
-  for (const specifier of imports) {
+  for (const specifier of contents.flatMap(importsOf)) {
     if (specifier.startsWith("./")) continue;
     if (specifier.startsWith("../")) {
       const name = /^\.\.\/([\w-]+)(?:\/|$)/.exec(specifier)?.[1];
@@ -151,17 +146,11 @@ export function dependenciesOf(item: string, contents: string[], versions: Recor
       if (!version || !/^\d+\.\d+\.\d+(?:-[\w.]+)?$/.test(version)) throw invariantError(`The registry item "${item}" imports ${name}, which ${name === "@ui-sdk/core" || name === "@ui-sdk/vue" ? "packages/ui" : "packages/ui/frameworks"}/package.json does not pin to an exact version.`);
       packages.add(`${name}@${version}`);
     }
-    else if (name === selfName) {
-      uiLevel = Math.max(uiLevel, coreImports.has(specifier) ? 2 : engineImports.has(specifier) ? 1 : 0);
-    }
+    else if (name === selfName) packages.add(selfRange);
     else {
       packages.add(name === "comark-ui" ? `${name}@${versions["comark-ui"]}` : name);
       for (const peer of requiredPeers.get(name) ?? []) packages.add(peer);
     }
-  }
-  if (uiLevel >= 0) {
-    if (implicit !== frameworks.vue.implicit || imports.includes(`${selfName}/comments/core`) || registry.has(`${scope}/comments`)) packages.add(commentsCore);
-    else packages.add(`${selfName}@${uiRanges[uiLevel]}`);
   }
   return { registry: [...registry].sort(), packages: [...packages].sort() };
 }
