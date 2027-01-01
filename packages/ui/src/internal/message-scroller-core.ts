@@ -163,7 +163,19 @@ export function createMessageScrollerCore(host: MessageScrollerHost): MessageScr
       let mutationObserver: MutationObserver | undefined;
       let followFrame = 0;
       let pointerScrolling = false;
+      const onScroll = () => {
+        const scrolledByAnchor = prependAnchor !== undefined && view.viewport?.scrollTop === prependAnchor.scrollTop;
+        if (view.viewport) reanchor(view.viewport);
+        refresh();
+        const top = view.viewport?.scrollTop ?? 0;
+        const delta = top - lastTop;
+        lastTop = top;
+        const atBottom = view.viewport && view.viewport.scrollHeight - view.viewport.clientHeight - top < 1;
+        if (view.atEnd && !scrolledByAnchor && (delta > 0 || atBottom)) following = true;
+        else if (pointerScrolling && delta < 0) following = false;
+      };
       const endGesture = () => {
+        if (pointerScrolling && view.viewport && view.viewport.scrollTop !== lastTop) onScroll();
         pointerScrolling = false;
       };
       let observed: [HTMLElement | null, HTMLElement | null] = [null, null];
@@ -234,7 +246,7 @@ export function createMessageScrollerCore(host: MessageScrollerHost): MessageScr
           return () => {
             node.removeEventListener("touchend", endGesture);
             node.removeEventListener("touchcancel", endGesture);
-            endGesture();
+            pointerScrolling = false;
             cancelFollow();
             resizeObserver?.disconnect();
             mutationObserver?.disconnect();
@@ -252,17 +264,7 @@ export function createMessageScrollerCore(host: MessageScrollerHost): MessageScr
           pointerScrolling = true;
         },
         onPointerup: endGesture,
-        onScroll() {
-          const scrolledByAnchor = prependAnchor !== undefined && view.viewport?.scrollTop === prependAnchor.scrollTop;
-          if (view.viewport) reanchor(view.viewport);
-          refresh();
-          const top = view.viewport?.scrollTop ?? 0;
-          const movedDown = top > lastTop;
-          lastTop = top;
-          const atBottom = view.viewport && view.viewport.scrollHeight - view.viewport.clientHeight - top < 1;
-          if (view.atEnd && !scrolledByAnchor && (movedDown || atBottom)) following = true;
-          else if (pointerScrolling) following = false;
-        },
+        onScroll,
         onWheel(event) {
           if (event.deltaY < 0 || !view.atEnd) following = false;
         },

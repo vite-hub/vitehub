@@ -266,15 +266,31 @@ describe("message scroller core", () => {
     expect(scroller.metrics.scrollTop).toBe(495);
   });
 
-  it("holds the last upward step when a pointer drag changes direction twice", () => {
+  it("follows growth during a stationary press when the automatic scroll event is late", () => {
     const scroller = setup();
     scroller.viewport.connect();
     scroller.viewport.onPointerdown();
-    for (const top of [395, 398, 390]) {
+    scroller.metrics.scrollHeight += 100;
+    grow();
+    scroller.metrics.scrollHeight += 100;
+    scroller.viewport.onScroll();
+    grow();
+    expect(scroller.metrics.scrollTop).toBe(600);
+  });
+
+  it.each(["scroll", "pointerup", "touchend"])("holds the last upward step when %s arrives first", (first) => {
+    const scroller = setup();
+    scroller.viewport.connect();
+    scroller.viewport.onPointerdown();
+    for (const top of [395, 398]) {
       scroller.metrics.scrollTop = top;
       scroller.viewport.onScroll();
     }
-    scroller.viewport.onPointerup();
+    scroller.metrics.scrollTop = 390;
+    if (first === "scroll") scroller.viewport.onScroll();
+    if (first === "touchend") scroller.viewportNode.dispatchEvent(new Event("touchend"));
+    else scroller.viewport.onPointerup();
+    if (first !== "scroll") scroller.viewport.onScroll();
     scroller.metrics.scrollHeight += 100;
     grow();
     expect(scroller.metrics.scrollTop).toBe(390);
