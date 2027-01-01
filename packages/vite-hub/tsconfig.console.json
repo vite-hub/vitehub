@@ -13,6 +13,8 @@
   "include": [
     "src/console/runtime/components/invocation/**/*.ts",
     "src/console/runtime/client/download.ts",
+    "src/console/runtime/client/home-link.ts",
+    "test/console-home-link.test.ts",
     "src/console/ui.ts",
     "src/page/**/*.ts",
     "../ui/src/standalone/virtual.d.ts",
