@@ -482,6 +482,7 @@ The builder reads `registry/registry.json`. An item without `files` publishes ev
 - `../<name>` becomes the registry dependency `@vitehub/<name>`. An item can depend only on `@vitehub` items, because a stock shadcn-vue item installs Reka UI.
 - A bare import, static or dynamic, becomes an npm dependency. `@ui-sdk/*` is pinned to the exact version in `package.json`. Edit those two pins by hand: `pnpm add` rewrites them to `catalog:`, because the workspace sets `catalogMode: prefer`, and re-sorts the file. Every `@vite-hub/ui` import requires `>=0.19.1 <1.0.0` in all three frameworks, because the comment layer needs the mention helpers of 0.19.1 and a CLI keeps just one range when it installs several items together. When an item starts to use an export that a later release adds, raise `selfRange` in `registry/registry.ts` to that release. Inside this package `registrySourceStyles()` resolves those imports to `src/`.
 - `registry.json` carries no file content. Each `<item>.json` does.
+- `comark`, `@comark/*` and `markshape` use the peer ranges of the installed `comark-ui`, because npm stops with `ERESOLVE` when it picks a newer release.
 
 | Item | Type | What `shadcn-vue add` writes |
 | --- | --- | --- |

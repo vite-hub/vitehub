@@ -15,7 +15,7 @@ const build = (checkout) => {
   const ui = join(checkout, "packages/ui");
   return buildRegistry({
     list: (directory) => existsSync(join(ui, directory)) ? readdirSync(join(ui, directory), { withFileTypes: true }).filter((entry) => entry.isFile()).map((entry) => entry.name) : [],
-    read: (path) => readFileSync(join(ui, path), "utf8"),
+    read: (path) => readFileSync(join(path.startsWith("node_modules/") ? join(root, "packages/ui") : ui, path), "utf8"),
   });
 };
 

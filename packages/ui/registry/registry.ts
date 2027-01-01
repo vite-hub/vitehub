@@ -92,7 +92,7 @@ const installedImports: Record<string, string> = {
   "src/motion/spring.ts": "./frame.ts",
 };
 
-const requiredPeers = new Map([["comark-blocks", ["comark", "markshape"]], ["comark-ui", ["comark", "markshape"]]]);
+const comarkUIPeers = ["comark", "markshape"];
 
 const themeTokens = new Set(["font-sans", "font-mono"]);
 
@@ -148,23 +148,33 @@ export function dependenciesOf(item: string, contents: string[], versions: Recor
     }
     else if (name === selfName) packages.add(selfRange);
     else {
-      packages.add(name === "comark-ui" ? `${name}@${versions["comark-ui"]}` : name);
-      for (const peer of requiredPeers.get(name) ?? []) packages.add(peer);
+      const range = name === "comark-ui" ? versions["comark-ui"] : name.startsWith("@comark/") ? versions.comark : undefined;
+      packages.add(range ? `${name}@${range}` : name);
+      if (name === "comark-ui") for (const peer of comarkUIPeers) packages.add(`${peer}@${versions[peer]}`);
     }
   }
   return { registry: [...registry].sort(), packages: [...packages].sort() };
 }
 
-function packageVersions(read: RegistrySource["read"], path: string): Record<string, string> {
+function packageVersions(read: RegistrySource["read"], path: string, fields = ["peerDependencies", "devDependencies", "dependencies"]): Record<string, string> {
   const manifest: unknown = JSON.parse(read(path));
   if (typeof manifest !== "object" || manifest === null) return {};
   const versions: Record<string, string> = {};
-  for (const field of ["peerDependencies", "devDependencies", "dependencies"]) {
+  for (const field of fields) {
     const entries: unknown = Reflect.get(manifest, field);
     if (typeof entries !== "object" || entries === null) continue;
     for (const [name, version] of Object.entries(entries)) if (typeof version === "string") versions[name] = version;
   }
   return versions;
+}
+
+function comarkUIPeerRanges(read: RegistrySource["read"]): Record<string, string> {
+  const ranges = packageVersions(read, "node_modules/comark-ui/package.json", ["peerDependencies"]);
+  return Object.fromEntries(comarkUIPeers.map((peer) => {
+    const range = ranges[peer];
+    if (!range) throw invariantError(`comark-ui has no "${peer}" peer dependency. Update comarkUIPeers in registry/registry.ts.`);
+    return [peer, range];
+  }));
 }
 
 function portItem(item: RegistryItem, port: Port): Record<string, unknown> {
@@ -189,7 +199,7 @@ export function registryItems({ list, read }: RegistrySource, framework: Framewo
   const flat = (source: string) => (port ? source.replace(`/${port}/`, "/") : source);
   const registry: unknown = JSON.parse(read("registry/registry.json"));
   if (!isRegistry(registry)) throw invariantError("registry/registry.json does not match the shadcn-vue registry schema.");
-  const versions = { ...(port ? packageVersions(read, "frameworks/package.json") : {}), ...packageVersions(read, "package.json") };
+  const versions = { ...(port ? packageVersions(read, "frameworks/package.json") : {}), ...packageVersions(read, "package.json"), ...comarkUIPeerRanges(read) };
   const tokens = read("../kit/src/styles/tokens.css");
   const layerOrder = /^@layer [\w, ]+;$/m.exec(read("registry/core/vitehub.css"))?.[0];
   if (!layerOrder) throw invariantError("registry/core/vitehub.css has no @layer order statement.");
