@@ -393,6 +393,30 @@ describe("batched materialization incremental listing, concurrency, conflicts, a
     await expect(store.readFile("repo/file-0")).resolves.toMatchObject({ content: "ok" })
   })
 
+  it("restores ownership when canceled during the removal checkpoint", async () => {
+    const store = createMemoryWorkspaceStore()
+    const abort = new AbortController()
+    const refresh = (files: { path: string, content: string }[]) => materializeWorkspaceSources({
+      name: "cancel-removal",
+      sources: { repo: custom({ files, materialize: "startup", mount: "repo" }) },
+    }, store, { signal: abort.signal })
+    await refresh([{ path: "file", content: "ok" }])
+    const owner = await readWorkspaceFileOwner(store, "repo/file")
+    const setMeta = store.setMeta!.bind(store)
+    let removalKey = ""
+    store.setMeta = async (key, value) => {
+      await setMeta(key, value)
+      if (value && typeof value === "object" && "removing" in value && value.removing === true) {
+        removalKey = key
+        abort.abort()
+      }
+    }
+    await expect(refresh([])).rejects.toThrow()
+    expect(removalKey).toBeTruthy()
+    await expect(store.readFile("repo/file")).resolves.toMatchObject({ content: "ok" })
+    expect(await store.getMeta!(removalKey)).toEqual(owner)
+  })
+
   it("routes pre-existing directory and file-as-ancestor conflicts in flush() through writeOne", async () => {
     const tracked = createBatchTrackingStore()
     await tracked.store.mkdir("repo/conflict-dir", { recursive: true })

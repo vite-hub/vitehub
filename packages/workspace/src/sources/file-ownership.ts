@@ -114,18 +114,22 @@ export async function removeWorkspaceFileOwner(store: WorkspaceStore, path: stri
   }
 }
 
-async function markWorkspaceFileRemoval(store: WorkspaceStore, path: string): Promise<void> {
+async function markWorkspaceFileRemoval(store: WorkspaceStore, path: string, signal?: AbortSignal) {
   const owner = await readWorkspaceFileOwner(store, path)
   if (owner) {
     const revision = (await store.stat(path))?.revision
+    signal?.throwIfAborted()
     const removal: OwnerRecord = { ...owner, removing: true }
     if (revision) removal.revision = revision
     await recordWorkspaceFileOwner(store, path, removal)
   }
+  return owner
 }
 
-export async function removeWorkspaceOwnedFile(store: WorkspaceStore, path: string): Promise<void> {
-  await markWorkspaceFileRemoval(store, path)
+export async function removeWorkspaceOwnedFile(store: WorkspaceStore, path: string, signal?: AbortSignal): Promise<void> {
+  const owner = await markWorkspaceFileRemoval(store, path, signal)
+  if (signal?.aborted && owner) await recordWorkspaceFileOwner(store, path, owner)
+  signal?.throwIfAborted()
   await store.rm(path, { force: true })
   await removeWorkspaceFileOwner(store, path)
 }

@@ -528,7 +528,7 @@ async function removeStaleMaterializedSourceFiles(
           await writeSourceSnapshotMetadata(store, workspace, { ...retainedSnapshot, status: "updating" })
         }
         throwIfAborted(scope?.signal)
-        await removeWorkspaceOwnedFile(sourceStore, entry.path)
+        await removeWorkspaceOwnedFile(sourceStore, entry.path, scope?.signal)
         onRemoved?.(entry.path, file ? contentSize(file.content) : 0)
       }
     }))
