@@ -298,6 +298,36 @@ describe("message scroller core", () => {
     expect(scroller.metrics.scrollTop).toBe(400);
   });
 
+  it("holds an upward step before the prepend scroll event arrives", () => {
+    const scroller = setup();
+    scroller.viewport.connect();
+    let ids = ["first"];
+    const content = scroller.core.content({ items: () => ids, jumpOnPrepend: () => false });
+    content.connect();
+    scrollBy(scroller, 395);
+    content.measure();
+    ids = ["older", ...ids];
+    scroller.metrics.scrollHeight += 100;
+    content.rendered();
+    expect(scroller.metrics.scrollTop).toBe(495);
+    scrollBy(scroller, 493);
+    scroller.metrics.scrollHeight += 50;
+    grow();
+    expect(scroller.metrics.scrollTop).toBe(493);
+  });
+
+  it("resumes following when the transcript shrinks and clamps the reader to the end", () => {
+    const scroller = setup();
+    scroller.viewport.connect();
+    scrollBy(scroller, 350);
+    scroller.metrics.scrollHeight = 400;
+    scroller.metrics.scrollTop = 300;
+    scroller.viewport.onScroll();
+    scroller.metrics.scrollHeight += 50;
+    grow();
+    expect(scroller.metrics.scrollTop).toBe(350);
+  });
+
   it("holds an upward step before the automatic scroll event arrives", () => {
     const scroller = setup();
     scroller.viewport.connect();
