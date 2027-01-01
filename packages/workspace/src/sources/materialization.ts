@@ -498,10 +498,12 @@ async function removeStaleMaterializedSourceFiles(
         && recordedDigest !== undefined && durableOwner.digest !== recordedDigest) return
       if (file?.metadata?.source === undefined
         && (!durableOwner?.digest || !file || await sha256(file.content) !== durableOwner.digest)) {
+        throwIfAborted(scope?.signal)
         if (durableOwner?.workspace === workspace && durableOwner.source === source.key) await removeWorkspaceFileOwner(store, entry.path)
         return
       }
       if (previousSnapshot?.items && (!recordedDigest || !file || await sha256(file.content) !== recordedDigest)) {
+        throwIfAborted(scope?.signal)
         if (durableOwner?.workspace === workspace && durableOwner.source === source.key) await removeWorkspaceFileOwner(store, entry.path)
         return
       }
@@ -520,8 +522,10 @@ async function removeStaleMaterializedSourceFiles(
           if (candidate.key === source.key) continue
           const retainedSnapshot = await readSourceSnapshotMetadata(store, workspace, candidate.key)
           if (retainedSnapshot?.status !== "ready" || !retainedSnapshot.items?.[entry.path]) continue
+          throwIfAborted(scope?.signal)
           await writeSourceSnapshotMetadata(store, workspace, { ...retainedSnapshot, status: "updating" })
         }
+        throwIfAborted(scope?.signal)
         await removeWorkspaceOwnedFile(sourceStore, entry.path)
         onRemoved?.(entry.path, file ? contentSize(file.content) : 0)
       }
@@ -545,8 +549,10 @@ async function removeStaleMaterializedSourceFiles(
       const removed = await control.mutate(async () => {
         if ((await store.list(path)).length) return false
         if ((await store.stat(path))?.type !== "directory") return true
+        throwIfAborted(scope?.signal)
         await checkpointDirectoryOwnership(path, false)
         try {
+          throwIfAborted(scope?.signal)
           await sourceStore.removeEmptyDirectory!(path)
         }
         catch (error) {

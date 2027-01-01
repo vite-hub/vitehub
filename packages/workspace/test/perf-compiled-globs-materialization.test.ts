@@ -359,7 +359,7 @@ describe("batched materialization incremental listing, concurrency, conflicts, a
     await expect(tracked.store.readFile("repo/other")).resolves.toMatchObject({ content: "ok" })
   })
 
-  it("stops stale file checks and keeps files when a refresh is canceled", async () => {
+  it.each(["stat", "readFile"] as const)("keeps stale files when a refresh is canceled during %s", async (method) => {
     const store = createMemoryWorkspaceStore()
     const abort = new AbortController()
     const refresh = (files: { path: string, content: string }[]) => materializeWorkspaceSources({
@@ -367,14 +367,26 @@ describe("batched materialization incremental listing, concurrency, conflicts, a
       sources: { repo: custom({ files, materialize: "startup", mount: "repo" }) },
     }, store, { signal: abort.signal })
     await refresh(Array.from({ length: 40 }, (_, index) => ({ path: `file-${index}`, content: "ok" })))
-    const stat = store.stat.bind(store)
     let checks = 0
-    store.stat = async (path) => {
+    const beforeCheck = (path: string) => {
       if (path.startsWith("repo/file-")) {
         checks++
         abort.abort()
       }
-      return await stat(path)
+    }
+    if (method === "stat") {
+      const stat = store.stat.bind(store)
+      store.stat = async (path) => {
+        beforeCheck(path)
+        return await stat(path)
+      }
+    }
+    else {
+      const readFile = store.readFile.bind(store)
+      store.readFile = async (path) => {
+        beforeCheck(path)
+        return await readFile(path)
+      }
     }
     await expect(refresh([])).rejects.toThrow()
     expect(checks).toBe(1)
