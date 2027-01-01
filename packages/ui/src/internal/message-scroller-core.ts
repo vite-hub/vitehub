@@ -160,6 +160,7 @@ export function createMessageScrollerCore(host: MessageScrollerHost): MessageScr
       let mutationObserver: MutationObserver | undefined;
       let followFrame = 0;
       let pointerScrolling = false;
+      let lastTop = 0;
       let observed: [HTMLElement | null, HTMLElement | null] = [null, null];
       const cancelFollow = () => {
         if (!followFrame) return;
@@ -218,6 +219,7 @@ export function createMessageScrollerCore(host: MessageScrollerHost): MessageScr
           observed = [null, null];
           observe();
           follow();
+          lastTop = view.viewport.scrollTop;
           return () => {
             cancelFollow();
             resizeObserver?.disconnect();
@@ -242,7 +244,10 @@ export function createMessageScrollerCore(host: MessageScrollerHost): MessageScr
           const scrolledByAnchor = prependAnchor !== undefined && view.viewport?.scrollTop === prependAnchor.scrollTop;
           if (view.viewport) reanchor(view.viewport);
           refresh();
-          if (view.atEnd && !scrolledByAnchor) following = true;
+          const top = view.viewport?.scrollTop ?? 0;
+          const movedUp = top < lastTop;
+          lastTop = top;
+          if (view.atEnd && !scrolledByAnchor && !movedUp) following = true;
           else if (pointerScrolling) following = false;
           pointerScrolling = false;
         },

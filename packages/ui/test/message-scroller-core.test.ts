@@ -231,6 +231,26 @@ describe("message scroller core", () => {
     expect(follows()).toBe(false);
   });
 
+  it("does not follow again while the reader moves up in small steps inside the edge threshold", () => {
+    for (const input of ["pointer", "wheel"] as const) {
+      const scroller = setup({ edgeThreshold: () => 32 });
+      scroller.viewport.connect();
+      const end = scroller.metrics.scrollTop;
+      scrollBy(scroller, end - 5, input);
+      scrollBy(scroller, end - 14, "wheel");
+      expect(scroller.view.atEnd).toBe(true);
+      scroller.metrics.scrollHeight += 100;
+      grow();
+      expect(scroller.metrics.scrollTo).toHaveBeenCalledTimes(1);
+      expect(scroller.metrics.scrollTop).toBe(end - 14);
+
+      scrollBy(scroller, scroller.metrics.scrollHeight - scroller.metrics.clientHeight - 5);
+      scroller.metrics.scrollHeight += 100;
+      grow();
+      expect(scroller.metrics.scrollTo).toHaveBeenCalledTimes(2);
+    }
+  });
+
   it("never follows with manualScroll or a start position", () => {
     for (const options of [{ manualScroll: () => true }, { defaultScrollPosition: () => "start" as const }]) {
       const scroller = setup({ ...options, metrics: { scrollTop: 0 } });
