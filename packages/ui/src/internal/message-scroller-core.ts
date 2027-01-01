@@ -171,11 +171,14 @@ export function createMessageScrollerCore(host: MessageScrollerHost): MessageScr
         const delta = top - lastTop;
         lastTop = top;
         const atBottom = view.viewport && view.viewport.scrollHeight - view.viewport.clientHeight - top < 1;
-        if (view.atEnd && !scrolledByAnchor && (delta > 0 || atBottom)) following = true;
+        if (view.atEnd && !scrolledByAnchor && (delta > 0 || (delta < 0 && atBottom))) following = true;
         else if (pointerScrolling && delta < 0) following = false;
       };
-      const endGesture = () => {
+      const syncPointer = () => {
         if (pointerScrolling && view.viewport && view.viewport.scrollTop !== lastTop) onScroll();
+      };
+      const endGesture = () => {
+        syncPointer();
         pointerScrolling = false;
       };
       let observed: [HTMLElement | null, HTMLElement | null] = [null, null];
@@ -189,6 +192,7 @@ export function createMessageScrollerCore(host: MessageScrollerHost): MessageScr
         prependAnchor = visibleAnchor(node);
       };
       const follow = () => {
+        syncPointer();
         const node = view.viewport;
         if (node) reanchor(node);
         if (prependAnchor && node) {

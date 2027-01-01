@@ -251,6 +251,29 @@ describe("message scroller core", () => {
     }
   });
 
+  it("holds a drag when content grows before the scroll event", () => {
+    const scroller = setup();
+    scroller.viewport.connect();
+    scroller.viewport.onPointerdown();
+    scroller.metrics.scrollTop -= 5;
+    scroller.metrics.scrollHeight += 100;
+    grow();
+    expect(scroller.metrics.scrollTop).toBe(395);
+  });
+
+  it.each(["wheel", "keyboard"])("ignores a late automatic scroll event after upward %s input", (input) => {
+    const scroller = setup();
+    scroller.viewport.connect();
+    if (input === "wheel") scroller.viewport.onWheel(new WheelEvent("wheel", { deltaY: -5 }));
+    else scroller.viewport.onKeydown(new KeyboardEvent("keydown", { key: "ArrowUp" }));
+    scroller.viewport.onScroll();
+    scroller.metrics.scrollTop -= 5;
+    scroller.viewport.onScroll();
+    scroller.metrics.scrollHeight += 100;
+    grow();
+    expect(scroller.metrics.scrollTop).toBe(395);
+  });
+
   it("keeps a pointer drag active across an automatic scroll before the first upward step", () => {
     const scroller = setup();
     scroller.viewport.connect();
