@@ -1067,6 +1067,7 @@ async function materializeWorkspaceSourcesInternal(
           for (const path of parentDirectoryPaths(source.mountPath)) {
             if (!await store.stat(path)) missingAncestors.push(path)
           }
+          throwIfAborted(options.signal)
           await sourceStore.mkdir(source.mountPath, { recursive: true })
           ownsMount = ownsMount || !mountExists
           for (const path of missingAncestors) {
@@ -1125,7 +1126,7 @@ async function materializeWorkspaceSourcesInternal(
               contentStream: entry.contentStream,
               mediaType: item.mediaType,
               metadata: fileMetadata,
-            }, previous?.content)
+            }, options.signal, previous?.content)
           }
           const checkpoint = async (result: Awaited<ReturnType<typeof write>>) => {
             for (const directory of missingDirectories) ownedDirectories.add(directory)
@@ -1475,6 +1476,7 @@ async function writeMaterializedFile(
     mediaType?: string
     metadata?: Record<string, unknown>
   },
+  signal?: AbortSignal,
   previousContent?: string | Uint8Array,
 ): Promise<{ contentEqual?: boolean, digest?: string, storeDigest?: string, size?: number }> {
   if (file.contentStream) {
@@ -1501,6 +1503,7 @@ async function writeMaterializedFile(
       return { digest: hash.digest("hex"), storeDigest: written.digest, size }
     }
     const content = await contentStreamToBytes(file.contentStream)
+    throwIfAborted(signal)
     await store.writeFile(path, { path: file.path, content, mediaType: file.mediaType, metadata: file.metadata })
     return { contentEqual: previousContent !== undefined && contentEquals(previousContent, content), digest: await sha256(content), size: content.byteLength }
   }

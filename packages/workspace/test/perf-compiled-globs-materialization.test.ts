@@ -425,6 +425,45 @@ describe("batched materialization incremental listing, concurrency, conflicts, a
     expect(await store.getMeta!(key)).toMatchObject({ ownsMount: true })
   })
 
+  it("skips mount creation when canceled during the mount stat", async () => {
+    const store = createMemoryWorkspaceStore()
+    const abort = new AbortController()
+    const stat = store.stat.bind(store)
+    store.stat = async (path) => {
+      const result = await stat(path)
+      if (path === "repo") abort.abort()
+      return result
+    }
+    await expect(materializeWorkspaceSources({
+      name: "mount",
+      sources: { repo: custom({ files: [], materialize: "startup", mount: "repo" }) },
+    }, store, { signal: abort.signal })).rejects.toThrow()
+    expect(abort.signal.aborted).toBe(true)
+    expect(await stat("repo")).toBeFalsy()
+  })
+
+  it("keeps the original file when canceled while buffering a replacement", async () => {
+    const store = createMemoryWorkspaceStore()
+    const abort = new AbortController()
+    async function* replacement() {
+      yield new TextEncoder().encode("new")
+      abort.abort()
+    }
+    const refresh = (replace: boolean) => materializeWorkspaceSources({
+      name: "buffer",
+      sources: { repo: custom({
+        materialize: "startup",
+        mount: "repo",
+        async getKeys() { return ["file"] },
+        async getItem(key) { return replace ? { key, contentStream: replacement() } : { key, content: "ok" } },
+      }) },
+    }, store, { signal: abort.signal })
+    await refresh(false)
+    await expect(refresh(true)).rejects.toThrow()
+    expect(abort.signal.aborted).toBe(true)
+    await expect(store.readFile("repo/file")).resolves.toMatchObject({ content: "ok" })
+  })
+
   it("keeps the original file when canceled during replacement checkpoint setup", async () => {
     const store = createMemoryWorkspaceStore()
     const abort = new AbortController()
