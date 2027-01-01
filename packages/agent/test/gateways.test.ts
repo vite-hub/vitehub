@@ -5,7 +5,7 @@ import { join } from "node:path"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { discoverAgentGatewayEnv } from "../src/channel-env-discovery.ts"
-import { anthropic, cliproxy, cloudflare, cloudflareAccess, defineAiGateway, litellm, ollama, openai, openrouter, trustedrouter, typesafe, vercel } from "@vite-hub/gateways"
+import { aiapiNetwork, anthropic, cliproxy, cloudflare, cloudflareAccess, defineAiGateway, litellm, ollama, openai, openrouter, trustedrouter, typesafe, vercel } from "@vite-hub/gateways"
 import { claudeCodeDriver, codexDriver, defineAgent } from "../src/index.ts"
 import { createAgentInspectionMetadata } from "../src/workspace-agent.ts"
 import { languageModel } from "@vite-hub/gateways/ai-sdk"
@@ -90,6 +90,16 @@ describe("gateway resolution", () => {
     expect(claude.environment).toMatchObject({
       ANTHROPIC_AUTH_TOKEN: "tr-key",
       ANTHROPIC_BASE_URL: "https://api.trustedrouter.com",
+      ANTHROPIC_CUSTOM_HEADERS: "",
+    })
+  })
+
+  it("routes Claude Code through AI API without adding headers", async () => {
+    vi.stubEnv("AIAPI_NETWORK_API_KEY", "aiapi-key")
+    const claude = await resolveAgentDriverGateway(aiapiNetwork(), "claude-code", context)
+    expect(claude.environment).toMatchObject({
+      ANTHROPIC_AUTH_TOKEN: "aiapi-key",
+      ANTHROPIC_BASE_URL: "https://api.aiapi.network",
       ANTHROPIC_CUSTOM_HEADERS: "",
     })
   })

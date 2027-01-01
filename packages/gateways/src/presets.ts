@@ -97,7 +97,7 @@ function requiredEnv<TPreset extends AiGatewayEnvPreset>(
   }
 }
 
-function apiKeyFromEnv(gateway: "alibaba" | "anthropic" | "cliproxy" | "deepseek" | "google" | "litellm" | "minimax" | "moonshot" | "openai" | "openrouter" | "trustedrouter" | "typesafe" | "vercel" | "zai"): AiGatewaySecret {
+function apiKeyFromEnv(gateway: "aiapiNetwork" | "alibaba" | "anthropic" | "cliproxy" | "deepseek" | "google" | "litellm" | "minimax" | "moonshot" | "openai" | "openrouter" | "trustedrouter" | "typesafe" | "vercel" | "zai"): AiGatewaySecret {
   // SAFETY: The environment holds a string or a sealed secret for these fields, which resolveAiGatewaySecret accepts.
   return requiredEnv(gateway, "apiKey", (names) => {
     throw gatewayDiagnostics.GATEWAYS_R0002({ message: `[vitehub] Gateway "${gateway}" needs an API key. Set ${names}, or pass apiKey.` })
@@ -354,6 +354,21 @@ export function trustedrouter(options?: AiGatewayPresetOptions): AiModelGateway<
     name: "trustedrouter",
     baseURL: { "codex": "https://api.trustedrouter.com/v1", "claude-code": "https://api.trustedrouter.com", "openai-compatible": "https://api.trustedrouter.com/v1" },
     apiKey: apiKeyFromEnv("trustedrouter"),
+  }, options))
+}
+
+type AiapiNetworkRoutes = "claude-code" | "openai-compatible"
+
+/**
+ * [AI API (aiapi.network)](https://docs.aiapi.network). Serves Claude Code and AI SDK models with Chat Completions,
+ * Responses, and Anthropic Messages. It does not serve the Codex Driver, because the API refuses the web search tool that
+ * the Codex CLI sends by default. Reads `AIAPI_NETWORK_API_KEY`.
+ */
+export function aiapiNetwork(options?: AiGatewayPresetOptions): AiModelGateway<AiapiNetworkRoutes> {
+  return modelGateway<AiapiNetworkRoutes>(preset({
+    name: "aiapiNetwork",
+    baseURL: { "claude-code": "https://api.aiapi.network", "openai-compatible": "https://api.aiapi.network/v1" },
+    apiKey: apiKeyFromEnv("aiapiNetwork"),
   }, options))
 }
 

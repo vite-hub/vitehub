@@ -32,6 +32,7 @@ Each harness Driver uses one route. Codex uses `codex` (OpenAI Responses), Claud
 | `cliproxy()`, `litellm()`, `ollama()` | `<url>/v1` | `<url>` | `<url>/v1` |
 | `openrouter()` | `https://openrouter.ai/api/v1` | `https://openrouter.ai/api` | `https://openrouter.ai/api/v1` |
 | `trustedrouter()` | `https://api.trustedrouter.com/v1` | `https://api.trustedrouter.com` | `https://api.trustedrouter.com/v1` |
+| `aiapiNetwork()` | | `https://api.aiapi.network` | `https://api.aiapi.network/v1` |
 | `vercel()` | `https://ai-gateway.vercel.sh/codex/v1` | `https://ai-gateway.vercel.sh/claude-code` | `https://ai-gateway.vercel.sh/v1` |
 | `openai()` | `https://api.openai.com/v1` | | `https://api.openai.com/v1` |
 | `chatgpt()` | The ChatGPT plan of a [Connection](/docs/connections/chatgpt) | | |

@@ -10,9 +10,10 @@ export interface AiGatewayEnvField {
 }
 
 /** The presets that read the environment. */
-export type AiGatewayEnvPreset = "alibaba" | "anthropic" | "cliproxy" | "cloudflare" | "cloudflareAccess" | "deepseek" | "emulate" | "google" | "litellm" | "minimax" | "moonshot" | "ollama" | "openai" | "openrouter" | "trustedrouter" | "typesafe" | "vercel" | "zai"
+export type AiGatewayEnvPreset = "aiapiNetwork" | "alibaba" | "anthropic" | "cliproxy" | "cloudflare" | "cloudflareAccess" | "deepseek" | "emulate" | "google" | "litellm" | "minimax" | "moonshot" | "ollama" | "openai" | "openrouter" | "trustedrouter" | "typesafe" | "vercel" | "zai"
 
 export const aiGatewayEnv: Readonly<Record<AiGatewayEnvPreset, Readonly<Record<string, AiGatewayEnvField>>>> = {
+  aiapiNetwork: { apiKey: { names: ["AIAPI_NETWORK_API_KEY"], secret: true, description: "AI API (aiapi.network) key for model requests through AI API." } },
   alibaba: { apiKey: { names: ["DASHSCOPE_API_KEY"], secret: true, description: "Alibaba Cloud Model Studio API key for Qwen model requests." } },
   anthropic: { apiKey: { names: ["ANTHROPIC_API_KEY"], secret: true, description: "Anthropic API key for Claude model requests." } },
   cliproxy: { apiKey: { names: ["CLIPROXY_API_KEY"], secret: true, description: "CLIProxyAPI key for model requests through your proxy." }, url: { names: ["CLIPROXY_URL"], description: "URL of your CLIProxyAPI server." } },

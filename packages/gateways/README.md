@@ -146,6 +146,7 @@ result?.category.choice // 'groceries'
 | `cloudflare()` | | | | `.../<account>/<gateway>/compat` | `jev-latest` through a [custom provider](#typesafe-through-cloudflare-ai-gateway) | `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_AI_GATEWAY_ID`, `CLOUDFLARE_AI_GATEWAY_TOKEN`, `CLOUDFLARE_AI_GATEWAY_API_KEY`, `TYPESAFE_API_KEY`, `CLOUDFLARE_AI_GATEWAY_SLUG` (see [Cloudflare AI Gateway](#cloudflare-ai-gateway)) |
 | `openrouter()` | `https://openrouter.ai/api/v1` | `https://openrouter.ai/api` | | `https://openrouter.ai/api/v1` | | `OPENROUTER_API_KEY` |
 | `trustedrouter()` | `https://api.trustedrouter.com/v1` | `https://api.trustedrouter.com` | | `https://api.trustedrouter.com/v1` | | `TRUSTEDROUTER_API_KEY` |
+| `aiapiNetwork()` | | `https://api.aiapi.network` | | `https://api.aiapi.network/v1` | | `AIAPI_NETWORK_API_KEY` |
 | `litellm()` | `<url>/v1` | `<url>` | `<url>` | `<url>/v1` | | `LITELLM_URL`, `LITELLM_API_KEY` |
 | `cliproxy()` | `<url>/v1` | `<url>` | `<url>` | `<url>/v1` | | `CLIPROXY_URL`, `CLIPROXY_API_KEY` |
 | `ollama()` | `<url>/v1` | `<url>` | | `<url>/v1` | | `OLLAMA_URL` (default `http://localhost:11434`), `OLLAMA_API_KEY` (default `ollama`) |
@@ -161,13 +162,15 @@ result?.category.choice // 'groceries'
 | `anthropic()` | | `https://api.anthropic.com` | | | | `ANTHROPIC_API_KEY` |
 | `typesafe()` | | | | | `jev-latest` at `https://api.typesafe.ai` | `TYPESAFE_API_KEY`, `TYPESAFE_DEFAULT_MODEL` |
 
-The type of a preset lists the model APIs that it serves: `AiGateway<{ routes: "codex" }>` accepts only gateways with a Codex URL, so a ViteHub Codex Driver with `anthropic()` and `languageModel(typesafe(), ...)` are type errors. `vercel()`, `typesafe()`, and `cloudflare()` return `AiGateway<{ ask: true }>`. `chatgpt()` returns a `ChatGPTGateway` descriptor for the Agent runtime. The other presets have no `ask()`, so `ask()` on them is a type error. CLIProxyAPI, LiteLLM, Ollama, the AI emulator, OpenRouter, TrustedRouter, OpenAI, Anthropic, and the Cloudflare OpenAI-compatible endpoint forward model APIs only, not TypeSafe's `/v1/systemone`.
+The type of a preset lists the model APIs that it serves: `AiGateway<{ routes: "codex" }>` accepts only gateways with a Codex URL, so a ViteHub Codex Driver with `anthropic()` and `languageModel(typesafe(), ...)` are type errors. `vercel()`, `typesafe()`, and `cloudflare()` return `AiGateway<{ ask: true }>`. `chatgpt()` returns a `ChatGPTGateway` descriptor for the Agent runtime. The other presets have no `ask()`, so `ask()` on them is a type error. CLIProxyAPI, LiteLLM, Ollama, the AI emulator, OpenRouter, TrustedRouter, AI API, OpenAI, Anthropic, and the Cloudflare OpenAI-compatible endpoint forward model APIs only, not TypeSafe's `/v1/systemone`.
 
 The `gemini` route serves the Gemini CLI, which reads `GOOGLE_GEMINI_BASE_URL` and `GEMINI_API_KEY` and sends the key in `x-goog-api-key`. `aiGatewayHarnessRoute(gateway, harness)` checks for the route key for Claude Code, Codex, or Gemini CLI, or for Kimi Code, OpenCode, and Pi configured for Chat Completions. Antigravity, Cursor, Grok, Kiro, FX, Muse, and a generic ACP agent sign in to their own service, so it finds no route for them. It skips SDK-only presets and does not check alternate protocols or verify CLI compatibility.
 
 `moonshot()`, `zai()`, and `minimax()` take `region: 'china'` for a key from the China platform. `zai({ codingPlan: true })` uses the GLM Coding Plan endpoint. `alibaba({ region, workspaceId })` selects the Model Studio region and, with `workspaceId`, the workspace domain, which also serves Codex. See [Model providers](https://vitehub.dev/docs/gateways/configure#model-providers).
 
 See the [TrustedRouter model list](https://api.trustedrouter.com/v1/models) for available model IDs.
+
+`aiapiNetwork()` connects to [AI API (aiapi.network)](https://aiapi.network/models). Create a key at https://aiapi.network/keys and pass a model ID from its list, such as `deepseek-v4.1-flash`. The preset has no Codex route.
 
 `cloudflareAccess()` returns the `CF-Access-Client-Id` and `CF-Access-Client-Secret` headers for a gateway behind Cloudflare Access, from `CF_ACCESS_CLIENT_ID` and `CF_ACCESS_CLIENT_SECRET`. Pass it as `headers`, for example `cliproxy({ headers: cloudflareAccess() })`.
 

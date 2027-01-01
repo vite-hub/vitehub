@@ -1,7 +1,7 @@
 import { generateText, streamText } from "ai"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
-import { anthropic, chatgpt, cloudflare, cloudflareAccess, deepseek, defineAiGateway, ollama, openai, openrouter, trustedrouter, typesafe, vercel, zai } from "../src/index.ts"
+import { aiapiNetwork, anthropic, chatgpt, cloudflare, cloudflareAccess, deepseek, defineAiGateway, ollama, openai, openrouter, trustedrouter, typesafe, vercel, zai } from "../src/index.ts"
 import { languageModel } from "../src/ai-sdk.ts"
 
 import type { AiGatewayContext } from "../src/types.ts"
@@ -70,6 +70,19 @@ describe("languageModel()", () => {
       expect(request.headers.get("authorization")).toBe("Bearer tr-key")
       expect(request.headers.has("x-title")).toBe(false)
       expect(request.body).toMatchObject({ model: "anthropic/claude-sonnet-5.5" })
+    }
+  })
+
+  it("sends each model API of AI API to its endpoint", async () => {
+    const responses = { chat: chatCompletion, messages: anthropicMessage, responses: openaiResponse }
+    const urls = { chat: "https://api.aiapi.network/v1/chat/completions", messages: "https://api.aiapi.network/v1/messages", responses: "https://api.aiapi.network/v1/responses" }
+    for (const api of ["chat", "messages", "responses"] as const) {
+      const fetch = vi.fn<typeof globalThis.fetch>(async () => responses[api]())
+      await generateText({ model: languageModel(aiapiNetwork({ apiKey: "aiapi-key" }), "deepseek-v4.1-flash", { api, fetch }), prompt: "Hello" })
+      const request = sent(fetch)
+      expect(request.url).toBe(urls[api])
+      expect(request.headers.get("authorization")).toBe("Bearer aiapi-key")
+      expect(request.body).toMatchObject({ model: "deepseek-v4.1-flash" })
     }
   })
 

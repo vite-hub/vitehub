@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
 
-import { aiGatewayEnv, aiGatewayHarnessRoute, alibaba, anthropic, cliproxy, cloudflare, cloudflareAccess, deepseek, defineAiGateway, emulate, google, litellm, minimax, moonshot, ollama, openai, openrouter, trustedrouter, typesafe, vercel, zai } from "../src/index.ts"
+import { aiapiNetwork, aiGatewayEnv, aiGatewayHarnessRoute, alibaba, anthropic, cliproxy, cloudflare, cloudflareAccess, deepseek, defineAiGateway, emulate, google, litellm, minimax, moonshot, ollama, openai, openrouter, trustedrouter, typesafe, vercel, zai } from "../src/index.ts"
 import { resolveAiGatewayRoute } from "../src/internal.ts"
 
 afterEach(() => {
@@ -14,6 +14,7 @@ describe("AI gateway presets", () => {
     expect(ollama({ url: "http://gpu:11434" }).baseURL).toEqual({ "codex": "http://gpu:11434/v1", "claude-code": "http://gpu:11434", "openai-compatible": "http://gpu:11434/v1" })
     expect(openrouter().baseURL).toEqual({ "codex": "https://openrouter.ai/api/v1", "claude-code": "https://openrouter.ai/api", "openai-compatible": "https://openrouter.ai/api/v1" })
     expect(trustedrouter().baseURL).toEqual({ "codex": "https://api.trustedrouter.com/v1", "claude-code": "https://api.trustedrouter.com", "openai-compatible": "https://api.trustedrouter.com/v1" })
+    expect(aiapiNetwork().baseURL).toEqual({ "claude-code": "https://api.aiapi.network", "openai-compatible": "https://api.aiapi.network/v1" })
     expect(vercel().baseURL).toEqual({ "codex": "https://ai-gateway.vercel.sh/codex/v1", "claude-code": "https://ai-gateway.vercel.sh/claude-code", "openai-compatible": "https://ai-gateway.vercel.sh/v1" })
     expect(openai().baseURL).toEqual({ "codex": "https://api.openai.com/v1", "openai-compatible": "https://api.openai.com/v1" })
     expect(anthropic().baseURL).toEqual({ "claude-code": "https://api.anthropic.com" })
@@ -53,6 +54,14 @@ describe("AI gateway presets", () => {
     expect(await resolveAiGatewayRoute(trustedrouter(), "codex", {})).toEqual({ apiKey: "tr-key", auth: "bearer", baseURL: "https://api.trustedrouter.com/v1", headers: [] })
     expect(await resolveAiGatewayRoute(trustedrouter({ headers: { "x-title": "My app", "X-Extra": "1" } }), "claude-code", {})).toMatchObject({ baseURL: "https://api.trustedrouter.com", headers: [["x-title", "My app"], ["X-Extra", "1"]] })
     await expect(resolveAiGatewayRoute(trustedrouter({ apiKey: undefined }), "codex", {})).rejects.toMatchObject({ code: "GATEWAYS_R0002" })
+  })
+
+  it("reads AIAPI_NETWORK_API_KEY for AI API and serves no Codex route", async () => {
+    vi.stubEnv("AIAPI_NETWORK_API_KEY", "aiapi-key")
+    expect(await resolveAiGatewayRoute(aiapiNetwork(), "claude-code", {})).toEqual({ apiKey: "aiapi-key", auth: "bearer", baseURL: "https://api.aiapi.network", headers: [] })
+    expect(aiGatewayHarnessRoute(aiapiNetwork(), "claude-code")).toBe("claude-code")
+    expect(aiGatewayHarnessRoute(aiapiNetwork(), "codex")).toBeUndefined()
+    await expect(resolveAiGatewayRoute(aiapiNetwork({ apiKey: undefined }), "claude-code", {})).rejects.toMatchObject({ code: "GATEWAYS_R0002" })
   })
 
   it("keeps Vercel OIDC as the Driver credential fallback", async () => {
