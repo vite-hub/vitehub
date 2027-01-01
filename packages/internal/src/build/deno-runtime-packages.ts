@@ -21,6 +21,7 @@ import {
   isStandaloneCall,
   maskInertImportText,
   type ImportSourceAnalysis,
+  type LiteralDynamicImport,
 } from "./deno-relocated-imports.ts"
 import { scanModule, walk } from "./scan-module.ts"
 import type { Node, ScannedModule } from "./scan-module.ts"
@@ -626,12 +627,6 @@ function supportsConstraint(values: string[] | undefined, target: string): boole
   return included.length === 0 || included.includes(target)
 }
 
-interface LiteralDynamicImport {
-  literalEnd: number
-  specifier: string
-  start: number
-}
-
 const simpleImportEscapes = new Map<string, string>([
   ["0", "\0"],
   ["b", "\b"],
@@ -734,11 +729,16 @@ function findLiteralDynamicImports(source: string): LiteralDynamicImport[] {
   return imports
 }
 
+function literalDynamicImportsFor(analysis: ImportSourceAnalysis): LiteralDynamicImport[] {
+  return analysis.literalDynamicImports ??= findLiteralDynamicImports(analysis.executableSource)
+}
+
 function assertSupportedRelocatedImportsFromAnalysis(
-  { createRequireAliases, executableSource }: ImportSourceAnalysis,
+  analysis: ImportSourceAnalysis,
   outputName: string,
   allowedLocalImports: string[],
 ): void {
+  const { createRequireAliases, executableSource } = analysis
   for (const match of executableSource.matchAll(/new URL\(\s*(["'`])(\.[^"'`]*)\1\s*,\s*import\.meta\.url\s*\)/g)) {
     const specifier = cookImportSpecifier(match[2]!)
     if (allowedLocalImports.includes(specifier)) continue
@@ -746,8 +746,21 @@ function assertSupportedRelocatedImportsFromAnalysis(
   }
   let remaining = executableSource
     .replaceAll(/import\s*\(\s*new URL\(\s*(["'`])([^"'`]+)\1\s*,\s*import\.meta\.url\s*\)\.href\s*\)/g, (expression, _quote: string, rawSpecifier: string) => allowedLocalImports.includes(cookImportSpecifier(rawSpecifier)) ? "" : expression)
-  for (const literalImport of findLiteralDynamicImports(remaining).reverse()) {
-    remaining = remaining.slice(0, literalImport.start) + " ".repeat(literalImport.literalEnd - literalImport.start) + remaining.slice(literalImport.literalEnd)
+  const literalImports = remaining === executableSource
+    ? literalDynamicImportsFor(analysis)
+    : findLiteralDynamicImports(remaining)
+  if (literalImports.length > 0) {
+    const chunks: string[] = []
+    let cursor = 0
+    for (const literalImport of literalImports) {
+      const start = literalImport.start > cursor ? literalImport.start : cursor
+      if (start >= literalImport.literalEnd) continue
+      if (start > cursor) chunks.push(remaining.slice(cursor, start))
+      chunks.push(" ".repeat(literalImport.literalEnd - start))
+      cursor = literalImport.literalEnd
+    }
+    if (cursor < remaining.length) chunks.push(remaining.slice(cursor))
+    remaining = chunks.join("")
   }
   for (const match of remaining.matchAll(/\bimport\s*\(/g)) {
     if (isStandaloneCall(remaining, match.index!)) {
@@ -770,12 +783,16 @@ export function assertSupportedRelocatedImports(source: string, outputName: stri
 function isUnconditionalTopLevelExpression(source: string, expressionStart: number, expressionEnd: number): boolean {
   let braceDepth = 0
   for (let index = 0; index < expressionStart; index++) {
-    if (source[index] === "{") braceDepth++
-    else if (source[index] === "}") braceDepth--
+    const code = source.charCodeAt(index)
+    if (code === 123) braceDepth++
+    else if (code === 125) braceDepth--
   }
   if (braceDepth !== 0) return false
-  const statementPrefix = source.slice(0, expressionStart).split(/[;\n]/).at(-1)!
-  const precedingLine = source.slice(0, expressionStart).split("\n").at(-2)?.trim() ?? ""
+  const lastNewline = expressionStart > 0 ? source.lastIndexOf("\n", expressionStart - 1) : -1
+  const lastSemicolon = expressionStart > 0 ? source.lastIndexOf(";", expressionStart - 1) : -1
+  const statementPrefix = source.slice(Math.max(lastNewline, lastSemicolon) + 1, expressionStart)
+  const previousNewline = lastNewline > 0 ? source.lastIndexOf("\n", lastNewline - 1) : -1
+  const precedingLine = lastNewline === -1 ? "" : source.slice(previousNewline + 1, lastNewline).trim()
   return !/(?:^|\s)(?:else\s+)?(?:if|for|while|with)\s*\(/.test(statementPrefix)
     && !isGuardedConciseArrow(source, expressionStart, expressionEnd)
     && !/^(?:else\s+)?(?:if|for|while|with)\s*\(/.test(precedingLine)
@@ -785,7 +802,7 @@ function isUnconditionalTopLevelExpression(source: string, expressionStart: numb
 
 function hasTopLevelRelocatableDynamicImport(analysis: ImportSourceAnalysis, specifier: string): boolean {
   const { executableSource } = analysis
-  if (findLiteralDynamicImports(executableSource)
+  if (literalDynamicImportsFor(analysis)
     .some(entry => entry.specifier === specifier && isUnconditionalTopLevelExpression(executableSource, entry.start, entry.literalEnd))) return true
   return [...executableSource.matchAll(/(?:^|[^\w$.#])import\s*\(\s*new URL\(\s*(["'`])([^"'`]+)\1\s*,\s*import\.meta\.url\s*\)\.href\s*\)/g)]
     .some(match => cookImportSpecifier(match[2]!) === specifier && isUnconditionalTopLevelExpression(executableSource, match.index! + match[0].indexOf("import"), match.index! + match[0].length))

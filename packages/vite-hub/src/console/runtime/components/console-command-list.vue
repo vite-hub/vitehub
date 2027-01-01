@@ -71,7 +71,7 @@ onBeforeUnmount(() => clearTimeout(focusTimer));
         <CommandEmpty data-export-omit class="py-4 text-center text-xs text-muted empty:hidden">No matches for “{{ query }}”</CommandEmpty>
         <CommandList aria-multiselectable="true" class="relative flex-1 scroll-py-1 divide-y divide-default overflow-y-auto">
           <CommandGroup v-for="group in groups" :key="group.id" class="isolate p-1">
-            <CommandGroupLabel v-if="group.label" class="p-1.5 text-[10px]/3 font-semibold text-highlighted">{{ group.label }}</CommandGroupLabel>
+            <CommandGroupLabel v-if="group.label" class="p-1.5 text-xs/4 font-semibold text-highlighted">{{ group.label }}</CommandGroupLabel>
             <CommandItem
               v-for="item in group.items"
               :key="item.id"

@@ -20,7 +20,7 @@ import { resolveOpenWorkflowStorage } from "../internal/openworkflow-storage.ts"
 import type { RetryPolicy } from "openworkflow"
 import type { WorkflowDriverListOptions, WorkflowDriverStartRequest } from "./driver.ts"
 import type { OpenWorkflowEventInbox } from "./openworkflow-events.ts"
-import type { OpenWorkflowBatchRow, OpenWorkflowQueries, OpenWorkflowReplayAttempt, StoredRunIdentity } from "./openworkflow-queries.ts"
+import type { OpenWorkflowBatchRow, OpenWorkflowProjectedStepAttempt, OpenWorkflowQueries, OpenWorkflowReplayAttempt, StoredRunIdentity } from "./openworkflow-queries.ts"
 import type { ResolvedWorkflowOptions, ResolvedWorkflowStepOptions, WorkflowConcurrencySlots, WorkflowDefinition, WorkflowEvent, WorkflowProviderStep, WorkflowRun, WorkflowRunList, WorkflowRunStatus, WorkflowRunStep, WorkflowRuntimeConfigValue, WorkflowRuntimeEnvDeclarationLike, WorkflowStartOptions } from "../types.ts"
 import { workflowErrorDiagnostics } from "../error-diagnostics.ts"
 import { defaultOpenWorkflowSqlitePath } from "../internal/openworkflow-defaults.ts"
@@ -53,6 +53,8 @@ interface OpenWorkflowRuntime {
   insertPostgresBatch: OpenWorkflowQueries["insertPostgresBatch"]
   insertSqliteBatch: OpenWorkflowQueries["insertSqliteBatch"]
   loadReplayMetadata: OpenWorkflowQueries["loadReplayMetadata"]
+  loadRun: OpenWorkflowQueries["loadRun"]
+  loadRunSteps: OpenWorkflowQueries["loadRunSteps"]
   retireRunKey: OpenWorkflowQueries["retireRunKey"]
   slots: (workflow: string, run: string) => WorkflowConcurrencySlots
   wakeWorkers: Set<() => void>
@@ -273,6 +275,8 @@ async function createOpenWorkflowRuntime(
     insertPostgresBatch: queries.insertPostgresBatch,
     insertSqliteBatch: queries.insertSqliteBatch,
     loadReplayMetadata: queries.loadReplayMetadata,
+    loadRun: queries.loadRun,
+    loadRunSteps: queries.loadRunSteps,
     retireRunKey: queries.retireRunKey,
     slots: (workflow, run) => (slots ??= createOpenWorkflowSlots(backend, storage))(workflow, run),
     wakeWorkers: new Set(),
@@ -578,7 +582,7 @@ function toWorkflowRunStepError(error: unknown): WorkflowRunStep["error"] {
   return { message: typeof message === "string" && message ? message : "Workflow step failed." }
 }
 
-function toWorkflowRunSteps(attempts: OpenWorkflowStepAttempt[]): WorkflowRunStep[] {
+function toWorkflowRunSteps(attempts: readonly OpenWorkflowProjectedStepAttempt[]): WorkflowRunStep[] {
   const steps = new Map<string, WorkflowRunStep>()
   for (const attempt of attempts) {
     if (attempt.stepName.startsWith(openWorkflowInboxStepPrefix)) continue
@@ -757,12 +761,20 @@ export async function getOpenWorkflowRun<TPayload = unknown, TResult = unknown>(
   const runtime = await getOpenWorkflowRuntime(config)
   const includeSteps = options?.includeSteps ?? true
   return await runWorkflowProviderOperation("openworkflow", "get", async () => {
-    const workflowRunId = lookup === "provider-id" ? id : await runtime.findRunId(name, id) ?? id
-    const run = await runtime.backend.getWorkflowRun({ workflowRunId })
+    const loaded = await runtime.loadRun(name, id, lookup)
+    let run: SerializableOpenWorkflowRun | OpenWorkflowBatchRow | null
+    if (loaded !== undefined) {
+      run = loaded
+    }
+    else {
+      const workflowRunId = lookup === "provider-id" ? id : await runtime.findRunId(name, id) ?? id
+      run = await runtime.backend.getWorkflowRun({ workflowRunId })
+    }
     if (!run || run.workflowName !== name) return { driver: "openworkflow" as const, id, name, status: "unknown" as const }
     const serialized = serializeOpenWorkflowRun<TResult>(run, name)
     if (!includeSteps) return serialized
-    return { ...serialized, steps: toWorkflowRunSteps(await listOpenWorkflowStepAttempts(runtime.backend, run.id)) }
+    const steps = await runtime.loadRunSteps(run.id)
+    return { ...serialized, steps: toWorkflowRunSteps(steps ?? await listOpenWorkflowStepAttempts(runtime.backend, run.id)) }
   })
 }
 

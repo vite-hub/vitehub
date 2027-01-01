@@ -126,9 +126,8 @@ function createPostgresSlots(sql: PostgresConnection, namespaceId: string, schem
       await prepare()
       return await sql.begin(async (tx) => {
         await tx`SELECT pg_advisory_xact_lock(hashtext(${`${schema}.${table}:${namespaceId}:${workflow}`}))`
-        const [held] = await tx`SELECT 1 AS "held" FROM ${slots()}.${slotTable()} WHERE "namespace_id" = ${namespaceId} AND "workflow_name" = ${workflow} AND "workflow_run_id" = ${run}`
-        if (held) return true
-        const [counts] = await tx`SELECT COALESCE(SUM(CASE WHEN "released_at" IS NULL THEN 1 ELSE 0 END), 0) AS "count", COUNT(*) AS "total" FROM ${slots()}.${slotTable()} WHERE "namespace_id" = ${namespaceId} AND "workflow_name" = ${workflow}`
+        const [counts] = await tx`SELECT COALESCE(SUM(CASE WHEN "workflow_run_id" = ${run} THEN 1 ELSE 0 END), 0) AS "held", COALESCE(SUM(CASE WHEN "released_at" IS NULL THEN 1 ELSE 0 END), 0) AS "count", COUNT(*) AS "total" FROM ${slots()}.${slotTable()} WHERE "namespace_id" = ${namespaceId} AND "workflow_name" = ${workflow}`
+        if (readColumnCount(counts, "held") > 0) return true
         const active = readColumnCount(counts, "count")
         const released = readColumnCount(counts, "total") - active
         if (active >= limit || released >= Math.max(limit, 16)) {

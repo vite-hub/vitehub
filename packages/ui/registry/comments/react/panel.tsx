@@ -263,11 +263,11 @@ function PanelView(props: CommentPanelProps & { state: CommentsState }) {
         const at = indexOf(thread.id);
         if (!(await state.remove(thread.id, messageId)) && latest.current.threadId === thread.id) close(thread.id, true, at);
       }}
-      onEdit={(messageId, text, ids) => state.edit(thread.id, messageId, text, ids)}
+      onEdit={(messageId, text, ids, mentionNames) => state.edit(thread.id, messageId, text, ids, mentionNames)}
       onReopen={() => state.reopen(thread.id)}
-      onReply={async (text, ids, list) => {
+      onReply={async (text, ids, list, mentionNames) => {
         const prepared = await attachments.prepare(list);
-        return state.reply(thread.id, text, ids, prepared.attachments, prepared.files);
+        return state.reply(thread.id, text, ids, prepared.attachments, prepared.files, mentionNames);
       }}
       onResolve={() => state.resolve(thread.id)}
       people={people}

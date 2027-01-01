@@ -39,7 +39,7 @@ export { retryAfterOf } from "./client-files.ts"
 export { commentsErrorDiagnostics } from "./client-errors.ts"
 export { createIndexedDBOutboxStore, createMemoryOutboxStore } from "./client-outbox.ts"
 export type { CommentsClientFiles, CommentsOutbox, CommentsOutboxEntry, CommentsOutboxEnvironment, CommentsOutboxMessage, CommentsOutboxOptions, CommentsOutboxStore } from "./client-outbox.ts"
-export { foldName, hasMention, rankMentionName } from "./fold-name.ts"
+export { foldName, hasMention, matchMentionNames, rankMentionName } from "./fold-name.ts"
 export { appCommentsBase, commentsApiCan } from "./api-can.ts"
 export type { CommentsPageCan } from "./api-can.ts"
 export { commentsGuestUser, onCommentsGuestSaved, readCommentsGuest, saveCommentsGuest } from "./guest.ts"
@@ -300,7 +300,7 @@ export function createCommentsClient(options: CommentsClientOptions = {}): Comme
     },
     edit: async (input) => {
       if (outbox?.owns(input.threadId, input.messageId)) {
-        if (!await outbox.edit(input.messageId, input.body, input.mentions)) throw commentsClientDiagnostics.COMMENTS_OUTBOX_SENDING()
+        if (!await outbox.edit(input.messageId, input.body, input.mentions, input.mentionNames)) throw commentsClientDiagnostics.COMMENTS_OUTBOX_SENDING()
         // SAFETY: the outbox keeps a reply only for a thread that the client shows, and `owns` found the entry.
         return shown(input.threadId)!
       }

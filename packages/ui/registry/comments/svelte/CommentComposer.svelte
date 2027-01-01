@@ -8,7 +8,7 @@
 <script lang="ts">
   import "../../core/vitehub.css";
   import "../comments.css";
-  import { commentComposerLabels, commentComposerPlaceholders, commentComposerSendLabels, commentIcons, createCommentComposerCore } from "@vite-hub/ui/comments/core";
+  import { commentComposerLabels, commentComposerPlaceholders, commentComposerSendLabels, commentIcons, createCommentComposerCore, mentionName } from "@vite-hub/ui/comments/core";
   import type { CommentComposerView, CommentStackImage } from "@vite-hub/ui/comments/core";
   import { tick, untrack } from "svelte";
   import type { Attachment as AttachmentFn } from "svelte/attachments";
@@ -25,7 +25,7 @@
   const none: never[] = [];
 
   let {
-    value = $bindable(), mentions = $bindable(), files = $bindable(), user, variant = "comment", placeholder, label, maxlength, attachLabel, submitLabel, submitTitle,
+    value = $bindable(), initialMentionNames, mentions = $bindable(), files = $bindable(), user, variant = "comment", placeholder, label, maxlength, attachLabel, submitLabel, submitTitle,
     bubbleEscape = false, busy = false, error, autofocus = true, guard = true, people = none, participants = none, users, attachments = true, accept, allowEmpty,
     layout = "box", size = "md", frame = "field", extra, actions, previewImage, "mention-item": mentionItem, "mention-empty": mentionEmpty, onValueChange, onMentionsChange, onFilesChange, onSubmit, onCancel,
   }: CommentComposerProps = $props();
@@ -35,7 +35,7 @@
   let root: HTMLElement | null = null;
   const text = $derived(value ?? "");
   const ids = $derived(mentions ?? (none as string[]));
-  const picked = new Map<string, string>();
+  const picked = new Map(Object.entries(untrack(() => initialMentionNames) ?? {}));
   const view = $state<CommentComposerView>({ dragging: false, escaped: false, hint: undefined, localFiles: [], menu: null, multiline: false, pastedReply: undefined, shaking: null });
 
   const core = createCommentComposerCore({
@@ -50,10 +50,7 @@
     layout: () => layout,
     mentions: () => ids,
     menuId: id,
-    nameOf: (person) => {
-      const known = [...people, ...(comments?.people ?? none)].find((entry) => entry.id === person);
-      return picked.get(person) ?? (known ? known.username ?? displayName(known) : undefined);
-    },
+    personOf: (person) => [...people, ...(comments?.people ?? none)].find((entry) => entry.id === person),
     participants: () => participants,
     picked,
     root: () => root,
@@ -222,14 +219,14 @@
       </PromptInputToolbar>
     </PromptInput>
     {#if menu && menu.items.length === 0}
-      <div data-slot="comment-composer-mentions" data-state={menu.failed ? "error" : "empty"} role="status">
+      <div data-slot="comment-composer-mentions" data-state={menu.failed ? "error" : "empty"} popover="manual" role="status">
         <p data-slot="comment-composer-mention-empty">
           {#if mentionEmpty}{@render mentionEmpty({ failed: menu.failed, query: menu.query })}{:else if menu.failed}Couldn’t load people.{:else if menu.query}No matches. You can still send as text.{:else}No one here to mention yet.{/if}
         </p>
         {#if menu.failed}<CommentButton color="neutral" label="Retry" onclick={core.retryLookup} size="xs" type="button" variant="ghost" />{/if}
       </div>
     {:else if menu}
-      <ul aria-label="People" data-slot="comment-composer-mentions" id={`${id}-list`} role="listbox">
+      <ul aria-label="People" data-slot="comment-composer-mentions" id={`${id}-list`} popover="manual" role="listbox">
         {#each menu.items as person, index (person.id)}
           <li
             aria-selected={index === menu.index}
@@ -245,7 +242,7 @@
               <AvatarStack aria-hidden="true" people={[toPerson(person)]} size="sm" />
               <span data-slot="comment-composer-mention-label">
                 <span data-slot="comment-composer-mention-name">{displayName(person)}</span>
-                {#if person.username}<span data-slot="comment-composer-mention-username">{`@${person.username}`}</span>{/if}
+                {#if mentionName(person, menu.items) !== displayName(person)}<span data-slot="comment-composer-mention-username">{`@${person.username}`}</span>{/if}
               </span>
               {#if person.kind === "agent"}<span data-slot="comment-composer-mention-kind">Agent</span>{/if}
             {/if}

@@ -62,7 +62,7 @@
     if (!onEdit) return;
     const submitted = { draft, picked };
     const saved = commentSavedMentions(message, submit, names());
-    if (await run(() => onEdit(message.id, submit.body, saved)) && untrack(() => draft === submitted.draft && picked === submitted.picked)) editing = false;
+    if (await run(() => onEdit(message.id, submit.body, saved, ...(submit.mentionNames ? [submit.mentionNames] : []))) && untrack(() => draft === submitted.draft && picked === submitted.picked)) editing = false;
   }
   async function remove() {
     if (!onDelete) return;
@@ -100,6 +100,7 @@
         layout="row"
         mention-empty={mentionEmpty}
         mention-item={mentionItem}
+        initialMentionNames={message.mentionNames}
         bind:mentions={() => picked, (next) => (picked = next)}
         onCancel={() => {
           if (!task.busy) editing = false;

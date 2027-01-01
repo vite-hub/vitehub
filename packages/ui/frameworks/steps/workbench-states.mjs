@@ -39,6 +39,20 @@ export default [
   step("the arrow key moves between overflowing tabs", async (view) => { await view.focus(tab("many", "Tab number 5")); await view.keyboard.press("ArrowLeft") }, selected("many", "Tab number 4")),
   step("Home goes to the first tab", view => view.keyboard.press("Home"), selected("many", "Tab number 8")),
   step("End goes to the last tab", view => view.keyboard.press("End"), selected("many", "Tab number 5")),
+  step("the icon of a tab turns into its close button on hover, and on no other tab", view => view.hover(tab("many", "Tab number 4")), view => view.waitForFunction(() => {
+    const shown = [...document.querySelectorAll('[data-slot="example-many"] [data-slot="workbench-tab"]')].filter((tab) => {
+      const [icon, close] = ["icon", "close"].map(name => tab.querySelector(`[data-slot="workbench-tab-${name}"]`))
+      const open = getComputedStyle(close).opacity === "1"
+      if (open === (getComputedStyle(icon).visibility === "visible")) throw new Error("A tab shows its icon and its close button at once")
+      if (Math.abs(icon.getBoundingClientRect().x + icon.clientWidth / 2 - close.getBoundingClientRect().x - close.clientWidth / 2) > 1) throw new Error("The close button is not in the slot of the icon")
+      return open
+    })
+    return shown.length === 1 && shown[0].textContent.includes("Tab number 4")
+  })),
+  step("and while the close button has keyboard focus", async (view) => { await view.mouse.move(0, 0); await view.focus(tab("many", "Tab number 5")); await view.keyboard.press("Tab") }, view => view.waitForFunction(() => {
+    const focused = document.activeElement
+    return focused?.dataset.slot === "workbench-tab-close" && getComputedStyle(focused).opacity === "1"
+  })),
   step("the floating toggle opens a collapsed panel", view => view.click(`${part("parts")} .workbench-floating-toggle`), view => view.waitForSelector(`${part("parts")} [data-slot="workbench"][data-panel-open]`)),
   step("the new tab button shows the launcher", view => view.click(`${part("parts")} [data-slot="workbench-new-tab"]`), view => view.waitForSelector(`${part("parts")} [data-slot="example-launcher"]`)),
   step("a parent picks a surface", view => view.click('[data-slot="example-pick"]'), log("Surface history, panel open, changes 0")),

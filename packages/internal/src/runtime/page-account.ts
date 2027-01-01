@@ -73,7 +73,7 @@ const menuStyles = `[role=menu]{position:fixed;inset:auto;box-sizing:border-box;
 [role^=menuitem][data-disabled]{opacity:.4;cursor:default}
 [role^=menuitem] .end{display:flex;align-items:center;gap:6px;margin-left:auto;padding-left:16px}
 [role^=menuitem] .end svg{color:var(--vitehub-pill-strong)}
-[role^=menuitem] kbd{box-sizing:border-box;display:inline-grid;place-items:center;min-width:18px;height:18px;padding:0 4px;border-radius:4px;background:rgb(255 255 255/8%);font:500 11px/1 ui-sans-serif,system-ui,sans-serif;color:var(--vitehub-pill-muted)}
+[role^=menuitem] kbd{box-sizing:border-box;display:inline-grid;place-items:center;min-width:18px;height:18px;padding:0 4px;border-radius:4px;background:rgb(255 255 255/8%);font:500 12px/1 ui-sans-serif,system-ui,sans-serif;color:var(--vitehub-pill-muted)}
 [role=menu] hr{height:1px;margin:4px 0;border:0;background:var(--vitehub-pill-line)}
 @media(any-pointer:coarse){[role^=menuitem]{height:44px}}
 @media(max-width:639px){[role=menu]{width:min(400px,var(--menu-width));max-width:none}}`
@@ -94,8 +94,8 @@ ${menuStyles}
 
 const morePath = "M5 12h.01M12 12h.01M19 12h.01"
 const checkPath = "M20 6 9 17l-5-5"
-const turnOffIcon = `<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.733 5.076a10.744 10.744 0 0 1 11.205 6.575 1 1 0 0 1 0 .696 10.747 10.747 0 0 1-1.444 2.49M14.084 14.158a3 3 0 0 1-4.242-4.242M17.479 17.499a10.75 10.75 0 0 1-15.417-5.151 1 1 0 0 1 0-.696 10.75 10.75 0 0 1 4.446-5.143M2 2l20 20"/></svg>`
-const signOutIcon = `<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m16 17 5-5-5-5M21 12H9M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/></svg>`
+const turnOffIcon = `<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M10.733 5.076a10.744 10.744 0 0 1 11.205 6.575 1 1 0 0 1 0 .696 10.747 10.747 0 0 1-1.444 2.49M14.084 14.158a3 3 0 0 1-4.242-4.242M17.479 17.499a10.75 10.75 0 0 1-15.417-5.151 1 1 0 0 1 0-.696 10.75 10.75 0 0 1 4.446-5.143M2 2l20 20"/></svg>`
+const signOutIcon = `<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="m16 17 5-5-5-5M21 12H9M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/></svg>`
 
 /** The first letters of the first two words of a name, such as `AL` for `Ada Lovelace`. */
 export function viteHubPageInitials(name: string): string {

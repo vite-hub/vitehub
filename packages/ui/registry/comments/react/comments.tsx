@@ -19,6 +19,7 @@ import {
   commentVia,
   createCommentComposerCore,
   defaultCommentCan,
+  mentionName,
   mentionPlugin,
   mentionTag,
   runCommentAction,
@@ -84,7 +85,7 @@ export function CommentComposer(props: CommentComposerProps) {
   const waiting = useRef<Array<() => void>>([]);
 
   const [machine] = useState(() => {
-    const picked = new Map<string, string>();
+    const picked = new Map(Object.entries(props.initialMentionNames ?? {}));
     const view = observe<CommentComposerView>({ dragging: false, escaped: false, hint: undefined, localFiles: [], menu: null, multiline: false, pastedReply: undefined, shaking: null }, rerender);
     const now = () => latest.current;
     const core = createCommentComposerCore({
@@ -99,10 +100,7 @@ export function CommentComposer(props: CommentComposerProps) {
       layout: () => now().layout ?? "box",
       mentions: () => now().ids,
       menuId: id,
-      nameOf: (person) => {
-        const known = [...(now().people ?? none), ...(now().comments?.people ?? none)].find((entry) => entry.id === person);
-        return picked.get(person) ?? (known ? known.username ?? displayName(known) : undefined);
-      },
+      personOf: (person) => [...(now().people ?? none), ...(now().comments?.people ?? none)].find((entry) => entry.id === person),
       participants: () => now().participants ?? none,
       picked,
       root: () => root.current,
@@ -262,7 +260,7 @@ export function CommentComposer(props: CommentComposerProps) {
           </PromptInputToolbar>
         </PromptInput>
         {menu && menu.items.length === 0 ? (
-          <div data-slot="comment-composer-mentions" data-state={menu.failed ? "error" : "empty"} role="status">
+          <div data-slot="comment-composer-mentions" data-state={menu.failed ? "error" : "empty"} popover="manual" role="status">
             <p data-slot="comment-composer-mention-empty">
               {mentionEmpty !== undefined
                 ? renderSlot(mentionEmpty, { failed: menu.failed, query: menu.query })
@@ -271,7 +269,7 @@ export function CommentComposer(props: CommentComposerProps) {
             {menu.failed ? <Button color="neutral" label="Retry" onClick={core.retryLookup} size="xs" type="button" variant="ghost" /> : null}
           </div>
         ) : menu ? (
-          <ul aria-label="People" data-slot="comment-composer-mentions" id={`${id}-list`} role="listbox">
+          <ul aria-label="People" data-slot="comment-composer-mentions" id={`${id}-list`} popover="manual" role="listbox">
             {menu.items.map((person, index) => {
               const active = index === menu.index;
               return (
@@ -291,7 +289,7 @@ export function CommentComposer(props: CommentComposerProps) {
                       <AvatarStack aria-hidden="true" people={[toPerson(person)]} size="sm" />
                       <span data-slot="comment-composer-mention-label">
                         <span data-slot="comment-composer-mention-name">{displayName(person)}</span>
-                        {person.username ? <span data-slot="comment-composer-mention-username">{`@${person.username}`}</span> : null}
+                        {mentionName(person, menu.items) !== displayName(person) ? <span data-slot="comment-composer-mention-username">{`@${person.username}`}</span> : null}
                       </span>
                       {person.kind === "agent" ? <span data-slot="comment-composer-mention-kind">Agent</span> : null}
                     </>
@@ -383,7 +381,7 @@ export const CommentReply = memo(function CommentReply(props: CommentReplyProps)
     if (!onEdit) return;
     const submitted = current.current;
     const saved = commentSavedMentions(message, submit, names);
-    if (await run(() => onEdit(message.id, submit.body, saved)) && current.current.draft === submitted.draft && current.current.picked === submitted.picked) setEditing(false);
+    if (await run(() => onEdit(message.id, submit.body, saved, ...(submit.mentionNames ? [submit.mentionNames] : []))) && current.current.draft === submitted.draft && current.current.picked === submitted.picked) setEditing(false);
   }
   async function remove() {
     if (!onDelete) return;
@@ -419,6 +417,7 @@ export const CommentReply = memo(function CommentReply(props: CommentReplyProps)
             layout="row"
             mention-empty={props["mention-empty"]}
             mention-item={props["mention-item"]}
+            initialMentionNames={message.mentionNames}
             mentions={picked}
             onCancel={() => {
               if (!task.busy) setEditing(false);
@@ -524,7 +523,7 @@ function ThreadReplyComposer(props: ThreadReplyComposerProps) {
     const replyHandler = latest.current.onReply;
     if (!replyHandler) return;
     const snapshot = commentReplySnapshot(draft.current);
-    await run(() => replyHandler(submit.body, [...submit.mentions], [...submit.files]), () => {
+    await run(() => replyHandler(submit.body, [...submit.mentions], [...submit.files], ...(submit.mentionNames ? [submit.mentionNames] : [])), () => {
       if (commentReplyUnchanged(snapshot, draft.current)) {
         latest.current.setReply("");
         latest.current.setPicked([]);

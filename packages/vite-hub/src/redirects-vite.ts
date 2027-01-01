@@ -104,7 +104,7 @@ function record(value: unknown): Record<string, unknown> {
  * trailing-slash redirect of HTML files go the same way. A key that the app sets itself is kept.
  */
 export function cloudflareRedirectsAssets(
-  policy: RedirectsPolicy,
+  policy: RedirectsPolicy | undefined,
   nitro: Pick<NitroLike["options"], "baseURL" | "publicAssets">,
   configured: Record<string, unknown>,
 ): Record<string, unknown> {
@@ -116,7 +116,7 @@ export function cloudflareRedirectsAssets(
   const buildAssets = prefixes.filter((prefix, index) => !prefixes.slice(0, index).some(shorter => prefix.startsWith(shorter)))
   return {
     ...configured.run_worker_first === undefined ? { run_worker_first: [`${base}*`, ...buildAssets.map(prefix => `!${prefix}*`)] } : {},
-    ...policy.trailingSlash && configured.html_handling === undefined
+    ...policy?.trailingSlash && configured.html_handling === undefined
       ? { html_handling: policy.trailingSlash === "add" ? "force-trailing-slash" : "drop-trailing-slash" }
       : {},
   }

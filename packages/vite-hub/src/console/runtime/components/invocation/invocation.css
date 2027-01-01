@@ -163,7 +163,7 @@
 .vh-invocation-list__project-icon svg {
   height: 1rem;
   stroke: currentColor;
-  stroke-width: 1.75;
+  stroke-width: 1.5;
   width: 1rem;
 }
 
@@ -193,7 +193,7 @@
 .vh-invocation-list__state-icon svg {
   height: 0.875rem;
   stroke: currentColor;
-  stroke-width: 1.8;
+  stroke-width: 1.5;
   width: 0.875rem;
 }
 
@@ -248,7 +248,7 @@
   border: 1px solid color-mix(in oklab, currentColor 25%, transparent);
   border-radius: 9999px;
   flex: none;
-  font-size: 0.6875rem;
+  font-size: 0.75rem;
   line-height: 1;
   padding: 0.125rem 0.5rem;
 }
@@ -263,7 +263,7 @@
   stroke: currentColor;
   stroke-linecap: round;
   stroke-linejoin: round;
-  stroke-width: 1.65;
+  stroke-width: 1.5;
   width: 0.9rem;
 }
 
@@ -332,7 +332,7 @@
 .vh-invocation-header__project-icon svg {
   height: 1rem;
   stroke: currentColor;
-  stroke-width: 1.75;
+  stroke-width: 1.5;
   width: 1rem;
 }
 
@@ -451,7 +451,7 @@
 }
 
 .vh-invocation-message__body {
-  font-size: 0.9375rem;
+  font-size: 0.875rem;
   line-height: 1.65;
 }
 
@@ -553,7 +553,7 @@
   stroke: currentColor;
   stroke-linecap: round;
   stroke-linejoin: round;
-  stroke-width: 1.75;
+  stroke-width: 1.5;
   width: 0.75rem;
 }
 
@@ -957,7 +957,7 @@ details.vh-invocation-event > .vh-invocation-event__summary:hover {
   height: 1rem;
   opacity: 0.75;
   stroke: currentColor;
-  stroke-width: 1.8;
+  stroke-width: 1.5;
   width: 1rem;
 }
 
@@ -1454,7 +1454,7 @@ details.vh-invocation-event > .vh-invocation-event__summary:hover {
 .vh-invocation-payload__key,
 .vh-invocation-payload__value,
 .vh-invocation-payload__matches code {
-  font: 0.71875rem/1.45 ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font: 0.75rem/1.45 ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 }
 
 .vh-invocation-payload__key {
@@ -1705,7 +1705,7 @@ details.vh-invocation-event > .vh-invocation-event__summary:hover {
 .vh-invocation-inspector__status-icon svg {
   height: 0.875rem;
   stroke: currentColor;
-  stroke-width: 2;
+  stroke-width: 1.5;
   width: 0.875rem;
 }
 
@@ -1954,7 +1954,7 @@ details.vh-invocation-event > .vh-invocation-event__summary:hover {
 .vh-invocation-timeline__detail {
   color: var(--vh-dimmed);
   flex: 1 1 0;
-  font: 0.6875rem/1.4 ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font: 0.75rem/1.4 ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1964,7 +1964,7 @@ details.vh-invocation-event > .vh-invocation-event__summary:hover {
 .vh-invocation-timeline__time {
   color: var(--vh-dimmed);
   flex: none;
-  font: 0.6875rem/1.4 ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font: 0.75rem/1.4 ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
@@ -2095,7 +2095,7 @@ a.vh-invocation-inspector__badge:hover {
 
 .vh-invocation-tool-list__count {
   color: var(--vh-dimmed);
-  font: 0.6875rem/1.3 ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font: 0.75rem/1.3 ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   font-variant-numeric: tabular-nums;
   min-width: 1.5rem;
   text-align: end;
@@ -2169,7 +2169,7 @@ summary.vh-invocation-inspector__group-heading::-webkit-details-marker,
   color: var(--vh-dimmed);
   height: 0.75rem;
   stroke: currentColor;
-  stroke-width: 2;
+  stroke-width: 1.5;
   width: 0.75rem;
 }
 
@@ -2290,7 +2290,7 @@ summary.vh-invocation-inspector__group-heading::-webkit-details-marker,
 .vh-invocation-inspector__copy-icon svg {
   height: 0.75rem;
   stroke: currentColor;
-  stroke-width: 2;
+  stroke-width: 1.5;
   width: 0.75rem;
 }
 
@@ -2574,7 +2574,7 @@ summary.vh-invocation-inspector__group-heading::-webkit-details-marker,
   flex-shrink: 0;
   height: 1rem;
   stroke: currentColor;
-  stroke-width: 2;
+  stroke-width: 1.5;
   width: 1rem;
 }
 
@@ -2672,7 +2672,7 @@ summary.vh-invocation-inspector__group-heading::-webkit-details-marker,
 .vh-invocation-error__action svg {
   height: 0.875rem;
   stroke: currentColor;
-  stroke-width: 2;
+  stroke-width: 1.5;
   width: 0.875rem;
 }
 

@@ -338,11 +338,11 @@ export const CommentPanel = defineComponent({
           const at = indexOf(thread.id);
           if (!(await state.remove(thread.id, messageId)) && threadId.value === thread.id) close(thread.id, true, at);
         },
-        onEdit: (messageId: string, text: string, ids: string[]) => state.edit(thread.id, messageId, text, ids),
+        onEdit: (messageId: string, text: string, ids: string[], mentionNames?: Record<string, string>) => state.edit(thread.id, messageId, text, ids, mentionNames),
         onReopen: () => state.reopen(thread.id),
-        onReply: async (text: string, ids: string[], list: File[]) => {
+        onReply: async (text: string, ids: string[], list: File[], mentionNames?: Record<string, string>) => {
           const { attachments, files } = await prepare(list);
-          return state.reply(thread.id, text, ids, attachments, files);
+          return state.reply(thread.id, text, ids, attachments, files, mentionNames);
         },
         onResolve: () => state.resolve(thread.id),
         people: props.people,

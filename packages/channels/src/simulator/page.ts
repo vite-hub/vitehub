@@ -72,7 +72,7 @@ function scriptJson(value: unknown): string {
 const sharedCss = `
 html, body { height: 100%; margin: 0; }
 body { display: flex; flex-direction: column; height: 100dvh; overflow: hidden; }
-.sim-strip { flex: none; display: flex; align-items: center; gap: 8px; height: 24px; padding: 0 8px; font-size: 11px; line-height: 14px; white-space: nowrap; background: var(--sim-strip-bg); color: var(--sim-strip-text); }
+.sim-strip { flex: none; display: flex; align-items: center; gap: 8px; height: 24px; padding: 0 8px; font-size: 12px; line-height: 14px; white-space: nowrap; background: var(--sim-strip-bg); color: var(--sim-strip-text); }
 .sim-strip .sim-label { flex: none; }
 [data-embed] .sim-strip { height: 20px; }
 .sim-root { flex: 1; min-height: 0; }

@@ -198,7 +198,7 @@ const signOutPath = "m16 17 5-5-5-5M21 12H9M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2
 const copyPath = "M10 8h10a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H10a2 2 0 0 1-2-2V10a2 2 0 0 1 2-2zM4 16a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2"
 const checkPath = "M20 6 9 17l-5-5"
 
-const svgIcon = (children: VNode | VNode[]) => () => h("svg", { width: 14, height: 14, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", "stroke-width": 2, "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": "true" }, children)
+const svgIcon = (children: VNode | VNode[]) => () => h("svg", { width: 14, height: 14, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", "stroke-width": 1.5, "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": "true" }, children)
 const pathIcon = (d: string) => svgIcon(h("path", { d }))
 
 const highlightIcon = pathIcon(highlightPath)
@@ -761,24 +761,45 @@ export function mountOverlay(options: OverlayAppOptions): OverlayControl {
   }
 
   const highlights = typeof CSS !== "undefined" && "highlights" in CSS && typeof Highlight === "function"
-  function paintHighlights() {
+  const highlightRanges = new Map<string, { range: Range, status: CommentStatus }>()
+  let draftHighlightRange: Range | undefined
+  function applyHighlights() {
     if (!highlights) return
-    const groups = { open: [] as Range[], resolved: [] as Range[], active: [] as Range[], draft: [] as Range[] }
-    const active = new Set([state.openId.value, state.hoverId.value].filter(Boolean))
+    const open: Range[] = []
+    const resolved: Range[] = []
+    const active: Range[] = []
+    const draft: Range[] = []
+    const openId = state.openId.value
+    const hoverId = state.hoverId.value
+    for (const [id, entry] of highlightRanges) {
+      if (!entry.range.startContainer.isConnected || !entry.range.endContainer.isConnected) continue
+      if (id === openId || id === hoverId) active.push(entry.range)
+      else if (entry.status === "resolved") resolved.push(entry.range)
+      else open.push(entry.range)
+    }
+    if (draftHighlightRange?.startContainer.isConnected && draftHighlightRange.endContainer.isConnected) draft.push(draftHighlightRange)
+    CSS.highlights.set(highlightNames.open, new Highlight(...open))
+    CSS.highlights.set(highlightNames.resolved, new Highlight(...resolved))
+    CSS.highlights.set(highlightNames.active, new Highlight(...active))
+    CSS.highlights.set(highlightNames.draft, new Highlight(...draft))
+  }
+  function resolveHighlightRanges() {
+    if (!highlights) return
+    highlightRanges.clear()
+    draftHighlightRange = undefined
     const rangeFor = createRangeResolver()
     for (const thread of state.threads.value) {
       if (thread.anchor.kind !== "text" || !state.isShown(thread.id)) continue
       const range = rangeFor(thread.anchor)
-      if (range) groups[active.has(thread.id) ? "active" : thread.status === "resolved" ? "resolved" : "open"].push(range)
+      if (range) highlightRanges.set(thread.id, { range, status: thread.status })
     }
     const draft = state.draft.value?.anchor
-    if (draft?.kind === "text") {
-      const range = rangeFor(toRaw(draft))
-      if (range) groups.draft.push(range)
-    }
-    for (const [group, name] of Object.entries(highlightNames)) CSS.highlights.set(name, new Highlight(...groups[group as keyof typeof groups]))
+    if (draft?.kind === "text") draftHighlightRange = rangeFor(toRaw(draft))
+    applyHighlights()
   }
   function clearHighlights() {
+    highlightRanges.clear()
+    draftHighlightRange = undefined
     if (highlights) for (const name of Object.values(highlightNames)) CSS.highlights.delete(name)
   }
 
@@ -860,7 +881,9 @@ export function mountOverlay(options: OverlayAppOptions): OverlayControl {
         if (draft.anchor.kind === "element") draft.anchor = createAnchor(target, draft.point.x, draft.point.y)
         contexts.set(toRaw(draft.anchor), captureContext(target))
       }, { flush: "sync" })
-      watch([pageChanges, state.pageThreads, state.openId, state.hoverId, () => state.draft.value?.anchor, state.shown], paintHighlights, { flush: "post" })
+      const shownKey = computed(() => [...state.shown.value].join("\0"))
+      watch([pageChanges, state.pageThreads, () => state.draft.value?.anchor, shownKey], resolveHighlightRanges, { flush: "post" })
+      watch([state.openId, state.hoverId], applyHighlights, { flush: "post" })
       watch(() => state.draft.value, trackSelection)
       watch(() => state.draft.value, (draft) => {
         if (ink && draft !== ink.draft) dropInk()

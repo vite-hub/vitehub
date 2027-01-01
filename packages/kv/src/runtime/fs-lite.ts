@@ -57,6 +57,30 @@ async function removeSidecar(path: string): Promise<void> {
   }
 }
 
+async function removeEntry(path: string): Promise<void> {
+  try {
+    await unlink(path)
+  }
+  catch (error) {
+    if (hasCode(error, "ENOENT")) return
+    if (hasCode(error, "EISDIR", "EPERM")) {
+      await rm(path, { force: true, recursive: true })
+      return
+    }
+    throw error
+  }
+}
+
+async function readDirectoryNames(dir: string): Promise<Set<string> | undefined> {
+  try {
+    return new Set(await readdir(dir))
+  }
+  catch (error) {
+    if (hasCode(error, "ENOENT", "ENOTDIR")) return undefined
+    throw error
+  }
+}
+
 async function openLayout(root: string): Promise<string> {
   await mkdir(root, { recursive: true })
   for (const entry of await readdir(root, { withFileTypes: true })) {
@@ -467,22 +491,22 @@ export default async function createFsLiteKVDriver(options: ResolvedFsLiteKVStor
       for (let start = 0; start < expiredIndices.length; start += maxTasksPerLock) {
         const batch = expiredIndices.slice(start, start + maxTasksPerLock)
         await queueUnderFolderLock(layout, async () => {
-          for (const index of batch) {
+          await mapWithLimit(batch, kvBatchConcurrency, async (index) => {
             const entry = checked[index]!
             const name = await itemFileName(entry.key)
             const current = await readExpiry(entry.key)
             if (current === undefined && !await itemFileExists(name)) {
               removed.add(index)
-              continue
+              return
             }
             if (current === undefined || current > Date.now()) {
               entry.expiresAt = current
-              continue
+              return
             }
             await rm(join(root, name), { force: true })
             await forget(entry.key, name)
             removed.add(index)
-          }
+          })
         }, "single")
       }
     }
@@ -586,13 +610,80 @@ export default async function createFsLiteKVDriver(options: ResolvedFsLiteKVStor
         if (hasCode(error, "ENOENT")) return []
         throw error
       })
+      if (entries.length === 0) return
+
+      interface ClearTarget {
+        canonical: string
+        digest: string | undefined
+        entry: string
+        key: string
+      }
+
+      const entrySet = new Set(entries)
+      const targets: ClearTarget[] = []
+      const hashedEntries: { entry: string, hash: string }[] = []
+
       for (const entry of entries) {
-        const key = await keyOfEntry(entry)
+        if (entry === layoutName) continue
+        if (entry.startsWith(hashPrefix)) {
+          const match = hashedFileName.exec(entry)
+          if (match) hashedEntries.push({ entry, hash: match[1]! })
+          continue
+        }
+        const key = keyOfPlain(entry)
         if (key !== undefined && key.startsWith(prefix)) {
-          await rm(join(root, entry), { force: true, recursive: true })
-          await forget(key, entry)
+          const isLegacyLong = Buffer.byteLength(entry, "utf8") > maxFileNameBytes
+          const digest = isLegacyLong ? digestKey(key) : undefined
+          const canonical = digest === undefined ? entry : `${hashPrefix}${digest}`
+          targets.push({ canonical, digest, entry, key })
         }
       }
+
+      let keyRecordNames: Set<string> | undefined
+      if (hashedEntries.length > 0) {
+        const keyRecords = await readDirectoryNames(keysFolder)
+        keyRecordNames = keyRecords
+        if (keyRecords && keyRecords.size > 0) {
+          const candidates = hashedEntries.filter(candidate => keyRecords.has(candidate.hash))
+          await mapWithLimit(candidates, kvBatchConcurrency, async ({ entry, hash }) => {
+            const key = await readFile(keyRecordPath(hash), "utf8").catch((error: unknown) => {
+              if (hasCode(error, "ENOENT", "ENOTDIR")) return undefined
+              throw error
+            })
+            if (key === undefined || !key.startsWith(prefix) || fileName(key) !== entry) return
+            if (entrySet.has(plainFileName(key)) && await itemFileName(key) !== entry) return
+            targets.push({ canonical: entry, digest: hash, entry, key })
+          })
+        }
+      }
+
+      if (targets.length === 0) return
+
+      const needsKeyRecords = keyRecordNames === undefined && targets.some(target => target.canonical.startsWith(hashPrefix))
+      const [expiryNames, metadataNames, resolvedKeyRecords] = await Promise.all([
+        readDirectoryNames(expiries),
+        readDirectoryNames(metadataFolder),
+        needsKeyRecords ? readDirectoryNames(keysFolder) : keyRecordNames,
+      ])
+      const checkExpiries = expiryNames !== undefined && expiryNames.size > 0
+      const checkMetadata = metadataNames !== undefined && metadataNames.size > 0
+      const checkKeyRecords = resolvedKeyRecords !== undefined && resolvedKeyRecords.size > 0
+
+      await mapWithLimit(targets, kvBatchConcurrency, async (target) => {
+        await removeEntry(join(root, target.entry))
+        const sidecars: Promise<void>[] = []
+        const hashedCanonical = target.canonical.startsWith(hashPrefix)
+        if (hashedCanonical && target.entry !== target.canonical && entrySet.has(target.canonical)) {
+          sidecars.push(removeSidecar(join(root, target.canonical)))
+        }
+        if (checkExpiries || checkMetadata || (hashedCanonical && checkKeyRecords)) {
+          const digest = target.digest ?? digestKey(target.key)
+          if (checkExpiries && expiryNames.has(digest)) sidecars.push(removeSidecar(join(expiries, digest)))
+          if (checkMetadata && metadataNames.has(digest)) sidecars.push(removeSidecar(join(metadataFolder, digest)))
+          if (hashedCanonical && checkKeyRecords && resolvedKeyRecords.has(digest)) sidecars.push(removeSidecar(join(keysFolder, digest)))
+        }
+        if (sidecars.length > 0) await Promise.all(sidecars)
+      })
     }, "single"),
     hasItem: async (key, operationOptions) => {
       const name = await itemFileName(key)

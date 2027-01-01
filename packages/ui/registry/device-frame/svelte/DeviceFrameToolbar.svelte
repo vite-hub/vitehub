@@ -24,7 +24,7 @@
   <div aria-label={label} data-slot="device-frame-toolbar" role="toolbar">
     {@render start?.()}
     <label data-focus-ring="" data-slot="device-frame-select">
-      {#if deviceIcon}{@render deviceIcon({ kind })}{:else}<Icon aria-hidden="true" data-slot="device-frame-icon" strokeWidth={1.75} />{/if}
+      {#if deviceIcon}{@render deviceIcon({ kind })}{:else}<Icon aria-hidden="true" data-slot="device-frame-icon" strokeWidth={1.5} />{/if}
       <span aria-hidden="true" data-slot="device-frame-select-label">{frame.preset?.label ?? "Custom"}</span>
       <select aria-label={label} value={frame.preset ? frame.size.id : "custom"} onchange={(event) => frame.pick(event.currentTarget.value)}>
         {#each frame.presets as item (item.id)}
@@ -32,7 +32,7 @@
         {/each}
         {#if !frame.preset}<option disabled value="custom">Custom</option>{/if}
       </select>
-      <ChevronDown aria-hidden="true" data-slot="device-frame-chevron" strokeWidth={1.75} />
+      <ChevronDown aria-hidden="true" data-slot="device-frame-chevron" strokeWidth={1.5} />
     </label>
     <input
       aria-label="Width"
@@ -64,7 +64,7 @@
       }}
     />
     <button data-slot="device-frame-button" type="button" onclick={frame.rotate}>
-      {#if rotateIcon}{@render rotateIcon()}{:else}<RotateCcwSquare aria-hidden="true" data-slot="device-frame-icon" strokeWidth={1.75} />{/if}
+      {#if rotateIcon}{@render rotateIcon()}{:else}<RotateCcwSquare aria-hidden="true" data-slot="device-frame-icon" strokeWidth={1.5} />{/if}
       <span>Rotate</span>
     </button>
     {#if frame.breakpoints.length}
@@ -104,7 +104,7 @@
       <button aria-pressed={frame.size.zoom === null ? "true" : "false"} data-slot="device-frame-button" type="button" onclick={() => frame.update({ zoom: null })}>Fit</button>
       {@render end?.()}
       <button aria-label="Leave device mode" data-slot="device-frame-close" title="Leave device mode" type="button" onclick={() => frame.update({ on: false })}>
-        {#if closeIcon}{@render closeIcon()}{:else}<X aria-hidden="true" data-slot="device-frame-icon" strokeWidth={1.75} />{/if}
+        {#if closeIcon}{@render closeIcon()}{:else}<X aria-hidden="true" data-slot="device-frame-icon" strokeWidth={1.5} />{/if}
       </button>
     </div>
   </div>

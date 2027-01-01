@@ -14,7 +14,8 @@ import { createDrizzleFormsStore, formsPostgresTables, formsTables } from "../sr
 import { formsDiagnostics } from "../src/errors.ts"
 import { createFormsInbox, createMemoryFormsStore, defineForm, handleFormRequest } from "../src/index.ts"
 
-import type { FormSubmission } from "../src/index.ts"
+import type { InStatement } from "@libsql/client"
+import type { FormSubmission, ListFormSubmissionsOptions } from "../src/index.ts"
 
 async function drizzleStore() {
   const client = createClient({ url: ":memory:" })
@@ -159,6 +160,39 @@ describe.each([
     expect((await store.list({ limit: 1 })).map(row => row.id)).toEqual(["d"])
     expect(await store.get("a")).toEqual(submission("a", "contact", 1))
     expect(await store.get("missing")).toBeUndefined()
+  })
+
+  it("pages across duplicate timestamps without drops or duplicates, including single-row and empty boundaries", async () => {
+    const store = await create()
+    const base = 1_700_000_000_000
+    const rows: FormSubmission[] = [
+      ...["a", "b", "c", "d", "e", "f", "g"].map(id => submission(id, "contact", base + 1_000)),
+      ...["h", "i"].map(id => ({ ...submission(id, "contact", base + 500), status: "done" as const })),
+      submission("j", "feedback", base + 1_000),
+      submission("k", "contact", base + 2_000),
+    ]
+    for (const row of rows) await store.insert(row)
+
+    const paginate = async (options: Omit<ListFormSubmissionsOptions, "before">) => {
+      const ids: string[] = []
+      let before: { createdAt: number, id: string } | undefined
+      for (let step = 0; step < 20; step++) {
+        const page = await store.list({ ...options, ...(before ? { before } : {}) })
+        if (page.length === 0) break
+        ids.push(...page.map(row => row.id))
+        const last = page.at(-1)!
+        before = { createdAt: last.createdAt, id: last.id }
+      }
+      return ids
+    }
+
+    expect(await paginate({ limit: 3 })).toEqual(["k", "j", "g", "f", "e", "d", "c", "b", "a", "i", "h"])
+    expect(await paginate({ limit: 1 })).toEqual(["k", "j", "g", "f", "e", "d", "c", "b", "a", "i", "h"])
+    expect(await paginate({ form: "contact", limit: 3 })).toEqual(["k", "g", "f", "e", "d", "c", "b", "a", "i", "h"])
+    expect(await paginate({ status: "open", limit: 2 })).toEqual(["k", "j", "g", "f", "e", "d", "c", "b", "a"])
+    expect(await paginate({ form: "contact", status: "open", limit: 3 })).toEqual(["k", "g", "f", "e", "d", "c", "b", "a"])
+    expect(await store.list({ before: { createdAt: base, id: "0" } })).toEqual([])
+    expect(await store.list({ form: "missing", before: { createdAt: base + 5_000, id: "z" } })).toEqual([])
   })
 
   it("keeps the first submission of an id and says so", async () => {
@@ -519,6 +553,98 @@ it("uses the (form, status, created_at, id) composite index for Postgres inbox a
       ["u1"],
     )
     expect(deleteUserPlan).toContain("vitehub_form_submissions_user_id")
+  }
+  finally {
+    await client.close()
+  }
+})
+
+it("seeks composite indexes with a row-value cursor in SQLite list queries", async () => {
+  const client = createClient({ url: ":memory:" })
+  try {
+    await client.executeMultiple(`${formsTables.join(";\n")};`)
+    const store = createDrizzleFormsStore(drizzle({ client }))
+    const base = 1_700_000_000_000
+    for (const id of ["a", "b", "c", "d"]) await store.insert(submission(id, "contact", base))
+    await store.insert(submission("z", "contact", base - 10))
+
+    const explainList = async (options: ListFormSubmissionsOptions) => {
+      const execute = vi.spyOn(client, "execute")
+      const rows = await store.list(options)
+      const statements: InStatement[] = execute.mock.calls.map(([statement]) => statement)
+      execute.mockRestore()
+      expect(statements).toHaveLength(1)
+      const [statement] = statements
+      if (typeof statement === "string") throw new Error("Expected a parameterized statement.")
+      const plan = await client.execute({ sql: `EXPLAIN QUERY PLAN ${statement.sql}`, args: statement.args })
+      return { rows, details: plan.rows.map(row => String(row.detail)).join(" | ") }
+    }
+
+    const before = { createdAt: base, id: "c" }
+    const unfiltered = await explainList({ before })
+    expect(unfiltered.rows.map(row => row.id)).toEqual(["b", "a", "z"])
+    expect(unfiltered.details).toContain("SEARCH vitehub_form_submissions USING INDEX vitehub_form_submissions_created ((created_at,id)<(?,?))")
+    expect(unfiltered.details).not.toContain("TEMP B-TREE")
+
+    const byForm = await explainList({ form: "contact", before })
+    expect(byForm.rows.map(row => row.id)).toEqual(["b", "a", "z"])
+    expect(byForm.details).toContain("SEARCH vitehub_form_submissions USING INDEX vitehub_form_submissions_form (form=? AND (created_at,id)<(?,?))")
+    expect(byForm.details).not.toContain("TEMP B-TREE")
+
+    const byStatus = await explainList({ status: "open", before })
+    expect(byStatus.rows.map(row => row.id)).toEqual(["b", "a", "z"])
+    expect(byStatus.details).toContain("SEARCH vitehub_form_submissions USING INDEX vitehub_form_submissions_status (status=? AND (created_at,id)<(?,?))")
+    expect(byStatus.details).not.toContain("TEMP B-TREE")
+
+    const byFormStatus = await explainList({ form: "contact", status: "open", before })
+    expect(byFormStatus.rows.map(row => row.id)).toEqual(["b", "a", "z"])
+    expect(byFormStatus.details).toContain("SEARCH vitehub_form_submissions USING INDEX vitehub_form_submissions_form_status (form=? AND status=? AND (created_at,id)<(?,?))")
+    expect(byFormStatus.details).not.toContain("TEMP B-TREE")
+  }
+  finally {
+    client.close()
+  }
+})
+
+it("seeks composite indexes with a row-value cursor in Postgres list queries", async () => {
+  const client = new PGlite()
+  try {
+    await client.exec(`${formsPostgresTables.join(";\n")};`)
+    await client.exec("SET enable_seqscan = off; SET enable_bitmapscan = off;")
+    const store = createDrizzleFormsStore(drizzlePostgres({ client }))
+    const base = 1_700_000_000_000
+    for (const id of ["a", "b", "c", "d"]) await store.insert(submission(id, "contact", base))
+    await store.insert(submission("z", "contact", base - 10))
+
+    const explainList = async (options: ListFormSubmissionsOptions) => {
+      const captured: Array<{ sql: string, params: unknown[] }> = []
+      const original = client.query.bind(client)
+      const spy = vi.spyOn(client, "query").mockImplementation((async (query: string, params?: unknown[], queryOptions?: unknown) => {
+        captured.push({ sql: query, params: params ?? [] })
+        return await original(query, params, queryOptions as never)
+      }) as typeof client.query)
+      const rows = await store.list(options)
+      spy.mockRestore()
+      expect(captured).toHaveLength(1)
+      const [statement] = captured
+      const plan = await client.query<{ "QUERY PLAN": string }>(`EXPLAIN ${statement!.sql}`, statement!.params)
+      return { rows, plan: plan.rows.map(row => row["QUERY PLAN"]).join("\n") }
+    }
+
+    const before = { createdAt: base, id: "c" }
+    for (const [options, expectedIndex] of [
+      [{ before }, "vitehub_form_submissions_created"],
+      [{ form: "contact", before }, "vitehub_form_submissions_form"],
+      [{ status: "open" as const, before }, "vitehub_form_submissions_status"],
+      [{ form: "contact", status: "open" as const, before }, "vitehub_form_submissions_form_status"],
+    ] as const) {
+      const { rows, plan } = await explainList(options)
+      expect(rows.map(row => row.id)).toEqual(["b", "a", "z"])
+      expect(plan).toContain(`Index Scan Backward using ${expectedIndex}`)
+      expect(plan).toContain("Index Cond:")
+      expect(plan).toContain("ROW(created_at, id) < ROW(")
+      expect(plan).not.toContain("Sort")
+    }
   }
   finally {
     await client.close()

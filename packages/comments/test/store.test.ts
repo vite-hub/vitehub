@@ -479,6 +479,40 @@ it("uses composite indexes without temporary sorting on hot SQLite list, user, a
 
   const deleteThreadsPlan = plan("SELECT id FROM vitehub_comment_threads WHERE author_id = ? AND (author_name IS NOT NULL OR author_image IS NOT NULL)", "ada")
   expect(deleteThreadsPlan.join(" | ")).toContain("vitehub_comment_threads_author_updated")
+
+  const unscopedAuthorsPlan = plan("SELECT m.created_at, m.id, m.author_id, m.author_image, m.author_name, m.thread_id FROM vitehub_comment_messages m INNER JOIN vitehub_comment_threads t ON t.id = m.thread_id WHERE instr(lower(coalesce(m.author_name, m.author_id)), ?) > 0 AND m.author_id NOT LIKE ? ORDER BY m.created_at DESC, m.id DESC LIMIT 200", "ada", "guest:%")
+  expect(unscopedAuthorsPlan.join(" | ")).toContain("vitehub_comment_messages_created")
+  expect(unscopedAuthorsPlan.join(" | ")).not.toContain("TEMP B-TREE")
+
+  const unscopedAuthorsPage2Plan = plan("SELECT m.created_at, m.id, m.author_id, m.author_image, m.author_name, m.thread_id FROM vitehub_comment_messages m INNER JOIN vitehub_comment_threads t ON t.id = m.thread_id WHERE instr(lower(coalesce(m.author_name, m.author_id)), ?) > 0 AND (m.created_at, m.id) < (?, ?) AND m.author_id NOT LIKE ? ORDER BY m.created_at DESC, m.id DESC LIMIT 200", "ada", "1000", "m-1", "guest:%")
+  expect(unscopedAuthorsPage2Plan.join(" | ")).toContain("vitehub_comment_messages_created")
+  expect(unscopedAuthorsPage2Plan.join(" | ")).not.toContain("TEMP B-TREE")
+
+  const deleteResolvedByPlan = plan("SELECT id, resolved_by FROM vitehub_comment_threads WHERE resolved_by IS NOT NULL AND instr(resolved_by, ?) > 0", '"ada"')
+  expect(deleteResolvedByPlan.join(" | ")).toContain("COVERING INDEX vitehub_comment_threads_resolved_by")
+})
+
+it("returns empty knownUsers for guest-only messages and paginates past candidateLimit with row-value keyset cursor", async () => {
+  const { store } = await countedStore()
+  const guest = { id: "guest:visitor-1", name: "Visitor", guest: true }
+  await store.createThread({ ...thread("Guest note"), author: guest })
+  expect(await store.knownUsers("", 10, async () => true)).toEqual([])
+
+  const first = await store.createThread({ ...thread("Older author"), id: "m-000", author: { id: "lin", name: "Lin" }, now: 1_000 })
+  for (let index = 0; index < 210; index++) {
+    await store.addMessage(first.id, {
+      attachments: [],
+      author: { id: "ada", name: "Ada" },
+      body: `Msg ${index}`,
+      id: `m-${String(index + 1).padStart(3, "0")}`,
+      mentions: [],
+      now: 2_000 + Math.floor(index / 2),
+    })
+  }
+  expect(await store.knownUsers("", 2, async () => true)).toEqual([
+    { id: "ada", name: "Ada" },
+    { id: "lin", name: "Lin" },
+  ])
 })
 
 it("pushes tenant scope into SQL for knownUsers, knownUsersByIds, and getByAttachment without hydrating other tenants", async () => {

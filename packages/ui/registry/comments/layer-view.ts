@@ -100,6 +100,7 @@ export function createLayerView(host: {
         if (!draft || draft.busy || uploading === draft || state().draft !== draft) return;
         draft.error = undefined;
         draft.mentions = submit.mentions;
+        draft.mentionNames = submit.mentionNames;
         const queued = uploads.queued(submit.files);
         if (queued) {
           draft.attachments = [];
@@ -132,12 +133,12 @@ export function createLayerView(host: {
       ...(page ? { dismissible: false, navigation: "back" } : {}),
       onClose: () => state().close(),
       onDelete: message => state().remove(id, message),
-      onEdit: (message, body, mentions) => state().edit(id, message, body, mentions),
+      onEdit: (message, body, mentions, mentionNames) => state().edit(id, message, body, mentions, mentionNames),
       onReopen: () => state().reopen(id),
-      onReply: async (body, mentions, list) => {
+      onReply: async (body, mentions, list, mentionNames) => {
         const { attachments, files } = await uploads.prepare(list);
         if (props().readOnly) throw new DOMException("Comments are read-only.", "AbortError");
-        return state().reply(id, body, mentions, attachments, files);
+        return state().reply(id, body, mentions, attachments, files, mentionNames);
       },
       onResolve: async () => { await state().resolve(id); state().close(); },
     };

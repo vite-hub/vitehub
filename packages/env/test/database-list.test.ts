@@ -82,4 +82,38 @@ describe("database Env store keys", () => {
     expect(details).toContain("SEARCH vitehub_env_secrets");
     expect(details).not.toContain("SCAN vitehub_env_secrets");
   });
+
+  it("memoizes DDL per database across repeated namespace listings and retries after transient failure", async () => {
+    const { db } = setup();
+    const dialect = new SQLiteDialect();
+    let ddlStatements = 0;
+    let failFirstDdl = true;
+
+    const meteredDb: EnvDatabase = {
+      run: (query: SQL) => {
+        const built = dialect.sqlToQuery(query);
+        if (/^\s*CREATE\b/i.test(built.sql)) {
+          ddlStatements++;
+          if (failFirstDdl) {
+            failFirstDdl = false;
+            return Promise.reject(new Error("transient ddl failure"));
+          }
+        }
+        return db.run(query);
+      },
+      all: (query: SQL) => db.all(query),
+    };
+
+    await expect(listDatabaseEnvNamespaces(meteredDb, "p1:")).rejects.toThrow("transient ddl failure");
+    expect(ddlStatements).toBe(1);
+
+    ddlStatements = 0;
+    expect(await listDatabaseEnvNamespaces(meteredDb, "p1:")).toEqual([]);
+    expect(ddlStatements).toBe(4);
+
+    for (let index = 0; index < 10; index++) {
+      expect(await listDatabaseEnvNamespaces(meteredDb, "p1:")).toEqual([]);
+    }
+    expect(ddlStatements).toBe(4);
+  });
 });

@@ -45,7 +45,7 @@ const pierreHighlight = HighlightStyle.define([
 ]);
 
 const theme = EditorView.theme({
-  "&": { ...syntaxColors(pierreLight), backgroundColor: "var(--vh-ws-code-bg)", color: "var(--vh-ws-code-fg)", fontSize: "12.5px", height: "100%" },
+  "&": { ...syntaxColors(pierreLight), backgroundColor: "var(--vh-ws-code-bg)", color: "var(--vh-ws-code-fg)", fontSize: "13px", height: "100%" },
   ".dark &": syntaxColors(pierreDark),
   "&.cm-focused": { outline: "none" },
   ".cm-scroller": { fontFamily: "var(--vh-ws-font-mono)", lineHeight: "1.65" },

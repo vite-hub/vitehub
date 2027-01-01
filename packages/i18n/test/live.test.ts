@@ -1294,13 +1294,14 @@ describe("digest-deduplicated and sparse Workspace reads", () => {
     const store = memoryWorkspace(withDigests)
     const deployPath = recordPath("es", deploy.hash)
     const notePath = recordPath("es", note.hash)
+    const unchangedNote = JSON.stringify(record(note.message, "Nota v1"))
     await store.raw.history.commit({
       ref: "published",
       ifHead: null,
       changes: {
         put: {
           [deployPath]: JSON.stringify(record(deploy.message, "Despliega v1")),
-          [notePath]: JSON.stringify(record(note.message, "Nota v1")),
+          [notePath]: unchangedNote,
         },
       },
     })
@@ -1310,7 +1311,7 @@ describe("digest-deduplicated and sparse Workspace reads", () => {
       changes: {
         put: {
           [deployPath]: "{corrupt json",
-          [notePath]: JSON.stringify(record(note.message, "Nota v1")),
+          [notePath]: unchangedNote,
         },
       },
     })

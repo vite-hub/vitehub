@@ -14,6 +14,7 @@ import { connectionsRuntimeFor } from "./http-access.ts";
 import { readBodyBytes } from "./http-body.ts";
 import { managementErrorBody } from "./http-diagnostics.ts";
 import { page, readCookie, requestReturnPath, RETURN_COOKIE } from "./http-page.ts";
+import { lookupRuntimeApprovalSummaries } from "./store-fast-path.ts";
 
 import { isConsoleState } from "../runtime.ts";
 import type { ConnectionsRuntime } from "../runtime.ts";
@@ -321,6 +322,8 @@ const action: ConnectionsRoute = {
       case "approvals":
         return json(await connections.approvals(input));
       case "approval-summaries": {
+        const fastSummaries = lookupRuntimeApprovalSummaries(connections);
+        if (fastSummaries) return json(await fastSummaries(input));
         const result = await connections.approvals(input);
         return json({ ...result, approvals: result.approvals.map(approvalSummary) });
       }

@@ -281,6 +281,7 @@ export interface CommentCreateInput {
   anchor: CommentAnchor
   body: string
   mentions?: string[]
+  mentionNames?: Record<string, string>
   attachments?: string[]
   metadata?: CommentMetadata
   /** The version of the subject, such as a document version. A whole number from 0. */
@@ -296,6 +297,7 @@ export interface CommentReplyInput {
   threadId: string
   body: string
   mentions?: string[]
+  mentionNames?: Record<string, string>
   attachments?: string[]
   /**
    * A retry key, such as `crypto.randomUUID()`, kept for one draft. A second reply with the same key in the same
@@ -309,6 +311,7 @@ export interface CommentEditInput {
   messageId: string
   body: string
   mentions?: string[]
+  mentionNames?: Record<string, string>
 }
 
 /** Without `messageId` the whole thread goes. Deleting the first message also deletes the thread. */

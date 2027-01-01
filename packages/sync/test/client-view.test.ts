@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 
-import { buildView, mergeTarget, pullChange, pushChange, readError, toMutation, whereKey } from "../src/client/view.ts"
+import { buildView, cloneRowView, mergeTarget, pullChange, pushChange, readError, SyncRowView, toMutation, whereKey } from "../src/client/view.ts"
 
 import type { SyncPullResponse, SyncRow } from "../src/protocol.ts"
 import type { SyncMeta, SyncQueuedWrite } from "../src/client/storage.ts"
@@ -84,6 +84,48 @@ describe("buildView", () => {
     }]]), report: (_write, error) => reports.push(error) }))
     expect([...view.rows.keys()]).toEqual(["k"])
     expect(reports).toMatchObject([{ message: "Oops" }])
+  })
+
+  it("uses a sparse overlay that preserves Map order across updates, deletes, and delete-then-reinsert without mutating confirmed", () => {
+    const confirmed = new Map<string, SyncRow>([
+      ["a", { id: "a", title: "A" }],
+      ["b", { id: "b", title: "B" }],
+      ["c", { id: "c", title: "C" }],
+    ])
+    const clean = buildView(confirmed, [], context())
+    expect(clean.rows).toBe(confirmed)
+
+    const view = new SyncRowView(confirmed)
+    view.set("b", { id: "b", title: "B2" })
+    expect(view.delete("a")).toBe(true)
+    expect(view.delete("a")).toBe(false)
+    view.set("d", { id: "d", title: "D" })
+    view.set("a", { id: "a", title: "A2" })
+    view.set("a", { id: "a", title: "A3" })
+    expect(view.delete("c")).toBe(true)
+
+    expect(view.size).toBe(3)
+    expect(view.has("c")).toBe(false)
+    expect(view.get("c")).toBeUndefined()
+    expect(view.get("a")).toEqual({ id: "a", title: "A3" })
+    expect([...view.keys()]).toEqual(["b", "d", "a"])
+    expect(view.toArray()).toEqual([
+      { id: "b", title: "B2" },
+      { id: "d", title: "D" },
+      { id: "a", title: "A3" },
+    ])
+    expect([...view.values()]).toEqual(view.toArray())
+    const seen: string[] = []
+    view.forEach((row, key) => seen.push(`${key}:${String(row.title)}`))
+    expect(seen).toEqual(["b:B2", "d:D", "a:A3"])
+
+    const copy = cloneRowView(view)
+    copy.delete("a")
+    expect(copy.has("a")).toBe(false)
+    expect(copy.size).toBe(2)
+    expect(view.has("a")).toBe(true)
+    expect(confirmed.get("b")).toEqual({ id: "b", title: "B" })
+    expect(confirmed.size).toBe(3)
   })
 })
 

@@ -429,7 +429,7 @@ function pathNote(index: number) {
   display: block;
   padding: 0 0.25rem 0.25rem;
   color: var(--ui-text-dimmed);
-  font-size: 0.6rem;
+  font-size: 0.75rem;
   font-weight: 600;
   line-height: 1rem;
 }

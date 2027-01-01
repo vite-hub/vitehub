@@ -27,11 +27,11 @@ ${themeTokens}
 
 .cursor { position: fixed; transform: translate(-2px, -2px); }
 .cursor svg { display: block; filter: drop-shadow(0 1px 1px rgb(0 0 0 / .25)); }
-.cursor span { display: inline-block; margin: 2px 0 0 12px; padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 600; color: #18181b; white-space: nowrap; box-shadow: 0 1px 3px rgb(0 0 0 / .2); }
+.cursor span { display: inline-block; margin: 2px 0 0 12px; padding: 2px 8px; border-radius: 999px; font-size: 12px; font-weight: 600; color: #18181b; white-space: nowrap; box-shadow: 0 1px 3px rgb(0 0 0 / .2); }
 
 .outline { position: fixed; border: 2px solid var(--vh-comment-mark); border-radius: 4px; }
 .outline[data-kind="draft"] { border-style: dashed; border-color: #f59e0b; }
-.tag { position: fixed; transform: translateY(-100%); padding: 2px 6px; border-radius: 4px 4px 0 0; background: #f59e0b; color: #18181b; font-size: 11px; font-weight: 600; }
+.tag { position: fixed; transform: translateY(-100%); padding: 2px 6px; border-radius: 4px 4px 0 0; background: #f59e0b; color: #18181b; font-size: 12px; font-weight: 600; }
 .outline[data-kind="hover"] + .tag { background: var(--vh-comment-mark); color: #fff; }
 
 .card { position: fixed; left: 50%; bottom: 68px; translate: -50% 0; z-index: 2147483001; width: min(320px, calc(100vw - 32px)); display: grid; gap: 8px; padding: 12px; background: var(--vh-bg); color: var(--vh-text); border: 1px solid var(--vh-border); border-radius: calc(var(--vh-radius) * 1.5); box-shadow: 0 8px 24px rgb(0 0 0 / .16); font-size: 13px; }
@@ -55,7 +55,7 @@ ${themeTokens}
 [data-kind="text"] > [data-slot="comment-pin"] { transform-origin: 0 50%; }
 [data-slot="comment-pin"] [data-slot="avatar-stack"] { --vh-avatar-size: var(--vh-comment-pin-size); display: block; }
 [data-slot="comment-pin"] [data-slot="avatar-stack-item"] {
-  border-radius: inherit; box-shadow: none; background: none; color: inherit; font: 600 11px/var(--vh-comment-pin-size) "Geist Variable", "Geist", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; letter-spacing: .02em;
+  border-radius: inherit; box-shadow: none; background: none; color: inherit; font: 600 12px/var(--vh-comment-pin-size) "Geist Variable", "Geist", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; letter-spacing: .02em;
 }
 [data-slot="comment-pin-number"] { display: none; }
 [data-slot="comment-pin"][data-draft="true"] { outline: none; }
@@ -105,7 +105,7 @@ export const pillBarStyles = `
 .toolbar { display: flex; flex-direction: var(--vitehub-pill-flow, row); align-items: inherit; gap: 2px; font-variant-numeric: tabular-nums; }
 .toolbar svg { flex: none; }
 .sep { width: 4px; height: 4px; flex: none; }
-.count { min-width: 16px; padding: 0 4px; border-radius: 4px; background: var(--vitehub-pill-hover); font-size: 10px; line-height: 17px; text-align: center; }
+.count { min-width: 16px; padding: 0 4px; border-radius: 4px; background: var(--vitehub-pill-hover); font-size: 12px; line-height: 17px; text-align: center; }
 .swatches { display: flex; gap: 2px; }
 .swatch, .icon, .eye { width: 28px; padding: 0; justify-content: center; }
 .eye { background: var(--vitehub-pill-on); color: var(--vitehub-pill-on-text); }

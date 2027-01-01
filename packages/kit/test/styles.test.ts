@@ -7,6 +7,13 @@ function scoped(css: string): string {
   return out.slice(out.indexOf("*/") + 2, out.lastIndexOf("/* The scope root takes")).trim();
 }
 
+describe("inlineWebCss", () => {
+  it("draws the UI SDK icons with a 1.5px stroke", () => {
+    const icon = (stroke: string) => `:root { --ui-icon-x: url("data:image/svg+xml,%3Csvg stroke='black' stroke-width='${stroke}'/%3E"); }`;
+    expect(inlineWebCss('@import "@ui-sdk/core/web.css";', icon("2"))).toContain(icon("1.5"));
+  });
+});
+
 describe("scopeStyles", () => {
   it("puts a part and a plain element inside the scope root, with no added specificity", () => {
     expect(scoped('[data-slot="button"] { color: red; }\n:is(a, summary):focus-visible { outline: 0; }')).toBe(

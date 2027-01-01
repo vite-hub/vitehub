@@ -24,45 +24,49 @@ const dayLabel = (day: string) =>
         ><span class="flex items-center gap-1.5"><span class="size-2 bg-(--ui-text-dimmed)" />Sign-ups</span>
       </div>
     </template>
-    <svg
-      viewBox="0 0 640 180"
-      class="h-40 w-full"
-      preserveAspectRatio="none"
-      role="img"
-      aria-label="Daily sign-ins and sign-ups. Exact counts follow in the data table."
-    >
-      <line
-        v-for="fraction in [0, 0.5, 1]"
-        :key="fraction"
-        x1="32"
-        x2="640"
-        :y1="160 - fraction * 150"
-        :y2="160 - fraction * 150"
-        stroke="var(--border)"
-        stroke-dasharray="3 4"
-      />
-      <text x="0" y="15" font-size="10" fill="var(--muted-foreground)">{{ maximum }}</text>
-      <text x="0" y="160" font-size="10" fill="var(--muted-foreground)">0</text>
-      <g v-for="(day, index) in days" :key="day.day">
-        <title>
-          {{ dayLabel(day.day) }}: {{ day.signIns }} sign-ins, {{ day.signUps }} sign-ups
-        </title>
-        <rect
-          :x="34 + index * 20"
-          :y="160 - (day.signIns / maximum) * 150"
-          width="7"
-          :height="(day.signIns / maximum) * 150"
-          fill="var(--primary)"
+    <div class="flex h-40 gap-2">
+      <div class="flex flex-col justify-between pt-px pb-2.5 text-xs/4 text-muted tabular-nums" aria-hidden="true">
+        <span>{{ maximum }}</span>
+        <span>0</span>
+      </div>
+      <svg
+        viewBox="32 0 608 180"
+        class="h-full w-0 flex-1"
+        preserveAspectRatio="none"
+        role="img"
+        aria-label="Daily sign-ins and sign-ups. Exact counts follow in the data table."
+      >
+        <line
+          v-for="fraction in [0, 0.5, 1]"
+          :key="fraction"
+          x1="32"
+          x2="640"
+          :y1="160 - fraction * 150"
+          :y2="160 - fraction * 150"
+          stroke="var(--border)"
+          stroke-dasharray="3 4"
         />
-        <rect
-          :x="42 + index * 20"
-          :y="160 - (day.signUps / maximum) * 150"
-          width="7"
-          :height="(day.signUps / maximum) * 150"
-          fill="var(--ui-text-dimmed)"
-        />
-      </g>
-    </svg>
+        <g v-for="(day, index) in days" :key="day.day">
+          <title>
+            {{ dayLabel(day.day) }}: {{ day.signIns }} sign-ins, {{ day.signUps }} sign-ups
+          </title>
+          <rect
+            :x="34 + index * 20"
+            :y="160 - (day.signIns / maximum) * 150"
+            width="7"
+            :height="(day.signIns / maximum) * 150"
+            fill="var(--primary)"
+          />
+          <rect
+            :x="42 + index * 20"
+            :y="160 - (day.signUps / maximum) * 150"
+            width="7"
+            :height="(day.signUps / maximum) * 150"
+            fill="var(--ui-text-dimmed)"
+          />
+        </g>
+      </svg>
+    </div>
     <div v-if="days.length" class="flex justify-between text-xs text-muted">
       <span>{{ dayLabel(days[0]!.day) }}</span
       ><span>{{ dayLabel(days.at(-1)!.day) }}</span>

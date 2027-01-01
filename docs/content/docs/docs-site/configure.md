@@ -348,10 +348,7 @@ The docs sidebar starts with the brand and search. At its foot, `github` adds a 
 
 ## Design
 
-The design follows the comark-ui site: Geist, neutral grays, hairline rings, small radii, a faint page grain, and GitHub code colors. The docs sidebar holds the brand, search, and a rail of sections or groups next to the page list. Links sit at its foot. Text, code, and focus rings pass WCAG AA in light and dark mode. Change it in two places:
-
-- `app.config.ts`: Nuxt UI `ui` keys. Your values beat the design, and the design beats the Nuxt UI defaults, even when `@nuxt/ui` comes first in `modules`.
-- CSS variables in your app stylesheet:
+The design follows the comark-ui site: Geist, neutral grays, hairline rings, small radii, a faint page grain, and GitHub code colors. The docs sidebar holds the brand, search, and a rail of sections or groups next to the page list. Links sit at its foot. Text, code, and focus rings pass WCAG AA in light and dark mode. Change it with CSS variables in your app stylesheet:
 
 ```css [app/assets/main.css]
 :root {
@@ -362,7 +359,7 @@ The design follows the comark-ui site: Geist, neutral grays, hairline rings, sma
 }
 ```
 
-`--vh-panel-width` sets the page sidebar width, `--vh-grain: none` turns off the grain, and the Nuxt UI `--ui-*` variables set colors.
+`--vh-panel-width` sets the page sidebar width, `--vh-grain: none` turns off the grain, and the `--ui-*` variables set colors.
 
 In an app with its own `app.vue`, the design applies to the docs pages only, and the app's `app.config.ts` stays as written. The docs pages then use the app's Nuxt UI colors. To set a variable on the docs pages only, use the `:root.vh-docs` selector. See [Add docs to a Nuxt app](/docs/docs-site/nuxt-app#what-the-module-changes-in-your-app).
 
@@ -389,12 +386,14 @@ The shell is a set of Nuxt components. Add a component with the same name to you
 
 ```vue [app/components/DocsPageHeaderLinks.vue]
 <script setup lang="ts">
+import { Button } from "vite-hub/ui"
+
 const found = useDocsPage()
 const { github } = useDocsConfig()
 </script>
 
 <template>
-  <UButton
+  <Button
     v-if="found && github"
     :to="`${github.url}/blob/${github.branch}/${github.dir}/${found.page.file}`"
     label="Edit on GitHub"

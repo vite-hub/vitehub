@@ -133,7 +133,7 @@
   .vh-typeset {
     --vh-typeset-flow: 0.85em;
     --vh-typeset-leading: 1.65;
-    font-size: 0.9375rem;
+    font-size: 0.875rem;
     line-height: var(--vh-typeset-leading);
     min-width: 0;
     overflow-wrap: anywhere;

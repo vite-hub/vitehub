@@ -14,14 +14,16 @@ export function iconShapes(name: string, body: string): Array<[string, Record<st
   const found: Array<[string, Record<string, string>]> = [];
   for (const [, tag, attributes] of content.matchAll(elementPattern)) {
     if (tag === "g" || tag === "svg") throw new TypeError(`The Lucide icon "${name}" nests elements, which the icon of the parts does not draw.`);
-    found.push([tag!, { ...shared, ...attributesOf(attributes!) }]);
+    const own = { ...shared, ...attributesOf(attributes!) };
+    if (own["stroke-width"] === "2") own["stroke-width"] = lucideStroke["stroke-width"]!;
+    found.push([tag!, own]);
   }
   if (!found.length || content.replaceAll(elementPattern, "").trim()) throw new TypeError(`The Lucide icon "${name}" has a body that the icon of the parts cannot draw: ${body}`);
   return found;
 }
 
-/** The stroke of every Lucide icon. An icon drawn from shapes without it sets it on its `<svg>`. */
-export const lucideStroke: Readonly<Record<string, string>> = { fill: "none", stroke: "currentColor", "stroke-linecap": "round", "stroke-linejoin": "round", "stroke-width": "2" };
+/** The stroke of every Lucide icon, thinner than the 2px of the Lucide set. An icon drawn from shapes without it sets it on its `<svg>`. */
+export const lucideStroke: Readonly<Record<string, string>> = { fill: "none", stroke: "currentColor", "stroke-linecap": "round", "stroke-linejoin": "round", "stroke-width": "1.5" };
 
 /** The MingCute icons among the default icons of the parts, as filled paths. Every build of the parts draws them itself. */
 export const filledIcons: ReadonlyMap<string, string> = new Map([

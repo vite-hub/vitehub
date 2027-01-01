@@ -213,11 +213,11 @@ function gone(id: string): void {
   emit("close");
 }
 
-async function reply(body: string, mentions: string[]): Promise<void> {
-  if (thread.value) await update(await comments.reply(thread.value.id, body, mentions));
+async function reply(body: string, mentions: string[], _files: File[], mentionNames?: Record<string, string>): Promise<void> {
+  if (thread.value) await update(await comments.reply(thread.value.id, body, mentions, undefined, undefined, mentionNames));
 }
-async function edit(messageId: string, body: string, mentions: string[]): Promise<void> {
-  if (thread.value) await update(await comments.edit(thread.value.id, messageId, body, mentions));
+async function edit(messageId: string, body: string, mentions: string[], mentionNames?: Record<string, string>): Promise<void> {
+  if (thread.value) await update(await comments.edit(thread.value.id, messageId, body, mentions, mentionNames));
 }
 async function remove(messageId: string): Promise<void> {
   const id = thread.value?.id;
@@ -294,12 +294,5 @@ async function reopen(): Promise<void> {
 .console-comment-thread :deep([data-slot="comment-thread-messages"]) {
   flex: 1;
   max-height: none;
-}
-
-/* The reply box sits at the bottom of the panel, so its mention menu opens upward. */
-.console-comment-thread :deep([data-slot="comment-composer-mentions"]) {
-  bottom: 100%;
-  margin: 0 0 0.25rem;
-  top: auto;
 }
 </style>

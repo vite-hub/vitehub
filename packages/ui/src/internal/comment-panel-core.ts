@@ -85,7 +85,7 @@ export interface CommentPanelSendHost {
   setBusy: (busy: boolean) => void;
   setFailure: (failure: string | undefined) => void;
   attachments: Pick<CommentAttachments, "prepare" | "queued">;
-  create: (input: { body: string; mentions: string[]; files: File[]; attachments?: string[] }) => Promise<unknown>;
+  create: (input: { body: string; mentions: string[]; mentionNames?: Record<string, string>; files: File[]; attachments?: string[] }) => Promise<unknown>;
 }
 
 const emptyDraft = (): CommentPanelDraft => ({ body: "", files: [], mentions: [] });
@@ -112,7 +112,7 @@ export function createCommentPanelSend(host: CommentPanelSendHost) {
       if (queuedFiles) {
         host.setDraft(emptyDraft());
         try {
-          await host.create({ files: queuedFiles, body: submit.body, mentions: submit.mentions });
+          await host.create({ files: queuedFiles, body: submit.body, mentions: submit.mentions, ...(submit.mentionNames ? { mentionNames: submit.mentionNames } : {}) });
         } catch (cause) {
           if (run !== sending) return;
           host.setFailure(reason(cause));
@@ -125,7 +125,7 @@ export function createCommentPanelSend(host: CommentPanelSendHost) {
       try {
         const attached = await host.attachments.prepare(submit.files);
         if (run !== sending) return;
-        await host.create({ ...attached, body: submit.body, mentions: submit.mentions });
+        await host.create({ ...attached, body: submit.body, mentions: submit.mentions, ...(submit.mentionNames ? { mentionNames: submit.mentionNames } : {}) });
         const now = host.draft();
         if (run === sending && now.body === submitted.body && now.files === submitted.files && now.mentions === submitted.mentions) host.setDraft(emptyDraft());
       } catch (cause) {

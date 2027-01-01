@@ -91,7 +91,7 @@
   color: var(--vh-comment-pin-text);
   cursor: pointer;
   display: grid;
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 600;
   height: var(--vh-comment-pin-size);
   letter-spacing: 0.02em;

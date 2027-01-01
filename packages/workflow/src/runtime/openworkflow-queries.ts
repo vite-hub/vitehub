@@ -1,13 +1,13 @@
 /**
  * Direct SQL queries against OpenWorkflow's SQLite (`db`) and Postgres (`pg`) connections for operations where
  * OpenWorkflow's backend API would scan, paginate, or issue one transaction per run:
- * - Sargable `UNION ALL` lookups for `findRunId` and `findRuns`, with a lazy partial index on
+ * - Sargable `UNION ALL` lookups for `findRunId`, `findRuns`, and `loadRun`, with a lazy partial index on
  *   `("namespace_id", "idempotency_key") WHERE "idempotency_key" IS NOT NULL`.
- * - Single-query projected replay metadata (`workflow_runs.idempotency_key` + failed-step attempt metadata).
+ * - Single-query projected reads for replay metadata (`loadReplayMetadata`) and run steps (`loadRunSteps`).
  * - Batched SQLite and Postgres transactional inserts for `startBatch()`, reusing existing runs for duplicate custom IDs.
  *
  * Callers pass `missingConnection` so connection-absence errors stay on the existing invariant path in
- * `openworkflow.ts`. Replay metadata and batch inserts return `undefined` when a test double lacks the raw handle.
+ * `openworkflow.ts`. Projected reads and batch inserts return `undefined` when a test double lacks the raw handle.
  */
 import { randomUUID } from "node:crypto"
 
@@ -23,6 +23,22 @@ export interface OpenWorkflowReplayAttempt {
 export interface OpenWorkflowReplayMetadata {
   attempts: OpenWorkflowReplayAttempt[]
   idempotencyKey: string | null
+}
+
+export type OpenWorkflowProjectedStepContext =
+  | { kind: "sleep", resumeAt: string }
+  | { kind: "signal-wait" | "workflow" }
+  | null
+
+export interface OpenWorkflowProjectedStepAttempt {
+  context: OpenWorkflowProjectedStepContext
+  error: unknown
+  finishedAt: Date | null
+  id: string
+  output: unknown
+  startedAt: Date | null
+  status: string
+  stepName: string
 }
 
 export interface StoredRunIdentity {
@@ -161,6 +177,48 @@ function readPostgresBatchRow(row: unknown): OpenWorkflowBatchRow | undefined {
   }
 }
 
+function readStepAttemptContext(value: unknown): OpenWorkflowProjectedStepContext {
+  if (!isRecord(value) || typeof value.kind !== "string") return null
+  if (value.kind === "sleep" && typeof value.resumeAt === "string") {
+    return { kind: "sleep", resumeAt: value.resumeAt }
+  }
+  if (value.kind === "signal-wait" || value.kind === "workflow") {
+    return { kind: value.kind }
+  }
+  return null
+}
+
+function readSqliteProjectedStepAttempt(row: unknown): OpenWorkflowProjectedStepAttempt | undefined {
+  if (!isRecord(row)) return undefined
+  if (typeof row.id !== "string" || typeof row.stepName !== "string" || typeof row.status !== "string") return undefined
+  return {
+    context: readStepAttemptContext(parseSqliteJson(row.context)),
+    error: parseSqliteJson(row.error),
+    finishedAt: toOptionalDate(row.finishedAt),
+    id: row.id,
+    output: parseSqliteJson(row.output),
+    startedAt: toOptionalDate(row.startedAt),
+    status: row.status,
+    stepName: row.stepName,
+  }
+}
+
+function readPostgresProjectedStepAttempt(row: unknown): OpenWorkflowProjectedStepAttempt | undefined {
+  if (!isRecord(row)) return undefined
+  const stepName = typeof row.stepName === "string" ? row.stepName : typeof row.step_name === "string" ? row.step_name : undefined
+  if (typeof row.id !== "string" || stepName === undefined || typeof row.status !== "string") return undefined
+  return {
+    context: readStepAttemptContext(row.context),
+    error: row.error ?? null,
+    finishedAt: toOptionalDate(row.finishedAt ?? row.finished_at),
+    id: row.id,
+    output: row.output ?? null,
+    startedAt: toOptionalDate(row.startedAt ?? row.started_at),
+    status: row.status,
+    stepName,
+  }
+}
+
 const idempotencyKeyIndexName = "vitehub_workflow_runs_ns_idempotency_key_idx"
 const sqliteParamChunkSize = 200
 
@@ -170,6 +228,8 @@ export interface OpenWorkflowQueries {
   insertPostgresBatch: (name: string, items: readonly OpenWorkflowBatchInsertItem[]) => Promise<{ created: boolean, rows: OpenWorkflowBatchRow[] } | undefined>
   insertSqliteBatch: (name: string, items: readonly OpenWorkflowBatchInsertItem[]) => { created: boolean, rows: OpenWorkflowBatchRow[] } | undefined
   loadReplayMetadata: (runId: string) => Promise<OpenWorkflowReplayMetadata | undefined>
+  loadRun: (name: string, id: string, lookup: "key-or-id" | "provider-id") => Promise<OpenWorkflowBatchRow | null | undefined>
+  loadRunSteps: (runId: string) => Promise<OpenWorkflowProjectedStepAttempt[] | undefined>
   retireRunKey: (name: string, runId: string, key: string) => Promise<void>
 }
 
@@ -562,6 +622,91 @@ export function createOpenWorkflowQueries(
         }
       }
       return { attempts, idempotencyKey }
+    },
+
+    async loadRun(name, id, lookup) {
+      if (options.backend === "sqlite" && isSqliteHandle(connection) && typeof connection.exec === "function") {
+        const row = lookup === "provider-id"
+          ? connection.prepare(`SELECT "id", "namespace_id", "workflow_name", "version", "status", "idempotency_key", "output", "error", "worker_id", "started_at", "finished_at", "created_at"
+              FROM "workflow_runs"
+              WHERE "namespace_id" = ? AND "id" = ? AND "workflow_name" = ?
+              LIMIT 1`)
+              .get(options.namespaceId, id, name)
+          : connection.prepare(`SELECT "id", "namespace_id", "workflow_name", "version", "status", "idempotency_key", "output", "error", "worker_id", "started_at", "finished_at", "created_at"
+              FROM (
+                SELECT "id", "namespace_id", "workflow_name", "version", "status", "idempotency_key", "output", "error", "worker_id", "started_at", "finished_at", "created_at", 0 AS "priority"
+                  FROM "workflow_runs"
+                  WHERE "namespace_id" = ? AND "workflow_name" = ? AND "idempotency_key" = ?
+                UNION ALL
+                SELECT "id", "namespace_id", "workflow_name", "version", "status", "idempotency_key", "output", "error", "worker_id", "started_at", "finished_at", "created_at", 1 AS "priority"
+                  FROM "workflow_runs"
+                  WHERE "namespace_id" = ? AND "id" = ? AND "workflow_name" = ?
+              )
+              ORDER BY "priority" ASC, "created_at" ASC, "id" ASC
+              LIMIT 1`)
+              .get(options.namespaceId, name, id, options.namespaceId, id, name)
+        return row ? (readSqliteBatchRow(row) ?? null) : null
+      }
+      if (options.backend === "postgres" && isPostgresHandle(connection) && typeof connection.begin === "function") {
+        const [row] = lookup === "provider-id"
+          ? await connection`SELECT "id", "namespace_id" AS "namespaceId", "workflow_name" AS "workflowName", "version", "status",
+              "idempotency_key" AS "idempotencyKey", "output", "error", "worker_id" AS "workerId",
+              "started_at" AS "startedAt", "finished_at" AS "finishedAt", "created_at" AS "createdAt"
+            FROM ${connection(options.schema)}.${connection("workflow_runs")}
+            WHERE "namespace_id" = ${options.namespaceId} AND "id" = ${id} AND "workflow_name" = ${name}
+            LIMIT 1`
+          : await connection`SELECT "id", "namespaceId", "workflowName", "version", "status",
+              "idempotencyKey", "output", "error", "workerId", "startedAt", "finishedAt", "createdAt"
+            FROM (
+              SELECT "id", "namespace_id" AS "namespaceId", "workflow_name" AS "workflowName", "version", "status",
+                "idempotency_key" AS "idempotencyKey", "output", "error", "worker_id" AS "workerId",
+                "started_at" AS "startedAt", "finished_at" AS "finishedAt", "created_at" AS "createdAt", 0 AS "priority"
+              FROM ${connection(options.schema)}.${connection("workflow_runs")}
+              WHERE "namespace_id" = ${options.namespaceId} AND "workflow_name" = ${name} AND "idempotency_key" = ${id}
+              UNION ALL
+              SELECT "id", "namespace_id" AS "namespaceId", "workflow_name" AS "workflowName", "version", "status",
+                "idempotency_key" AS "idempotencyKey", "output", "error", "worker_id" AS "workerId",
+                "started_at" AS "startedAt", "finished_at" AS "finishedAt", "created_at" AS "createdAt", 1 AS "priority"
+              FROM ${connection(options.schema)}.${connection("workflow_runs")}
+              WHERE "namespace_id" = ${options.namespaceId} AND "id" = ${id} AND "workflow_name" = ${name}
+            ) AS "matches"
+            ORDER BY "priority" ASC, "createdAt" ASC, "id" ASC
+            LIMIT 1`
+        return row ? (readPostgresBatchRow(row) ?? null) : null
+      }
+      return undefined
+    },
+
+    async loadRunSteps(runId) {
+      if (options.backend === "sqlite" && isSqliteHandle(connection)) {
+        const stmt = connection.prepare(`SELECT "id", "step_name" AS "stepName", "status", "started_at" AS "startedAt", "finished_at" AS "finishedAt", "error", "context",
+          CASE WHEN "output" LIKE '%"~vitehubNonRetryableError"%' OR "output" LIKE '%"~vitehubStepError"%' THEN "output" ELSE NULL END AS "output"
+          FROM "step_attempts"
+          WHERE "namespace_id" = ? AND "workflow_run_id" = ? AND "step_name" NOT GLOB '~vitehubInbox:*'
+          ORDER BY "created_at" ASC, "step_index" ASC, "id" ASC`)
+        if (typeof stmt.all !== "function") return undefined
+        const rows = stmt.all(options.namespaceId, runId)
+        const attempts: OpenWorkflowProjectedStepAttempt[] = []
+        for (const row of rows) {
+          const parsed = readSqliteProjectedStepAttempt(row)
+          if (parsed) attempts.push(parsed)
+        }
+        return attempts
+      }
+      if (options.backend === "postgres" && isPostgresHandle(connection) && typeof connection.begin === "function") {
+        const rows = await connection`SELECT "id", "step_name" AS "stepName", "status", "started_at" AS "startedAt", "finished_at" AS "finishedAt", "error", "context",
+          CASE WHEN jsonb_typeof("output") = 'object' AND ("output" ? '~vitehubNonRetryableError' OR "output" ? '~vitehubStepError') THEN "output" ELSE NULL END AS "output"
+          FROM ${connection(options.schema)}.${connection("step_attempts")}
+          WHERE "namespace_id" = ${options.namespaceId} AND "workflow_run_id" = ${runId} AND "step_name" NOT LIKE '~vitehubInbox:%'
+          ORDER BY "created_at" ASC, "step_index" ASC NULLS FIRST, "id" ASC`
+        const attempts: OpenWorkflowProjectedStepAttempt[] = []
+        for (const row of rows) {
+          const parsed = readPostgresProjectedStepAttempt(row)
+          if (parsed) attempts.push(parsed)
+        }
+        return attempts
+      }
+      return undefined
     },
 
     async retireRunKey(name, runId, key) {

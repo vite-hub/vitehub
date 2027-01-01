@@ -238,7 +238,7 @@ The `/api/projects` routes and the forward need a session or an API key. They ac
 | `GET /device` | The page where a person approves `vitehub login`. It needs no session to open. |
 | `/api/auth/**` | Better Auth: sign-in, passkeys, and teams (`/api/auth/organization/*`). |
 
-Other paths answer with the Console page, built by `pnpm --filter vite-hub build:console-account`. Build it before the app.
+Another path with a dot, such as `/favicon.ico`, answers `404`, except below `/agents/`, `/content/`, `/databases/`, and `/invite/`. Other paths answer with the Console page, built by `pnpm --filter vite-hub build:console-account`. Build it before the app.
 
 ## Deploy
 

@@ -59,6 +59,24 @@ describe("consolePageServes", () => {
     for (const path of ["/api", "/api/account", "/p/abc", "/assets/x.js", "/fonts/geist/geist-latin-wght-normal.woff2", "/mcp", "/page", "/.well-known/oauth-authorization-server"]) expect(consolePageServes(path), path).toBe(false)
   })
 
+  it("does not serve HTML for a file that does not exist", () => {
+    for (const path of ["/no-such-file.png", "/favicon.ico", "/robots.txt", "/sitemap.xml", "/backup.zip", "/wp-login.php", "/old/chunk-1a2b.JS", "/README.md", "/backup.rar", "/.env.local", "/.git/config", "/favicon.ico/", "/favicon%2Eico", "/%2egit/config"]) expect(consolePageServes(path), path).toBe(false)
+  })
+
+  it("serves the page at paths whose names hold a dot", () => {
+    for (const path of [
+      "/content/posts/release-1.0",
+      "/Content/posts/release-1.0",
+      "/content/packages/vue.js",
+      "/content/posts/2026/logo.png",
+      "/databases/analytics.db",
+      "/databases/default/main.users",
+      "/agents/support/invocations/1700000000.123",
+      "/agents/support/invocations/report.json",
+      "/invite/gh.octocat.3f0c1a52-6d1e-4b7e-9a55-0d8c2f4b7e11",
+    ]) expect(consolePageServes(path), path).toBe(true)
+  })
+
   it("does not serve HTML for retired skill assets", () => {
     for (const path of ["/.well-known/skills/index.json", "/skills/latest/.well-known/skills/index.json", "/skills/1.2.3/.well-known/skills/vitehub/SKILL.md"]) expect(consolePageServes(path), path).toBe(false)
   })
