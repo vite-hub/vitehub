@@ -1,3 +1,4 @@
+import { waitForMaterialization } from "./wait.ts"
 import type { AsyncLocalStorage } from "node:async_hooks"
 
 import { isWorkspaceConflict, workspaceError, workspaceSourceReadOnlyError } from "../core/errors.ts"
@@ -189,27 +190,6 @@ export async function invalidateWorkspaceSourceMaterialization(definition: Works
     if (operation) pending.add(operation.tail)
   }
   await Promise.all(pending)
-}
-
-async function waitForMaterialization<T>(pending: Promise<T>, signal?: AbortSignal): Promise<T> {
-  if (!signal) return await pending
-  if (signal.aborted) {
-    pending.catch(() => {})
-    throw signal.reason
-  }
-  let removeAbortListener = () => {}
-  const aborted = new Promise<never>((_resolve, reject) => {
-    const onAbort = () => reject(signal.reason)
-    signal.addEventListener("abort", onAbort, { once: true })
-    removeAbortListener = () => signal.removeEventListener("abort", onAbort)
-    if (signal.aborted) onAbort()
-  })
-  try {
-    return await Promise.race([pending, aborted])
-  }
-  finally {
-    removeAbortListener()
-  }
 }
 
 export function createWorkspaceSourceView(definition: WorkspaceDefinition, store: WorkspaceStore, options: { reuseStartupSnapshots?: boolean, partition?: string } = {}): WorkspaceSourceView {

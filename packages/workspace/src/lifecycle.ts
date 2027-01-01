@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto"
+import { mapWithLimit } from "@vite-hub/internal/concurrency"
 import { useWorkspaceAssets } from "./asset-registry.ts"
 import { getViteHubErrorShape } from "@vite-hub/runtime"
 import { files as filesLoader } from "./loaders/files.ts"
@@ -334,7 +335,11 @@ async function syncWorkspaceDefinitionInternal(definition: WorkspaceDefinition, 
   const buildSources = sources
     .filter(source => source.materialize === "build")
   const startupSources = sources.filter(source => source.materialize === "startup")
-  await reconcileRemovedStartupSources(definition.name, store, startupSources, undefined, materializationStore)
+  await reconcileRemovedStartupSources(definition.name, store, startupSources, trackOperation && {
+    isCurrent: () => !abortSignal?.aborted,
+    mutate: operation => operation(),
+    checkpoint: operation => trackOperation(operation()),
+  }, materializationStore, abortSignal)
   abortSignal?.throwIfAborted()
   const hasBuildSourceState = await reconcileBuildSourceMounts(definition, store, materializationStore, buildSources, startupSources, abortSignal, trackOperation)
   abortSignal?.throwIfAborted()
@@ -473,6 +478,8 @@ async function reconcileBuildSourceMounts(definition: WorkspaceDefinition, store
   return hasBuildSourceState
 }
 
+const buildAssetReadConcurrency = 16
+
 async function syncRuntimeBuildAssets(definition: WorkspaceDefinition, store: WorkspaceStore, currentSources: ResolvedWorkspaceSource[], abortSignal?: AbortSignal): Promise<Set<string> | undefined> {
   abortSignal?.throwIfAborted()
   if (!currentSources.length) return undefined
@@ -499,19 +506,26 @@ async function syncRuntimeBuildAssets(definition: WorkspaceDefinition, store: Wo
       bundledBuildSources.add(source.key)
     }
   }
-  for (const entry of files) {
+  for (let offset = 0; offset < files.length; offset += buildAssetReadConcurrency) {
     abortSignal?.throwIfAborted()
-    const sourceKey = typeof entry.metadata?.source === "string"
-      ? entry.metadata.source
-      : bundledSourceByPath.get(entry.path) || findBuildSourceForPath(entry.path, currentSources)?.key
-    const content = await readStoredFile(assets, entry.path)
-    abortSignal?.throwIfAborted()
-    await store.writeFile(entry.path, {
-      path: entry.path,
-      content,
-      mediaType: entry.mediaType,
-      metadata: sourceKey ? { ...entry.metadata, source: sourceKey, workspaceSourceOwner: definition.name } : entry.metadata,
+    const chunk = files.slice(offset, offset + buildAssetReadConcurrency)
+    const loaded = await mapWithLimit(chunk, buildAssetReadConcurrency, async (entry) => {
+      abortSignal?.throwIfAborted()
+      const sourceKey = typeof entry.metadata?.source === "string"
+        ? entry.metadata.source
+        : bundledSourceByPath.get(entry.path) || findBuildSourceForPath(entry.path, currentSources)?.key
+      const content = await readStoredFile(assets, entry.path)
+      return { content, entry, sourceKey }
     })
+    for (const { content, entry, sourceKey } of loaded) {
+      abortSignal?.throwIfAborted()
+      await store.writeFile(entry.path, {
+        path: entry.path,
+        content,
+        mediaType: entry.mediaType,
+        metadata: sourceKey ? { ...entry.metadata, source: sourceKey, workspaceSourceOwner: definition.name } : entry.metadata,
+      })
+    }
   }
   return bundledBuildSources
 }
@@ -530,8 +544,9 @@ async function hasCompleteBundledBuildSource(
     const paths = bundledFiles
       ?.filter(file => file.metadata?.source === source.key)
       .map(file => file.path) ?? []
+    const pathSet = new Set(paths)
     const sourcePaths = await tryListBuildSourcePaths(definition, store, source, abortSignal)
-    if (sourcePaths && !sourcePaths.every(path => paths.includes(path))) return false
+    if (sourcePaths && !sourcePaths.every(path => pathSet.has(path))) return false
     for (const path of paths) bundledSourceByPath?.set(path, source.key)
     return paths.length > 0
   }

@@ -12,7 +12,7 @@ export function glob<const TOptions extends GlobSourceOptions>(options: ExactOpt
     ...options,
     keyCache: options.keyCache ?? !isLazySource(options),
   })
-  return withWorkspaceRuntimeOptions(fileSource, options)
+  return withWorkspaceRuntimeOptions({ ...fileSource, independentReads: true }, options)
 }
 
 function isLazySource(options: GlobSourceOptions) {

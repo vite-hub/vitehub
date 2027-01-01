@@ -1,4 +1,4 @@
-import { minimatch } from "minimatch"
+import { Minimatch } from "minimatch"
 import { lookup } from "mrmime"
 
 import { workspaceError } from "./errors.ts"
@@ -28,9 +28,15 @@ export interface WorkspaceWritePolicy {
   error(input: WorkspaceWriteInput, error: unknown): Promise<void>
 }
 
+interface CompiledWorkspaceRule extends ResolvedWorkspaceRule {
+  globstarDirectory: string | undefined
+  matcher: Minimatch
+  specificity: number
+}
+
 interface NormalizedWorkspacePolicy {
   hooks: WorkspaceHooks
-  rules: Array<ResolvedWorkspaceRule & { specificity: number }>
+  rules: CompiledWorkspaceRule[]
 }
 
 type CascadingRuleKey = typeof cascadingRuleKeys[number]
@@ -87,6 +93,8 @@ function normalizeRules(rules: WorkspaceRules): NormalizedWorkspacePolicy["rules
     const normalizedPattern = normalizeWorkspacePath(pattern)
     return {
       ...rule,
+      globstarDirectory: normalizedPattern.endsWith("/**") ? normalizedPattern.slice(0, -3) : undefined,
+      matcher: new Minimatch(normalizedPattern, { dot: true }),
       maxBytes: normalizeMaxBytes(rule.maxBytes),
       pattern: normalizedPattern,
       specificity: normalizedPattern.replace(/\*/g, "").length,
@@ -118,11 +126,10 @@ function matchRule(policy: NormalizedWorkspacePolicy, path: string): MatchedWork
   const normalized = normalizeWorkspacePath(path)
   let matched: MatchedWorkspaceRule | undefined
   for (const rule of policy.rules) {
-    const globstarDirectory = rule.pattern.endsWith("/**") ? rule.pattern.slice(0, -3) : undefined
-    if (!minimatch(normalized, rule.pattern, { dot: true }) && normalized !== globstarDirectory) continue
+    if (!rule.matcher.match(normalized) && normalized !== rule.globstarDirectory) continue
     matched ??= { origins: {}, rule: { pattern: rule.pattern, validate: [] } }
     matched.rule.pattern = rule.pattern
-    matched.rule.validate = [...matched.rule.validate, ...rule.validate]
+    if (rule.validate.length) matched.rule.validate.push(...rule.validate)
     for (const key of cascadingRuleKeys) {
       if (rule[key] === undefined) continue
       matched.origins[key] = rule.pattern

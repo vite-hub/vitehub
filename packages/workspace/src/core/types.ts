@@ -761,6 +761,8 @@ export type WorkspaceSourceRequestExecutor = (
 ) => MaybePromise<WorkspaceSourceRequestExecutionResult>
 
 export interface WorkspaceSource {
+  /** The files loader can read items concurrently before it writes earlier items. */
+  independentReads?: boolean
   /** `false` keeps the Skills in this Source out of a Provider Agent's skill roots. */
   skills?: false
   /** Stable provider name used for inspection and diagnostics. */

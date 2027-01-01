@@ -1,3 +1,4 @@
+import { waitForMaterialization } from "./wait.ts"
 import { normalizeWorkspacePath, sha256 } from "../core/path.ts"
 import { workspaceStoreIdentity } from "../storage/identity.ts"
 import { workspaceErrorDiagnostics } from "../error-diagnostics.ts"
@@ -72,32 +73,40 @@ export async function recordWorkspaceFileOwner(store: WorkspaceStore, path: stri
   }
 }
 
-export async function readWorkspaceFileOwner(store: WorkspaceStore, path: string, retireInvalidRemoval = false): Promise<WorkspaceFileOwner | undefined> {
+export async function readWorkspaceFileOwner(store: WorkspaceStore, path: string, retireInvalidRemoval = false, signal?: AbortSignal): Promise<WorkspaceFileOwner | undefined> {
+  signal?.throwIfAborted()
   const volatile = volatileOwners.get(workspaceStoreIdentity(store))?.get(fileOwnerMetaKey(path))
-  const value = volatile !== undefined ? volatile : await store.getMeta?.(fileOwnerMetaKey(path))
+  const value = volatile !== undefined || !store.getMeta ? volatile : await waitForMaterialization(store.getMeta(fileOwnerMetaKey(path)), signal)
+  signal?.throwIfAborted()
   // SAFETY: The preceding object check establishes the record shape used only for own-key validation below.
   const owner = value && typeof value === "object" ? value as Record<string, unknown> : undefined
   if (!owner || !Object.hasOwn(owner, "workspace") || typeof owner.workspace !== "string"
     || !Object.hasOwn(owner, "source") || typeof owner.source !== "string" || (Object.hasOwn(owner, "digest") && owner.digest !== undefined && typeof owner.digest !== "string")) return undefined
   if (Object.hasOwn(owner, "checkpoint") && owner.checkpoint !== activeCheckpoints.get(workspaceStoreIdentity(store))?.get(normalizeWorkspacePath(path))) {
-    const checkpoint = await store.getMeta?.(checkpointMetaKey(path))
+    const checkpoint = store.getMeta ? await waitForMaterialization(store.getMeta(checkpointMetaKey(path)), signal) : undefined
     // SAFETY: The object check and own-key guards establish the persistence record shape before values are read.
     const checkpointRecord = checkpoint as Record<string, unknown> | undefined
     if (!checkpointRecord || typeof checkpointRecord !== "object"
       || !(Object.hasOwn(checkpointRecord, "token") && checkpointRecord.token === owner.checkpoint && Object.hasOwn(checkpointRecord, "committed") && checkpointRecord.committed === true
         || Object.hasOwn(checkpointRecord, "previous") && checkpointRecord.previous === owner.checkpoint)) {
-      if (retireInvalidRemoval) await removeWorkspaceFileOwner(store, path)
+      if (retireInvalidRemoval) {
+        signal?.throwIfAborted()
+        await removeWorkspaceFileOwner(store, path)
+      }
       return undefined
     }
   }
   if (Object.hasOwn(owner, "removing") && owner.removing === true) {
-    const current = await store.stat(path)
+    const current = await waitForMaterialization(store.stat(path), signal)
     if (current?.type === "file" && (!Object.hasOwn(owner, "revision") || !owner.revision || !current.revision)) {
       throw workspaceErrorDiagnostics.WORKSPACE_R0074({ message: `[vitehub] Cannot retry interrupted removal without a file revision: ${path}. Inspect the file and remove it explicitly if cleanup is still needed.` })
     }
-    const remaining = current?.type === "file" ? await store.readFile(path) : undefined
+    const remaining = current?.type === "file" ? await waitForMaterialization(store.readFile(path), signal) : undefined
     if (current?.type !== "file" || !Object.hasOwn(owner, "revision") || current.revision !== owner.revision || !Object.hasOwn(owner, "digest") || !owner.digest || !remaining || await sha256(remaining.content) !== owner.digest) {
-      if (retireInvalidRemoval) await removeWorkspaceFileOwner(store, path)
+      if (retireInvalidRemoval) {
+        signal?.throwIfAborted()
+        await removeWorkspaceFileOwner(store, path)
+      }
       return undefined
     }
   }
@@ -114,20 +123,28 @@ export async function removeWorkspaceFileOwner(store: WorkspaceStore, path: stri
   }
 }
 
-async function markWorkspaceFileRemoval(store: WorkspaceStore, path: string): Promise<void> {
-  const owner = await readWorkspaceFileOwner(store, path)
-  if (owner) {
-    const revision = (await store.stat(path))?.revision
+async function prepareWorkspaceFileRemoval(store: WorkspaceStore, path: string, signal?: AbortSignal) {
+  const owner = await readWorkspaceFileOwner(store, path, false, signal)
+  const revision = owner ? (await waitForMaterialization(store.stat(path), signal))?.revision : undefined
+  return async () => {
+    if (!owner) return
     const removal: OwnerRecord = { ...owner, removing: true }
     if (revision) removal.revision = revision
     await recordWorkspaceFileOwner(store, path, removal)
+    return owner
   }
 }
 
-export async function removeWorkspaceOwnedFile(store: WorkspaceStore, path: string): Promise<void> {
-  await markWorkspaceFileRemoval(store, path)
-  await store.rm(path, { force: true })
-  await removeWorkspaceFileOwner(store, path)
+export async function removeWorkspaceOwnedFile(store: WorkspaceStore, path: string, signal?: AbortSignal, checkpoint = (operation: () => Promise<void>) => operation()): Promise<void> {
+  const markRemoval = await prepareWorkspaceFileRemoval(store, path, signal)
+  await checkpoint(async () => {
+    signal?.throwIfAborted()
+    const owner = await markRemoval()
+    if (signal?.aborted && owner) await recordWorkspaceFileOwner(store, path, owner)
+    signal?.throwIfAborted()
+    await store.rm(path, { force: true })
+    await removeWorkspaceFileOwner(store, path)
+  })
 }
 
 export async function writeWorkspaceOwnedFiles(store: WorkspaceStore, files: readonly { file: WorkspaceFile, owner: WorkspaceFileOwner }[]): Promise<void> {
@@ -168,7 +185,8 @@ export async function withWorkspaceFileCheckpoint<T>(store: WorkspaceStore, path
       try {
         if (previous) {
           try {
-            await markWorkspaceFileRemoval(store, path)
+            const markRemoval = await prepareWorkspaceFileRemoval(store, path)
+            await markRemoval()
           }
           finally {
             endWorkspaceFileCheckpoint(store, path)

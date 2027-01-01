@@ -12,7 +12,17 @@ import { GLOBSTAR, minimatch, Minimatch } from "minimatch"
 import { normalizeSafeWorkspacePath, normalizeWorkspacePath } from "./path.ts"
 import type { GlobOptions } from "./types.ts"
 
-export function matchesAny(path: string, patterns?: string | string[]): boolean {
+export function createMatchesAny(patterns?: string | readonly string[]): (path: string) => boolean {
+  if (!patterns) return () => true
+  const list = Array.isArray(patterns) ? patterns : [patterns]
+  const matchers = list.map(pattern => new Minimatch(normalizeWorkspacePath(pattern), { dot: true }))
+  return (path: string) => {
+    const normalizedPath = normalizeWorkspacePath(path)
+    return matchers.some(matcher => matcher.match(normalizedPath))
+  }
+}
+
+export function matchesAny(path: string, patterns?: string | readonly string[]): boolean {
   if (!patterns) return true
   const list = Array.isArray(patterns) ? patterns : [patterns]
   const normalizedPath = normalizeWorkspacePath(path)

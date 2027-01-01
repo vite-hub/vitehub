@@ -102,10 +102,11 @@ export async function* contentStreamChunks(stream: WorkspaceContentStream): Asyn
   yield* stream
 }
 
-export async function contentStreamToBytes(stream: WorkspaceContentStream): Promise<Uint8Array> {
+export async function contentStreamToBytes(stream: WorkspaceContentStream, signal?: AbortSignal): Promise<Uint8Array> {
   const chunks: Uint8Array[] = []
   let size = 0
   for await (const chunk of contentStreamChunks(stream)) {
+    signal?.throwIfAborted()
     chunks.push(chunk)
     size += chunk.byteLength
   }
