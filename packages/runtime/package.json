@@ -1,6 +1,6 @@
 {
   "name": "@vite-hub/runtime",
-  "version": "0.19.0",
+  "version": "0.19.1",
   "description": "Shared runtime context, capability, policy, approval, and tracing primitives for ViteHub.",
   "keywords": [
     "approvals",
