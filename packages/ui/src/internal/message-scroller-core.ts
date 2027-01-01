@@ -136,6 +136,7 @@ export function createMessageScrollerCore(host: MessageScrollerHost): MessageScr
   const refresh = () => {
     const node = view.viewport;
     if (!node) return;
+    if (node.scrollTop === lastTop) recordPosition(node);
     const distance = node.scrollHeight - node.clientHeight - node.scrollTop;
     view.atEnd = distance <= host.edgeThreshold();
     view.isScrollable = node.scrollHeight > node.clientHeight + 1;

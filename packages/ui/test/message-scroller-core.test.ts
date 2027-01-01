@@ -366,12 +366,25 @@ describe("message scroller core", () => {
     expect(scroller.metrics.scrollTop).toBe(399.5);
   });
 
+  it.each(["wheel", "pointer"] as const)("holds a fractional %s step after the end moves to the reader", (input) => {
+    const scroller = setup();
+    scroller.viewport.connect();
+    scrollBy(scroller, 395, input);
+    scroller.metrics.scrollHeight -= 5;
+    grow();
+    scrollBy(scroller, 394.5, input);
+    scroller.metrics.scrollHeight += 50;
+    grow();
+    expect(scroller.metrics.scrollTop).toBe(394.5);
+  });
+
   it("resumes following when the transcript shrinks and clamps the reader to the end", () => {
     const scroller = setup();
     scroller.viewport.connect();
     scrollBy(scroller, 350);
     scroller.metrics.scrollHeight = 400;
     scroller.metrics.scrollTop = 299.6;
+    grow();
     scroller.viewport.onScroll();
     scroller.metrics.scrollHeight += 50;
     grow();
