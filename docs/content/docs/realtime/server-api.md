@@ -363,6 +363,30 @@ during SSR and while the document id is empty. It changes with the document,
 so create the editor again for each document. Pass `carets: false` to leave
 carets out.
 
+## Editor sync state
+
+To know which transactions come from the shared document, import
+`ySyncPluginKey` from `vite-hub/realtime/vue`. The key from
+`@tiptap/y-tiptap` belongs to another copy, so it always returns `undefined`
+in these editors.
+
+```ts fragment
+import { ySyncPluginKey } from 'vite-hub/realtime/vue'
+
+editor.on('update', ({ transaction }) => {
+  const change = transaction.getMeta(ySyncPluginKey)
+  if (change?.isChangeOrigin && !change.isUndoRedoOperation) return
+  markAsEdited()
+})
+```
+
+`isChangeOrigin` is also `true` when this person undoes or redoes a change.
+`isUndoRedoOperation` tells those apart.
+
+`ySyncPluginKey.getState(editor.state)` returns the `doc`, `type`, and
+`binding.mapping` that the position functions of `@tiptap/y-tiptap` need. Use
+them to keep a place in the text while other people type.
+
 ## Saves, refresh, and resets
 
 | Client call | Endpoint | Result |
