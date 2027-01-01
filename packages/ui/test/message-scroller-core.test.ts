@@ -280,6 +280,24 @@ describe("message scroller core", () => {
     expect(scroller.metrics.scrollTop).toBe(390);
   });
 
+  it("continues following after a native touch pan ends and the transcript shrinks", () => {
+    const scroller = setup();
+    scroller.viewport.connect();
+    scroller.viewport.onPointerdown();
+    scroller.viewportNode.dispatchEvent(new Event("pointercancel"));
+    scroller.metrics.scrollTop = 395;
+    scroller.viewport.onScroll();
+    scroller.viewportNode.dispatchEvent(new Event("touchend"));
+    scroller.metrics.scrollTop = 400;
+    scroller.viewport.onScroll();
+    scroller.metrics.scrollHeight -= 100;
+    scroller.metrics.scrollTop = 300;
+    scroller.viewport.onScroll();
+    scroller.metrics.scrollHeight += 100;
+    grow();
+    expect(scroller.metrics.scrollTop).toBe(400);
+  });
+
   it("holds an upward step before the automatic scroll event arrives", () => {
     const scroller = setup();
     scroller.viewport.connect();

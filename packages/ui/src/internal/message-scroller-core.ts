@@ -162,6 +162,9 @@ export function createMessageScrollerCore(host: MessageScrollerHost): MessageScr
       let mutationObserver: MutationObserver | undefined;
       let followFrame = 0;
       let pointerScrolling = false;
+      const endGesture = () => {
+        pointerScrolling = false;
+      };
       let observed: [HTMLElement | null, HTMLElement | null] = [null, null];
       const cancelFollow = () => {
         if (!followFrame) return;
@@ -220,8 +223,14 @@ export function createMessageScrollerCore(host: MessageScrollerHost): MessageScr
           observed = [null, null];
           observe();
           follow();
-          lastTop = view.viewport.scrollTop;
+          const node = view.viewport;
+          lastTop = node.scrollTop;
+          node.addEventListener("touchend", endGesture);
+          node.addEventListener("touchcancel", endGesture);
           return () => {
+            node.removeEventListener("touchend", endGesture);
+            node.removeEventListener("touchcancel", endGesture);
+            endGesture();
             cancelFollow();
             resizeObserver?.disconnect();
             mutationObserver?.disconnect();
@@ -238,9 +247,7 @@ export function createMessageScrollerCore(host: MessageScrollerHost): MessageScr
         onPointerdown() {
           pointerScrolling = true;
         },
-        onPointerup() {
-          pointerScrolling = false;
-        },
+        onPointerup: endGesture,
         onScroll() {
           const scrolledByAnchor = prependAnchor !== undefined && view.viewport?.scrollTop === prependAnchor.scrollTop;
           if (view.viewport) reanchor(view.viewport);
