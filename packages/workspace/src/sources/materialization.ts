@@ -585,11 +585,13 @@ export async function reconcileRemovedStartupSources(
     async checkpoint(operation) { return await operation() },
   },
   materializationStore = store,
+  signal?: AbortSignal,
 ) {
   const previous = startupReconciliationByStore.get(materializationStore)
   const current = (async () => {
     await previous
-    await reconcileRemovedStartupSourcesInternal(workspace, store, currentSources, control, activeStartupSourcesByStore.get(materializationStore)?.get(workspace))
+    throwIfAborted(signal)
+    await reconcileRemovedStartupSourcesInternal(workspace, store, currentSources, control, signal, activeStartupSourcesByStore.get(materializationStore)?.get(workspace))
   })()
   const tail = current.catch(() => {})
   startupReconciliationByStore.set(materializationStore, tail)
@@ -606,6 +608,7 @@ async function reconcileRemovedStartupSourcesInternal(
   store: WorkspaceStore,
   currentSources: ResolvedWorkspaceSource[],
   control: MaterializationControl,
+  signal: AbortSignal | undefined,
   activeSources: Set<ResolvedWorkspaceSource> = new Set(),
 ) {
   const workspaceIndex = await readStartupIndex(store, startupWorkspacesMetaKey)
@@ -662,7 +665,7 @@ async function reconcileRemovedStartupSourcesInternal(
           if (retainedSnapshot?.status !== "ready" || !retainedSnapshot.items?.[path]) continue
           await writeSourceSnapshotMetadata(store, workspace, { ...retainedSnapshot, status: "updating" })
         }
-        await removeWorkspaceOwnedFile(sourceStore, path)
+        await removeWorkspaceOwnedFile(sourceStore, path, signal)
       }))
     }
     let directoryCleanupUnavailable = false
@@ -731,9 +734,11 @@ async function reconcileRemovedStartupSourcesInternal(
       }
       await control.mutate(async () => {
         if ((await store.list(path)).length || (await store.stat(path))?.type !== "directory") return
+        throwIfAborted(signal)
         const previousSnapshot = cleanupSnapshot
         await retireDirectory(path)
         try {
+          throwIfAborted(signal)
           await sourceStore.removeEmptyDirectory!(path)
         }
         catch (error) {
@@ -884,6 +889,7 @@ async function* iterateMaterializationEntries(
       }
     }
 
+    throwIfAborted(options?.signal)
     yield createMaterializationEntry(source, await source.source.getItem(key, ctx), upstreamMeta)
   }
 }
@@ -933,7 +939,7 @@ async function materializeWorkspaceSourcesInternal(
   const selectedStartupSource = sources.some(source => source.materialize === "startup")
   const reconcileStartupSources = selectedStartupSource || rootMaterialization && !options.sources?.length
   if (reconcileStartupSources) {
-    await reconcileRemovedStartupSources(definition.name, store, startupSources, control)
+    await reconcileRemovedStartupSources(definition.name, store, startupSources, control, store, options.signal)
   }
   const resultSources: WorkspaceSourceMaterializationStatus[] = []
   let files = 0

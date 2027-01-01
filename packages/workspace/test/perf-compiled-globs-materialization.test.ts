@@ -393,7 +393,26 @@ describe("batched materialization incremental listing, concurrency, conflicts, a
     await expect(store.readFile("repo/file-0")).resolves.toMatchObject({ content: "ok" })
   })
 
-  it("restores ownership when canceled during the removal checkpoint", async () => {
+  it("keeps the startup mount for retry when canceled during its removal checkpoint", async () => {
+    const store = createMemoryWorkspaceStore()
+    const abort = new AbortController()
+    const name = "cancel-mount"
+    await materializeWorkspaceSources({
+      name,
+      sources: { repo: custom({ files: [{ path: "file", content: "ok" }], materialize: "startup", mount: "repo" }) },
+    }, store)
+    const setMeta = store.setMeta!.bind(store)
+    store.setMeta = async (key, value) => {
+      await setMeta(key, value)
+      if (value && typeof value === "object" && "ownsMount" in value && value.ownsMount === false) abort.abort()
+    }
+    await expect(materializeWorkspaceSources({ name }, store, { signal: abort.signal })).rejects.toThrow()
+    await expect(store.stat("repo")).resolves.toMatchObject({ type: "directory" })
+    await materializeWorkspaceSources({ name }, store)
+    expect(await store.stat("repo")).toBeFalsy()
+  })
+
+  it.each(["file", "source"])("restores ownership when canceled during %s removal", async (removed) => {
     const store = createMemoryWorkspaceStore()
     const abort = new AbortController()
     const refresh = (files: { path: string, content: string }[]) => materializeWorkspaceSources({
@@ -411,7 +430,11 @@ describe("batched materialization incremental listing, concurrency, conflicts, a
         abort.abort()
       }
     }
-    await expect(refresh([])).rejects.toThrow()
+    const removal = removed === "file" ? refresh([]) : materializeWorkspaceSources({
+      name: "cancel-removal",
+      sources: {},
+    }, store, { signal: abort.signal })
+    await expect(removal).rejects.toThrow()
     expect(removalKey).toBeTruthy()
     await expect(store.readFile("repo/file")).resolves.toMatchObject({ content: "ok" })
     expect(await store.getMeta!(removalKey)).toEqual(owner)
@@ -461,7 +484,7 @@ describe("batched materialization incremental listing, concurrency, conflicts, a
     })
   })
 
-  it("stops iterating keyed entries immediately when aborted during iterateMaterializationEntries", async () => {
+  it.each(["getMeta", "getItem"])("stops fetching keyed entries when canceled during %s", async (method) => {
     const store = createMemoryWorkspaceStore()
     const abort = new AbortController()
     const fetched: string[] = []
@@ -474,6 +497,10 @@ describe("batched materialization incremental listing, concurrency, conflicts, a
           materialize: "lazy",
           mount: "docs",
           async getKeys() { return ["a.md", "b.md", "c.md", "d.md"] },
+          async getMeta(key) {
+            if (method === "getMeta" && key === "b.md") abort.abort(reason)
+            return undefined
+          },
           async getItem(key) {
             fetched.push(key)
             if (key === "b.md") abort.abort(reason)
@@ -483,7 +510,7 @@ describe("batched materialization incremental listing, concurrency, conflicts, a
       },
     }, store, { signal: abort.signal })).rejects.toBe(reason)
 
-    expect(fetched).toEqual(["a.md", "b.md"])
+    expect(fetched).toEqual(method === "getMeta" ? ["a.md"] : ["a.md", "b.md"])
   })
 })
 
