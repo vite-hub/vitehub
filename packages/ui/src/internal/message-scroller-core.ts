@@ -250,7 +250,6 @@ export function createMessageScrollerCore(host: MessageScrollerHost): MessageScr
           lastTop = top;
           if (view.atEnd && !scrolledByAnchor && !movedUp) following = true;
           else if (pointerScrolling) following = false;
-          if (movedUp) pointerScrolling = false;
         },
         onWheel(event) {
           if (event.deltaY < 0 || !view.atEnd) following = false;

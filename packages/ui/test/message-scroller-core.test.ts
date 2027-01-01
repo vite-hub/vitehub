@@ -266,6 +266,20 @@ describe("message scroller core", () => {
     expect(scroller.metrics.scrollTop).toBe(495);
   });
 
+  it("holds the last upward step when a pointer drag changes direction twice", () => {
+    const scroller = setup();
+    scroller.viewport.connect();
+    scroller.viewport.onPointerdown();
+    for (const top of [395, 398, 390]) {
+      scroller.metrics.scrollTop = top;
+      scroller.viewport.onScroll();
+    }
+    scroller.viewport.onPointerup();
+    scroller.metrics.scrollHeight += 100;
+    grow();
+    expect(scroller.metrics.scrollTop).toBe(390);
+  });
+
   it("holds an upward step before the automatic scroll event arrives", () => {
     const scroller = setup();
     scroller.viewport.connect();
