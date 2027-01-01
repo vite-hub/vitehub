@@ -478,12 +478,13 @@ async function removeStaleMaterializedSourceFiles(
         : await store.list("", { recursive: true })
   throwIfAborted(scope?.signal)
   for (const path of previousPaths) {
+    throwIfAborted(scope?.signal)
     if (source.mountPath && !sourceMountContainsPath(source, path)) {
       if (previousSnapshot?.mountPath === source.mountPath) throw workspaceError(`[vitehub] Source materialization path ${path} is outside its mount ${source.mountPath}.`)
       continue
     }
     if (!nextPaths.has(path) && materializationPathMatches(path, scope)) {
-      await control.mutate(() => withWorkspaceStoreMutation(store, () => readWorkspaceFileOwner(store, path, true)))
+      await control.mutate(() => withWorkspaceStoreMutation(store, () => readWorkspaceFileOwner(store, path, true, scope?.signal)))
     }
   }
   for (const entry of entries) {
@@ -645,7 +646,7 @@ async function reconcileRemovedStartupSourcesInternal(
       if (source.mountPath && !sourceMountContainsPath(source, path)) continue
       await control.mutate(() => withWorkspaceStoreMutation(store, async () => {
         const file = await store.readFile(path)
-        const durableOwner = await readWorkspaceFileOwner(store, path, true)
+        const durableOwner = await readWorkspaceFileOwner(store, path, true, signal)
         if (!file) return
         if (file.metadata?.workspaceSourceOwner !== workspace && durableOwner?.workspace !== workspace) return
         const owner = file.metadata?.source ?? durableOwner?.source
@@ -1485,10 +1486,12 @@ async function writeMaterializedFile(
       const hash = createHash("sha256")
       const content = (async function* () {
         for await (const chunk of contentStreamChunks(file.contentStream!)) {
+          throwIfAborted(signal)
           size += chunk.byteLength
           hash.update(chunk)
           yield chunk
         }
+        throwIfAborted(signal)
       })()
       const write = () => store.writeFileStream!(path, {
         path: file.path,

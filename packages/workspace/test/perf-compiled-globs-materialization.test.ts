@@ -10,7 +10,10 @@ import { custom } from "../src/sources/custom.ts"
 import { readWorkspaceFileOwner } from "../src/sources/file-ownership.ts"
 import { github } from "../src/sources/github.ts"
 import { materializeWorkspaceSources, sourceSnapshotMetaKey } from "../src/sources/materialization.ts"
+import { createLocalWorkspaceStore } from "../src/storage/local.ts"
 import { createMemoryWorkspaceStore } from "../src/storage/memory.ts"
+
+import { tempDir } from "./support/temp.ts"
 
 import type { LoaderContext, WorkspaceAssets, WorkspaceFile, WorkspaceStore } from "../src/core/types.ts"
 
@@ -442,8 +445,25 @@ describe("batched materialization incremental listing, concurrency, conflicts, a
     expect(await stat("repo")).toBeFalsy()
   })
 
-  it("keeps the original file when canceled while buffering a replacement", async () => {
+  it("keeps stale ownership metadata when canceled during checkpoint lookup", async () => {
     const store = createMemoryWorkspaceStore()
+    const abort = new AbortController()
+    const owner = { workspace: "docs", source: "repo", checkpoint: "pending" }
+    await store.setMeta!("workspace-file-owner:file", owner)
+    const getMeta = store.getMeta!.bind(store)
+    store.getMeta = async (key) => {
+      if (key === "workspace-file-checkpoint:file") abort.abort()
+      return getMeta(key)
+    }
+    await expect(readWorkspaceFileOwner(store, "file", true, abort.signal)).rejects.toThrow()
+    expect(abort.signal.aborted).toBe(true)
+    expect(await getMeta("workspace-file-owner:file")).toEqual(owner)
+  })
+
+  it.each(["memory", "local"])("keeps the original file when canceled during a streamed replacement on %s", async (kind) => {
+    const store = kind === "local"
+      ? createLocalWorkspaceStore(await tempDir("vitehub-stream-"), { locks: "process" })
+      : createMemoryWorkspaceStore()
     const abort = new AbortController()
     async function* replacement() {
       yield new TextEncoder().encode("new")
@@ -459,9 +479,11 @@ describe("batched materialization incremental listing, concurrency, conflicts, a
       }) },
     }, store, { signal: abort.signal })
     await refresh(false)
+    const original = await store.readFile("repo/file")
+    expect(original).toBeDefined()
     await expect(refresh(true)).rejects.toThrow()
     expect(abort.signal.aborted).toBe(true)
-    await expect(store.readFile("repo/file")).resolves.toMatchObject({ content: "ok" })
+    await expect(store.readFile("repo/file")).resolves.toEqual(original)
   })
 
   it("keeps the original file when canceled during replacement checkpoint setup", async () => {

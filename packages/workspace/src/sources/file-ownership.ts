@@ -72,9 +72,11 @@ export async function recordWorkspaceFileOwner(store: WorkspaceStore, path: stri
   }
 }
 
-export async function readWorkspaceFileOwner(store: WorkspaceStore, path: string, retireInvalidRemoval = false): Promise<WorkspaceFileOwner | undefined> {
+export async function readWorkspaceFileOwner(store: WorkspaceStore, path: string, retireInvalidRemoval = false, signal?: AbortSignal): Promise<WorkspaceFileOwner | undefined> {
+  signal?.throwIfAborted()
   const volatile = volatileOwners.get(workspaceStoreIdentity(store))?.get(fileOwnerMetaKey(path))
   const value = volatile !== undefined ? volatile : await store.getMeta?.(fileOwnerMetaKey(path))
+  signal?.throwIfAborted()
   // SAFETY: The preceding object check establishes the record shape used only for own-key validation below.
   const owner = value && typeof value === "object" ? value as Record<string, unknown> : undefined
   if (!owner || !Object.hasOwn(owner, "workspace") || typeof owner.workspace !== "string"
@@ -86,7 +88,10 @@ export async function readWorkspaceFileOwner(store: WorkspaceStore, path: string
     if (!checkpointRecord || typeof checkpointRecord !== "object"
       || !(Object.hasOwn(checkpointRecord, "token") && checkpointRecord.token === owner.checkpoint && Object.hasOwn(checkpointRecord, "committed") && checkpointRecord.committed === true
         || Object.hasOwn(checkpointRecord, "previous") && checkpointRecord.previous === owner.checkpoint)) {
-      if (retireInvalidRemoval) await removeWorkspaceFileOwner(store, path)
+      if (retireInvalidRemoval) {
+        signal?.throwIfAborted()
+        await removeWorkspaceFileOwner(store, path)
+      }
       return undefined
     }
   }
@@ -97,7 +102,10 @@ export async function readWorkspaceFileOwner(store: WorkspaceStore, path: string
     }
     const remaining = current?.type === "file" ? await store.readFile(path) : undefined
     if (current?.type !== "file" || !Object.hasOwn(owner, "revision") || current.revision !== owner.revision || !Object.hasOwn(owner, "digest") || !owner.digest || !remaining || await sha256(remaining.content) !== owner.digest) {
-      if (retireInvalidRemoval) await removeWorkspaceFileOwner(store, path)
+      if (retireInvalidRemoval) {
+        signal?.throwIfAborted()
+        await removeWorkspaceFileOwner(store, path)
+      }
       return undefined
     }
   }
