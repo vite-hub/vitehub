@@ -100,6 +100,13 @@ export function createMessageScrollerCore(host: MessageScrollerHost): MessageScr
   const items = new Map<string, HTMLElement>();
   let content: HTMLElement | null = null;
   let following = !host.manualScroll() && startsAtEnd(host);
+  let lastTop = 0;
+  let lastMax = 0;
+  let syncBeforeMeasure: (() => void) | undefined;
+  const recordPosition = (node: HTMLElement) => {
+    lastTop = node.scrollTop;
+    lastMax = node.scrollHeight - node.clientHeight;
+  };
 
   let itemAnchored = false;
   let renderedIds: readonly string[] = [];
@@ -129,6 +136,7 @@ export function createMessageScrollerCore(host: MessageScrollerHost): MessageScr
   const refresh = () => {
     const node = view.viewport;
     if (!node) return;
+    if (node.scrollTop === lastTop) recordPosition(node);
     const distance = node.scrollHeight - node.clientHeight - node.scrollTop;
     view.atEnd = distance <= host.edgeThreshold();
     view.isScrollable = node.scrollHeight > node.clientHeight + 1;
@@ -139,6 +147,7 @@ export function createMessageScrollerCore(host: MessageScrollerHost): MessageScr
     prependAnchor = undefined;
     following = true;
     node.scrollTo({ behavior: toNativeBehavior(scroll.behavior), top: node.scrollHeight });
+    recordPosition(node);
     host.afterRender(refresh);
   };
   const scrollToMessage: MessageScrollerCore["scrollToMessage"] = (id, scroll = {}) => {
@@ -147,6 +156,7 @@ export function createMessageScrollerCore(host: MessageScrollerHost): MessageScr
     following = scroll.block === "end";
     if (following) prependAnchor = undefined;
     item.scrollIntoView({ behavior: toNativeBehavior(scroll.behavior), block: scroll.block ?? "start" });
+    if (view.viewport) recordPosition(view.viewport);
     if (prependAnchor && view.viewport) prependAnchor = visibleAnchor(view.viewport);
     host.afterRender(refresh);
   };
@@ -160,6 +170,25 @@ export function createMessageScrollerCore(host: MessageScrollerHost): MessageScr
       let mutationObserver: MutationObserver | undefined;
       let followFrame = 0;
       let pointerScrolling = false;
+      const onScroll = () => {
+        const scrolledByAnchor = prependAnchor !== undefined && view.viewport?.scrollTop === prependAnchor.scrollTop;
+        if (view.viewport) reanchor(view.viewport);
+        refresh();
+        if (!view.viewport) return;
+        const delta = view.viewport.scrollTop - lastTop;
+        const previousMax = lastMax;
+        recordPosition(view.viewport);
+        const clamped = lastMax < previousMax && lastMax - lastTop < 1;
+        if (view.atEnd && !scrolledByAnchor && (delta > 0 || (delta < 0 && clamped))) following = true;
+        else if (pointerScrolling && delta < 0) following = false;
+      };
+      const syncPointer = () => {
+        if (pointerScrolling && view.viewport && view.viewport.scrollTop !== lastTop) onScroll();
+      };
+      const endGesture = () => {
+        syncPointer();
+        pointerScrolling = false;
+      };
       let observed: [HTMLElement | null, HTMLElement | null] = [null, null];
       const cancelFollow = () => {
         if (!followFrame) return;
@@ -171,6 +200,7 @@ export function createMessageScrollerCore(host: MessageScrollerHost): MessageScr
         prependAnchor = visibleAnchor(node);
       };
       const follow = () => {
+        syncPointer();
         const node = view.viewport;
         if (node) reanchor(node);
         if (prependAnchor && node) {
@@ -178,7 +208,10 @@ export function createMessageScrollerCore(host: MessageScrollerHost): MessageScr
           if (!item || following) prependAnchor = undefined;
           else {
             const shift = offset(item, node) - prependAnchor.offset;
-            if (Math.abs(shift) > 0.5) node.scrollTop += shift;
+            if (Math.abs(shift) > 0.5) {
+              node.scrollTop += shift;
+              recordPosition(node);
+            }
             prependAnchor.scrollTop = node.scrollTop;
           }
         }
@@ -218,7 +251,16 @@ export function createMessageScrollerCore(host: MessageScrollerHost): MessageScr
           observed = [null, null];
           observe();
           follow();
+          const node = view.viewport;
+          recordPosition(node);
+          syncBeforeMeasure = syncPointer;
+          node.addEventListener("touchend", endGesture);
+          node.addEventListener("touchcancel", endGesture);
           return () => {
+            syncBeforeMeasure = undefined;
+            node.removeEventListener("touchend", endGesture);
+            node.removeEventListener("touchcancel", endGesture);
+            pointerScrolling = false;
             cancelFollow();
             resizeObserver?.disconnect();
             mutationObserver?.disconnect();
@@ -235,17 +277,8 @@ export function createMessageScrollerCore(host: MessageScrollerHost): MessageScr
         onPointerdown() {
           pointerScrolling = true;
         },
-        onPointerup() {
-          pointerScrolling = false;
-        },
-        onScroll() {
-          const scrolledByAnchor = prependAnchor !== undefined && view.viewport?.scrollTop === prependAnchor.scrollTop;
-          if (view.viewport) reanchor(view.viewport);
-          refresh();
-          if (view.atEnd && !scrolledByAnchor) following = true;
-          else if (pointerScrolling) following = false;
-          pointerScrolling = false;
-        },
+        onPointerup: endGesture,
+        onScroll,
         onWheel(event) {
           if (event.deltaY < 0 || !view.atEnd) following = false;
         },
@@ -266,6 +299,7 @@ export function createMessageScrollerCore(host: MessageScrollerHost): MessageScr
           previousFirst = renderedIds[0];
         },
         measure() {
+          syncBeforeMeasure?.();
           itemAnchored = false;
           const viewport = view.viewport;
           visible = viewport && !following ? visibleAnchor(viewport) : undefined;
@@ -286,6 +320,7 @@ export function createMessageScrollerCore(host: MessageScrollerHost): MessageScr
             const before = retained?.offset ?? previousOffset;
             if (item && before !== undefined) viewport.scrollTop += offset(item, viewport) - before;
             else viewport.scrollTop = calculatePrependScrollTop(previousTop, previousHeight, viewport.scrollHeight);
+            recordPosition(viewport);
             prependAnchor = item ? { id, offset: offset(item, viewport), scrollTop: viewport.scrollTop } : undefined;
           } else if (first !== previousFirst && !itemAnchored) prependAnchor = undefined;
           previousFirst = first;
@@ -308,6 +343,7 @@ export function createMessageScrollerCore(host: MessageScrollerHost): MessageScr
             const viewport = view.viewport;
             if (viewport) {
               viewport.scrollTop += offset(element, viewport) - host.previousItemPeek();
+              recordPosition(viewport);
               prependAnchor = { id: options.messageId(), offset: offset(element, viewport), scrollTop: viewport.scrollTop };
             } else prependAnchor = undefined;
           }

@@ -132,6 +132,40 @@ for (const [name, url] of cases) {
     await page.close()
   })
 
+  test(`${name}: a touch drag up in small steps near the end holds the reader's place`, async () => {
+    const context = await browser.newContext({ hasTouch: true, reducedMotion: "reduce", viewport: { height: 700, width: 900 } })
+    const page = await context.newPage()
+    const errors = await open(page, url)
+    const touch = await context.newCDPSession(page)
+    const box = await page.locator(viewport).boundingBox()
+    const x = box.x + box.width / 2
+    const y = box.y + box.height / 2
+    const end = await top(page)
+    await touch.send("Input.dispatchTouchEvent", { touchPoints: [{ x, y }], type: "touchStart" })
+    for (let step = 1; step <= 6; step += 1) {
+      await touch.send("Input.dispatchTouchEvent", { touchPoints: [{ x, y: y + step * 5 }], type: "touchMove" })
+      await frame(page)
+    }
+    await touch.send("Input.dispatchTouchEvent", { touchPoints: [], type: "touchEnd" })
+    await frame(page)
+    const held = await top(page)
+    assert.ok(held < end, "the touch drag did not scroll the transcript")
+    await page.evaluate(text => window.scroller.grow("m11", text), growth)
+    await frame(page)
+    assert.equal(await top(page), held, "the viewport went back to the end after a touch drag up")
+    await page.locator(viewport).evaluate(node => { node.scrollTop = node.scrollHeight })
+    await frame(page)
+    const beforeShrink = await top(page)
+    await page.locator('[data-slot="chat-message"]').first().evaluate(node => { node.style.display = "none" })
+    await frame(page)
+    assert.ok(await top(page) < beforeShrink, "the transcript did not shrink")
+    await page.evaluate(text => window.scroller.grow("m11", text), growth)
+    await frame(page)
+    assert.ok(await gap(page) <= 8, "the viewport stopped following after the transcript shrank")
+    assert.deepEqual(errors, [])
+    await context.close()
+  })
+
   test(`${name}: older messages added on top keep the reader's place`, async () => {
     const page = await browser.newPage({ reducedMotion: "reduce", viewport: { height: 700, width: 900 } })
     const errors = await open(page, url)
