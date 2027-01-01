@@ -257,10 +257,10 @@ export function createMessageScrollerCore(host: MessageScrollerHost): MessageScr
           if (view.viewport) reanchor(view.viewport);
           refresh();
           const top = view.viewport?.scrollTop ?? 0;
-          const movedUp = top < lastTop;
+          const movedDown = top > lastTop;
           lastTop = top;
-          const atBottom = view.viewport && top >= view.viewport.scrollHeight - view.viewport.clientHeight;
-          if (view.atEnd && !scrolledByAnchor && (!movedUp || atBottom)) following = true;
+          const atBottom = view.viewport && view.viewport.scrollHeight - view.viewport.clientHeight - top < 1;
+          if (view.atEnd && !scrolledByAnchor && (movedDown || atBottom)) following = true;
           else if (pointerScrolling) following = false;
         },
         onWheel(event) {

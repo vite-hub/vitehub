@@ -298,7 +298,7 @@ describe("message scroller core", () => {
     expect(scroller.metrics.scrollTop).toBe(400);
   });
 
-  it("holds an upward step before the prepend scroll event arrives", () => {
+  it.each([493, 495])("holds the reader at %i when the prepend scroll event arrives", (top) => {
     const scroller = setup();
     scroller.viewport.connect();
     let ids = ["first"];
@@ -310,10 +310,11 @@ describe("message scroller core", () => {
     scroller.metrics.scrollHeight += 100;
     content.rendered();
     expect(scroller.metrics.scrollTop).toBe(495);
-    scrollBy(scroller, 493);
+    if (top === 495) scroller.viewport.onScroll();
+    else scrollBy(scroller, top);
     scroller.metrics.scrollHeight += 50;
     grow();
-    expect(scroller.metrics.scrollTop).toBe(493);
+    expect(scroller.metrics.scrollTop).toBe(top);
   });
 
   it("resumes following when the transcript shrinks and clamps the reader to the end", () => {
@@ -321,7 +322,7 @@ describe("message scroller core", () => {
     scroller.viewport.connect();
     scrollBy(scroller, 350);
     scroller.metrics.scrollHeight = 400;
-    scroller.metrics.scrollTop = 300;
+    scroller.metrics.scrollTop = 299.6;
     scroller.viewport.onScroll();
     scroller.metrics.scrollHeight += 50;
     grow();
