@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process"
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs"
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
@@ -136,6 +136,14 @@ describe("Nuxt pages", () => {
 })
 
 describe("route report", () => {
+  it("keeps the Vue compiler out of the built route report", () => {
+    const dist = new URL("../dist/", import.meta.url)
+    for (const file of readdirSync(dist).filter(name => name.endsWith(".js"))) {
+      const code = readFileSync(new URL(file, dist), "utf8")
+      expect(code.includes("@vue/compiler-core"), file).toBe(false)
+    }
+  })
+
   it("imports the built report exports without Vue or Vue Router runtime peers", () => {
     const entries = ["index", "cli", "vite"].map(entry => new URL(`../dist/${entry}.js`, import.meta.url).href)
     execFileSync(process.execPath, ["--input-type=module", "--eval", `
