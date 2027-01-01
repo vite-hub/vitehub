@@ -341,6 +341,46 @@ describe("batched materialization incremental listing, concurrency, conflicts, a
     await expect(tracked.store.readFile("repo/dir-3/file-599.md")).resolves.toBeUndefined()
   })
 
+  it("keeps unrelated writes when a directory becomes a file between batches", async () => {
+    const tracked = createBatchTrackingStore()
+    await tracked.store.mkdir("repo/parent", { recursive: true })
+    tracked.onWriteFilesBatch = async (index) => {
+      if (index !== 0) return
+      await tracked.store.rm("repo/parent")
+      await tracked.store.writeFile("repo/parent", { path: "repo/parent", content: "blocked" })
+    }
+    const files = Array.from({ length: 512 }, (_, index) => ({ path: `file-${index}`, content: "ok" }))
+    files.push({ path: "parent/child", content: "blocked" }, { path: "other", content: "ok" })
+    const result = await materializeWorkspaceSources({
+      name: "changed-parent",
+      sources: { repo: custom({ files, materialize: "startup", mount: "repo" }) },
+    }, tracked.store)
+    expect(result.sources[0]).toMatchObject({ status: "error", error: expect.stringContaining("parent is not a directory") })
+    await expect(tracked.store.readFile("repo/other")).resolves.toMatchObject({ content: "ok" })
+  })
+
+  it("stops stale file checks and keeps files when a refresh is canceled", async () => {
+    const store = createMemoryWorkspaceStore()
+    const abort = new AbortController()
+    const refresh = (files: { path: string, content: string }[]) => materializeWorkspaceSources({
+      name: "cancel-refresh",
+      sources: { repo: custom({ files, materialize: "startup", mount: "repo" }) },
+    }, store, { signal: abort.signal })
+    await refresh(Array.from({ length: 40 }, (_, index) => ({ path: `file-${index}`, content: "ok" })))
+    const stat = store.stat.bind(store)
+    let checks = 0
+    store.stat = async (path) => {
+      if (path.startsWith("repo/file-")) {
+        checks++
+        abort.abort()
+      }
+      return await stat(path)
+    }
+    await expect(refresh([])).rejects.toThrow()
+    expect(checks).toBe(1)
+    await expect(store.readFile("repo/file-0")).resolves.toMatchObject({ content: "ok" })
+  })
+
   it("routes pre-existing directory and file-as-ancestor conflicts in flush() through writeOne", async () => {
     const tracked = createBatchTrackingStore()
     await tracked.store.mkdir("repo/conflict-dir", { recursive: true })

@@ -444,7 +444,10 @@ async function removeStaleMaterializedSourceFiles(
   const sourceStore = sourceMaterializationGrants.store(grant, store)
   const previousPaths = new Set(Object.keys(previousSnapshot?.items || {}))
   const stalePaths = [...previousPaths].filter(path => !nextPaths.has(path) && materializationPathMatches(path, scope))
-  const statStalePaths = () => mapWithLimit(stalePaths, materializationConcurrency, async path => await store.stat(path))
+  const statStalePaths = () => mapWithLimit(stalePaths, materializationConcurrency, async (path) => {
+    throwIfAborted(scope?.signal)
+    return await store.stat(path)
+  })
   const nextDirectories = new Set([...nextPaths].flatMap(path => parentDirectoryPaths(path)))
   const staleDirectories = new Set((previousSnapshot?.ownedDirectories || []).filter(path =>
     sourceMountOwnsPath(source, path) && materializationPathMatches(path, scope),
@@ -471,6 +474,7 @@ async function removeStaleMaterializedSourceFiles(
       : previousPaths.size || (store.getMeta && store.setMeta && (!previousSnapshot || previousSnapshot.items))
         ? await statStalePaths()
         : await store.list("", { recursive: true })
+  throwIfAborted(scope?.signal)
   for (const path of previousPaths) {
     if (source.mountPath && !sourceMountContainsPath(source, path)) {
       if (previousSnapshot?.mountPath === source.mountPath) throw workspaceError(`[vitehub] Source materialization path ${path} is outside its mount ${source.mountPath}.`)
@@ -481,6 +485,7 @@ async function removeStaleMaterializedSourceFiles(
     }
   }
   for (const entry of entries) {
+    throwIfAborted(scope?.signal)
     if (!entry || source.mountPath && !sourceMountContainsPath(source, entry.path) || !materializationPathMatches(entry.path, scope) || nextPaths.has(entry.path) || entry.type !== "file") continue
     await control.mutate(() => withWorkspaceStoreMutation(store, async () => {
       const file = await store.readFile(entry.path)
@@ -525,6 +530,7 @@ async function removeStaleMaterializedSourceFiles(
   const cleanupDirectories = [...staleDirectories].filter(path => !nextDirectories.has(path)).sort((a, b) => b.length - a.length)
   for (const path of cleanupDirectories) ownedDirectories.add(path)
   for (const path of cleanupDirectories) {
+    throwIfAborted(scope?.signal)
     if (retainedMounts.has(path)) {
       await checkpointDirectoryOwnership(path, false)
       continue
@@ -1170,7 +1176,7 @@ async function materializeWorkspaceSourcesInternal(
           }
           const knownPaths = existingPaths
           const ancestorMap = new Map(batch.map(({ entry }) => [entry.path, parentDirectoryPaths(entry.path)]))
-          const pathsToStat = [...new Set(batch.flatMap(({ entry }) => [...ancestorMap.get(entry.path)!, entry.path]).filter(path => !knownPaths.has(path)))]
+          const pathsToStat = [...new Set(batch.flatMap(({ entry }) => [...ancestorMap.get(entry.path)!, entry.path]).filter(path => knownPaths.get(path) !== "file"))]
           const verifiedPaths = new Map<string, "directory" | "file" | undefined>(pathsToStat.length
             ? await mapWithLimit(pathsToStat, materializationConcurrency, async (path) => {
                 throwIfAborted(options.signal)
@@ -1178,7 +1184,7 @@ async function materializeWorkspaceSourcesInternal(
               })
             : [])
           throwIfAborted(options.signal)
-          const pathType = (path: string) => knownPaths.get(path) ?? verifiedPaths.get(path)
+          const pathType = (path: string) => verifiedPaths.has(path) ? verifiedPaths.get(path) : knownPaths.get(path)
           const missingDirectories = new Set<string>()
           const freshCandidates = []
           for (const { entry, item } of batch) {
