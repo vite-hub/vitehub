@@ -40,6 +40,7 @@ const atEnd = page => page.locator(viewport).evaluate(node => node.hasAttribute(
 const growth = "More of the answer arrives while the reader looks at it. ".repeat(6)
 
 async function settled(page) {
+  await page.evaluate(() => { delete window.heightState })
   await page.waitForFunction(() => {
     const node = document.querySelector('[data-slot="message-scroller-viewport"]')
     const now = performance.now()
@@ -207,6 +208,7 @@ for (const [name, url] of cases) {
     const page = await browser.newPage({ reducedMotion: "reduce", viewport: { height: 700, width: 900 } })
     const errors = await open(page, url)
     await page.evaluate(() => window.scroller.send("short", "A short question"))
+    await page.locator('[data-message-id="short"]').waitFor({ state: "attached" })
     await settled(page)
     const held = await top(page)
     const height = await page.locator(viewport).evaluate(node => node.scrollHeight)
