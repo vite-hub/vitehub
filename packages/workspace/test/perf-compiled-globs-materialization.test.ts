@@ -285,6 +285,19 @@ describe("batched materialization incremental listing, concurrency, conflicts, a
     }
   }
 
+  it("skips replacements when the fresh batch cancels materialization", async () => {
+    const tracked = createBatchTrackingStore()
+    const abort = new AbortController()
+    await tracked.store.writeFile("repo/old", { path: "repo/old", content: "original" })
+    tracked.onWriteFilesBatch = async () => abort.abort()
+    const files = [{ path: "new", content: "fresh" }, { path: "old", content: "replacement" }]
+    await expect(materializeWorkspaceSources({
+      name: "mixed",
+      sources: { repo: custom({ files, materialize: "startup", mount: "repo" }) },
+    }, tracked.store, { signal: abort.signal })).rejects.toThrow()
+    expect((await tracked.store.readFile("repo/old"))?.content).toBe("original")
+  })
+
   it("lists mount once across multiple 512-file batches, stats concurrently, and detects pre-existing and racing conflicts", async () => {
     const tracked = createBatchTrackingStore()
     await tracked.store.writeFile("repo/dir-0/file-0.md", {
@@ -391,6 +404,49 @@ describe("batched materialization incremental listing, concurrency, conflicts, a
     await expect(refresh([])).rejects.toThrow()
     expect(checks).toBe(1)
     await expect(store.readFile("repo/file-0")).resolves.toMatchObject({ content: "ok" })
+  })
+
+  it("restores shared mount ownership when the transfer is canceled", async () => {
+    const store = createMemoryWorkspaceStore()
+    const abort = new AbortController()
+    for (const name of ["first", "second"]) {
+      await materializeWorkspaceSources({
+        name,
+        sources: { repo: custom({ files: [{ path: name, content: name }], materialize: "startup", mount: "repo" }) },
+      }, store)
+    }
+    const key = sourceSnapshotMetaKey("first", "repo")
+    const setMeta = store.setMeta!.bind(store)
+    store.setMeta = async (path, value) => {
+      await setMeta(path, value)
+      if (path === key && value && typeof value === "object" && "ownsMount" in value && value.ownsMount === false) abort.abort()
+    }
+    await expect(syncWorkspaceDefinition({ name: "first" }, store, abort.signal)).rejects.toThrow()
+    expect(await store.getMeta!(key)).toMatchObject({ ownsMount: true })
+  })
+
+  it("cancels sync without waiting for a stalled cleanup read", async () => {
+    const store = createMemoryWorkspaceStore()
+    const abort = new AbortController()
+    const name = "stalled"
+    await materializeWorkspaceSources({
+      name,
+      sources: { repo: custom({ files: [{ path: "file", content: "ok" }], materialize: "startup", mount: "repo" }) },
+    }, store)
+    const readFile = store.readFile.bind(store)
+    let release = () => {}
+    const gate = new Promise<void>((resolve) => { release = resolve })
+    store.readFile = async (path) => {
+      abort.abort()
+      await gate
+      return readFile(path)
+    }
+    try {
+      await expect(syncWorkspaceDefinition({ name }, store, abort.signal)).rejects.toThrow()
+    }
+    finally {
+      release()
+    }
   })
 
   it.each(["sync", "materialize"])("keeps the startup mount for retry when %s is canceled during its removal checkpoint", async (mode) => {

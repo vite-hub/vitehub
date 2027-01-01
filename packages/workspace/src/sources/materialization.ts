@@ -669,12 +669,13 @@ async function reconcileRemovedStartupSourcesInternal(
           throwIfAborted(signal)
           await writeSourceSnapshotMetadata(store, workspace, { ...retainedSnapshot, status: "updating" })
         }
-        await removeWorkspaceOwnedFile(sourceStore, path, signal)
+        throwIfAborted(signal)
+        await control.checkpoint(() => removeWorkspaceOwnedFile(sourceStore, path, signal))
       }))
     }
     let directoryCleanupUnavailable = false
     let cleanupSnapshot = snapshot
-    const retireDirectory = async (path: string) => {
+    const retireDirectory = (path: string, finish: () => Promise<unknown>) => control.checkpoint(async () => {
       if (!cleanupSnapshot) return
       throwIfAborted(signal)
       const previous = cleanupSnapshot
@@ -685,11 +686,13 @@ async function reconcileRemovedStartupSourcesInternal(
         ownedDirectories: cleanupSnapshot.ownedDirectories?.filter(directory => directory !== path),
       }
       try {
-        await control.checkpoint(() => writeSourceSnapshotMetadata(store, workspace, retired))
+        await writeSourceSnapshotMetadata(store, workspace, retired)
+        throwIfAborted(signal)
+        await finish()
       }
       catch (error) {
         try {
-          await control.checkpoint(() => writeSourceSnapshotMetadata(recoveryStore, workspace, previous))
+          await writeSourceSnapshotMetadata(recoveryStore, workspace, previous)
         }
         catch {
           if (recoveryStore.setMeta) await recoveryStore.setMeta(`${sourceSnapshotMetaKey(workspace, source.key)}:recovery`, previous)
@@ -697,7 +700,7 @@ async function reconcileRemovedStartupSourcesInternal(
         throw error
       }
       cleanupSnapshot = retired
-    }
+    })
     for (const path of [...staleDirectories].sort((a, b) => b.length - a.length)) {
       let ownershipTransferred = false
       const retainedMount = path === source.mountPath
@@ -705,13 +708,13 @@ async function reconcileRemovedStartupSourcesInternal(
           retainedWorkspace !== workspace && retainedSource.mountPath === path)
         : undefined
       if (retainedMount) {
-        await retireDirectory(path)
         const retainedSnapshot = await readSourceSnapshotMetadata(store, retainedMount.workspace, retainedMount.source.key)
         if (retainedSnapshot) {
-          await control.checkpoint(() => writeSourceSnapshotMetadata(store, retainedMount.workspace, {
+          const transfer = () => writeSourceSnapshotMetadata(store, retainedMount.workspace, {
             ...retainedSnapshot,
             ownsMount: true,
-          }))
+          })
+          await control.mutate(() => retireDirectory(path, transfer))
         }
         continue
       }
@@ -720,15 +723,16 @@ async function reconcileRemovedStartupSourcesInternal(
         if (retainedSnapshot?.mountPath !== currentSource.mountPath) continue
         const containsMount = pathContains(path, currentSource.mountPath)
         if (!containsMount && !Object.keys(retainedSnapshot.items || {}).some(item => pathContains(path, item))) continue
-        if (!ownershipTransferred) await retireDirectory(path)
-        await control.checkpoint(() => writeSourceSnapshotMetadata(store, retainedWorkspace, {
+        const transfer = () => writeSourceSnapshotMetadata(store, retainedWorkspace, {
           ...retainedSnapshot,
           ...(path === currentSource.mountPath
             ? { ownsMount: true }
             : containsMount
               ? { ownedAncestors: [...new Set([...(retainedSnapshot.ownedAncestors || []), path])] }
               : { ownedDirectories: [...new Set([...(retainedSnapshot.ownedDirectories || []), path])] }),
-        }))
+        })
+        if (ownershipTransferred) await control.checkpoint(transfer)
+        else await control.mutate(() => retireDirectory(path, transfer))
         ownershipTransferred = true
       }
       if (ownershipTransferred) continue
@@ -739,25 +743,7 @@ async function reconcileRemovedStartupSourcesInternal(
       }
       await control.mutate(async () => {
         if ((await store.list(path)).length || (await store.stat(path))?.type !== "directory") return
-        throwIfAborted(signal)
-        const previousSnapshot = cleanupSnapshot
-        await retireDirectory(path)
-        try {
-          throwIfAborted(signal)
-          await sourceStore.removeEmptyDirectory!(path)
-        }
-        catch (error) {
-          if (previousSnapshot) {
-            try {
-              await control.checkpoint(() => writeSourceSnapshotMetadata(recoveryStore, workspace, previousSnapshot))
-            }
-            catch {
-              if (recoveryStore.setMeta) await recoveryStore.setMeta(`${sourceSnapshotMetaKey(workspace, source.key)}:recovery`, previousSnapshot)
-            }
-            cleanupSnapshot = previousSnapshot
-          }
-          throw error
-        }
+        await retireDirectory(path, () => sourceStore.removeEmptyDirectory!(path))
       })
     }
     if (directoryCleanupUnavailable) {
@@ -1111,6 +1097,7 @@ async function materializeWorkspaceSourcesInternal(
         for (const directory of ancestors) existingPaths.set(directory, "directory")
       }
       const writeOne = async (entry: MaterializationEntry, item: WorkspaceSourceItem) => {
+        throwIfAborted(options.signal)
         const path = entry.path
         const metadata = normalizeSourceFileMetadata(item.metadata || {})
         const previousStat = await store.stat(path)
@@ -1129,6 +1116,7 @@ async function materializeWorkspaceSourcesInternal(
         const tracked = Object.hasOwn(itemMetadata, path)
         const previousItemMetadata = itemMetadata[path]
         const written = await control.mutate(() => withWorkspaceStoreMutation(store, async () => {
+          throwIfAborted(options.signal)
           const write = () => writeMaterializedFile(sourceStore, path, {
             path,
             content: entry.content,
