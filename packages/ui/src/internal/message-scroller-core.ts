@@ -100,6 +100,7 @@ export function createMessageScrollerCore(host: MessageScrollerHost): MessageScr
   const items = new Map<string, HTMLElement>();
   let content: HTMLElement | null = null;
   let following = !host.manualScroll() && startsAtEnd(host);
+  let lastTop = 0;
 
   let itemAnchored = false;
   let renderedIds: readonly string[] = [];
@@ -139,6 +140,7 @@ export function createMessageScrollerCore(host: MessageScrollerHost): MessageScr
     prependAnchor = undefined;
     following = true;
     node.scrollTo({ behavior: toNativeBehavior(scroll.behavior), top: node.scrollHeight });
+    lastTop = node.scrollTop;
     host.afterRender(refresh);
   };
   const scrollToMessage: MessageScrollerCore["scrollToMessage"] = (id, scroll = {}) => {
@@ -160,7 +162,6 @@ export function createMessageScrollerCore(host: MessageScrollerHost): MessageScr
       let mutationObserver: MutationObserver | undefined;
       let followFrame = 0;
       let pointerScrolling = false;
-      let lastTop = 0;
       let observed: [HTMLElement | null, HTMLElement | null] = [null, null];
       const cancelFollow = () => {
         if (!followFrame) return;

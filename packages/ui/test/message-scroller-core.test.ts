@@ -251,6 +251,18 @@ describe("message scroller core", () => {
     }
   });
 
+  it("holds an upward step before the automatic scroll event arrives", () => {
+    const scroller = setup();
+    scroller.viewport.connect();
+    scroller.metrics.scrollHeight += 100;
+    grow();
+    expect(scroller.metrics.scrollTop).toBe(500);
+    scrollBy(scroller, 495, "pointer");
+    scroller.metrics.scrollHeight += 100;
+    grow();
+    expect(scroller.metrics.scrollTop).toBe(495);
+  });
+
   it("never follows with manualScroll or a start position", () => {
     for (const options of [{ manualScroll: () => true }, { defaultScrollPosition: () => "start" as const }]) {
       const scroller = setup({ ...options, metrics: { scrollTop: 0 } });
