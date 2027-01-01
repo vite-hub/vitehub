@@ -277,6 +277,7 @@ describe("batched materialization incremental listing, concurrency, conflicts, a
     return {
       get listCalls() { return listCalls },
       get maxActiveStats() { return maxActiveStats },
+      resetStatPeak() { maxActiveStats = 0 },
       set onWriteFilesBatch(fn: ((batchIndex: number) => Promise<void>) | undefined) { onWriteFilesBatch = fn },
       get statCalls() { return statCalls },
       store,
@@ -327,13 +328,15 @@ describe("batched materialization incremental listing, concurrency, conflicts, a
       workspace: "multi-batch",
     })
 
+    tracked.resetStatPeak()
     const refreshed = await materializeWorkspaceSources({
       name: "multi-batch",
       sources: {
         repo: custom({ files: files.slice(0, 550), materialize: "startup", mount: "repo" }),
       },
     }, tracked.store)
-    expect(refreshed.sources[0]).toMatchObject({ files: 550, status: "ready" })
+    expect(refreshed.sources[0]).toMatchObject({ counts: { removed: 50, unchanged: 550 }, files: 550, status: "ready" })
+    expect(tracked.maxActiveStats).toBeGreaterThan(1)
     expect(tracked.maxActiveStats).toBeLessThanOrEqual(16)
     await expect(tracked.store.readFile("repo/dir-3/file-599.md")).resolves.toBeUndefined()
   })
