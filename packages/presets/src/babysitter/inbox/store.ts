@@ -15,7 +15,7 @@ import { isStatusDeliveryCurrent, statusContentKey, statusProjectionText, status
 import type { GitHubPullRequestFilter, GitHubPullRequestFilterContext } from '@vite-hub/agent/channels'
 import { matchesBabysitterPullRequestFilter } from '../pull-request-filter.ts'
 import { hasRepository } from '../repositories.ts'
-import { maintainerApproval } from '../approval.ts'
+import { approvalEvidence, maintainerApproval } from '../approval.ts'
 import { parsePullRequest, parseEvidence, parseThread, parseDelivery, type Snapshot, type SnapshotPatch, type GitHubDelivery, type GitHubEvidence, type GitHubReviewThread, type GitHubPullRequestRecord } from './types.ts'
 import { abortReason, applyRead, executeIngestBatch, maxIngestBatchSize, type IngestBatchOutcome, type IngestDelivery, type IngestMarks, type PendingIngest } from './ingest.ts'
 import { presetsErrorDiagnostics } from '../../error-diagnostics.ts'
@@ -413,7 +413,7 @@ export class PullRequestInbox {
   private compactTerminal(s: Snapshot): void {
     if (s.status !== 'terminal') return
     s.comments = {}
-    s.reviews = {}
+    s.reviews = this.admitApproved ? approvalEvidence(s.reviews) : {}
     s.reviewComments = {}
     s.checks = {}
     s.statuses = {}
