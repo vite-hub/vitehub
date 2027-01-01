@@ -5977,7 +5977,13 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
     ).toEqual({ configPath: "../../docs/dist/server/wrangler.json" });
   });
 
-  it("drops the Cloudflare assets middleware in build:before when run_worker_first is not enabled", async () => {
+  it.each([
+    { preset: "node-server", markdown: true, project: '{}', enabled: false },
+    { preset: "cloudflare_durable", markdown: true, project: '{}', enabled: true },
+    { preset: "cloudflare-module", markdown: false, project: '{}', enabled: false },
+    { preset: "cloudflare-module", markdown: true, project: '{"assets":{"run_worker_first":false}}', enabled: false },
+    { preset: "cloudflare-module", markdown: true, project: '{ /* run_worker_first */ "name":"fixture" }', enabled: true },
+  ])("resolves Cloudflare asset routing for $preset with Markdown $markdown with parent config $project", async ({ preset, markdown, project, enabled }) => {
     mocks.vitehub.mockReturnValue([]);
     const root = await tempDirectory(resolve(tmpdir(), "vitehub-assets-skip-"));
     for (const [name, manifest] of Object.entries({
@@ -5991,7 +5997,7 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
       );
     }
     await mkdir(resolve(root, "app"));
-    await writeFile(resolve(root, "wrangler.jsonc"), '{ "name": "fixture" }');
+    await writeFile(resolve(root, "wrangler.jsonc"), project);
     const fixture = createNuxt();
     Object.assign(fixture.nuxt.options, {
       rootDir: resolve(root, "app"),
@@ -6003,6 +6009,11 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
     const sync = vi.fn();
     const instance = {
       options: {
+        preset,
+        runtimeConfig: { agentDiscovery: { routes: [{ path: "/docs/**" }] } },
+        prerender: { routes: ["/about"] },
+        viteHubMarkdownPages: markdown,
+        publicAssets: [{ baseURL: "/_nuxt/" }, { baseURL: "/_nuxt/builds" }],
         handlers: [{ handler: "application.mjs", route: "/**", middleware: true }],
         output: { serverDir: resolve(root, "app/dist/server") },
         rootDir: resolve(root, "app"),
@@ -6015,13 +6026,21 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
       },
     };
     await fixture.runNitroConfigHook(instance.options);
+    expect(instance.options).toMatchObject({ viteHubCloudflareAssets: true });
     for (const hook of fixture.nitroInitHooks) hook(instance);
     await callbacks.get("build:before")!();
+    if (enabled) {
+      expect(instance.options).toMatchObject({ cloudflare: { wrangler: { assets: { run_worker_first: ["/*", "!/_nuxt/*"] } } } });
+      expect(instance.options.handlers).toHaveLength(2);
+      expect(sync).not.toHaveBeenCalled();
+      return;
+    }
+
     expect(instance.options.handlers).toEqual([{ handler: "application.mjs", route: "/**", middleware: true }]);
     expect(sync).toHaveBeenCalledOnce();
   });
 
-  it("scopes the Cloudflare assets middleware to run_worker_first patterns and skips internal ViteHub routes", async () => {
+  it.each(["project", "init", "prerender", "disabled"])("scopes the Cloudflare assets middleware to run_worker_first patterns from %s", async (stage) => {
     mocks.vitehub.mockReturnValue([]);
     const root = await tempDirectory(resolve(tmpdir(), "vitehub-assets-scoped-"));
     for (const [name, manifest] of Object.entries({
@@ -6035,9 +6054,12 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
       );
     }
     await mkdir(resolve(root, "docs"));
-    await writeFile(
-      resolve(root, "wrangler.jsonc"),
-      JSON.stringify({ name: "fixture", assets: { run_worker_first: ["/", "/docs/*", "!/_nuxt/*", "!/docs/private/*"] } }),
+    const override = stage !== "project";
+    const nitroRoot = stage === "init" ? resolve(root, "worker") : root;
+    const assets = { run_worker_first: ["/", "/docs/*", "!/_nuxt/*", "!/docs/private/*"] };
+    await writeSource(
+      resolve(nitroRoot, "wrangler.jsonc"),
+      JSON.stringify({ name: "fixture", assets: override ? { run_worker_first: ["/*"] } : assets }),
     );
     const fixture = createNuxt();
     Object.assign(fixture.nuxt.options, {
@@ -6049,9 +6071,12 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
     const callbacks = new Map<string, () => Promise<void>>();
     const instance = {
       options: {
+        preset: "cloudflare-module",
+        viteHubMarkdownPages: override && stage !== "disabled",
+        runtimeConfig: { agentDiscovery: {} },
         handlers: [{ handler: "application.mjs", route: "/**", middleware: true }],
         output: { serverDir: resolve(root, "docs/dist/server") },
-        rootDir: resolve(root, "docs"),
+        rootDir: stage === "init" ? nitroRoot : resolve(root, "docs"),
       },
       hooks: {
         hook: (name: string, callback: () => Promise<void>) => {
@@ -6060,8 +6085,15 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
       },
     };
     await fixture.runNitroConfigHook(instance.options);
+    if (stage === "init") fixture.nitroInitHooks.unshift(({ options }) => { Object.assign(options, { cloudflare: { wrangler: { assets } } }); });
     for (const hook of fixture.nitroInitHooks) hook(instance);
+    if (stage === "prerender" || stage === "disabled") Object.assign(instance.options, { cloudflare: { wrangler: { assets } } });
     await callbacks.get("build:before")!();
+    const generated = resolve(instance.options.output.serverDir, "wrangler.json");
+    const rules = override ? [...assets.run_worker_first, "/*"] : assets.run_worker_first;
+    await writeSource(generated, JSON.stringify({ assets: { binding: "ASSETS", run_worker_first: rules } }));
+    await callbacks.get("compiled")!();
+    expect(JSON.parse(await readFile(generated, "utf8"))).toEqual({ assets: { binding: "ASSETS", ...assets } });
     const handler = instance.options.handlers.at(-1)!.handler;
     expect(handler).toMatch(/cloudflare-assets\.mjs$/);
     const manifest = resolve(root, "public-assets.mjs");

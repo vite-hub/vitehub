@@ -4,7 +4,7 @@ import { renderMarkdown } from "comark/render"
 import type { ComarkPlugin, ElementNode, Node } from "comark"
 import type { NodeHandler, NodeRenderData, State } from "comark/render"
 
-import { assertBindingRoot, isBindingRoot, renderDataScope, resolveTemplateAttributes, resolveTemplateBinding, resolveScalarTemplateBinding, resolveScalarTemplateAttributes, snapshotTemplateData } from "./bindings.ts"
+import { assertBindingRoot, isBindingRoot, isJsonLiteral, requireScalar, resolveBoundValue, resolvePathValue, resolveScalarTemplateAttributes, resolveScalarTemplateBinding, resolveTemplateBinding, snapshotTemplateData } from "./bindings.ts"
 import { matchesCondition } from "./condition.ts"
 import { markdownTemplateErrorDiagnostics as diagnostics } from "./error-diagnostics.ts"
 import { hasMarkdownHtmlChildren, htmlPlugins, templateParserOptions, templatePlugins } from "./parser.ts"
@@ -111,8 +111,14 @@ export async function renderMarkdownTemplateInternal(template: string, options: 
   const prepared = compiled ? compiled.prepared : await prepareTemplate(template)
   const tree = compiled ? compiled.tree : await parseMarkdown(prepared.template, parseOptions)
   const bindingPositions = new WeakMap<ElementNode, Map<ElementNode, number>>()
+  const eachScopes = new WeakMap<State, Record<string, unknown>>()
   const data = snapshotTemplateData(options.data ?? {})
-  const renderData = (state: State): NodeRenderData => ({ ...state.renderData, data })
+  const renderData = (state: State): NodeRenderData => {
+    const scope = eachScopes.get(state)
+    return scope ? { ...state.renderData, ...scope, data } : { ...state.renderData, data }
+  }
+  const isRootInScope = (state: State, scope: Record<string, unknown> | undefined, root: string): boolean =>
+    isBindingRoot(root) || (scope !== undefined && Object.hasOwn(scope, root)) || Object.hasOwn(state.renderData, root)
   const renderAuthoredHtml = async (node: ElementNode, state: State, parent: ElementNode | undefined, childPolicy: "preserve" | "markdown") => {
     const [tag, attrs, ...children] = node
     const props = resolveScalarTemplateAttributes(attrs, renderData(state))
@@ -149,103 +155,180 @@ export async function renderMarkdownTemplateInternal(template: string, options: 
       state.applyContext(revert)
     }
   }
+  const bindingHandler: NodeHandler = async (node, state, parent) => {
+    const attrs = node[1]
+    const raw = attrs[":value"]
+    const scope = eachScopes.get(state)
+    let simpleRaw: string | undefined
+    let root = ""
+    let firstDot = -1
+    if (typeof raw === "string") {
+      if (!isJsonLiteral(raw)) {
+        firstDot = raw.indexOf(".")
+        root = firstDot === -1 ? raw : raw.slice(0, firstDot)
+        if (!isRootInScope(state, scope, root)) {
+          throw diagnostics.MARKDOWN_TEMPLATE_BINDING_OUTSIDE_DATA({ path: raw })
+        }
+        simpleRaw = raw
+        for (const key in attrs) {
+          if (key !== ":value" && key.charCodeAt(0) === 58) {
+            simpleRaw = undefined
+            break
+          }
+        }
+      }
+      else {
+        assertBindingRoot(raw, name => isRootInScope(state, scope, name))
+      }
+    }
+    const index = parent && bindingIndex(node, parent, bindingPositions)
+    rejectLinkDestinationBinding(node, parent, index)
+    let value: string
+    if (simpleRaw !== undefined) {
+      let resolved: unknown
+      if (root === "data") {
+        resolved = firstDot === -1 ? data : resolvePathValue(data, simpleRaw.slice(firstDot + 1))
+      }
+      else if (scope !== undefined && Object.hasOwn(scope, root)) {
+        resolved = firstDot === -1 ? scope[root] : resolvePathValue(scope[root], simpleRaw.slice(firstDot + 1))
+      }
+      else {
+        resolved = resolvePathValue(state.renderData, simpleRaw)
+      }
+      value = requireScalar(resolved, simpleRaw)
+    }
+    else {
+      value = resolveScalarTemplateBinding(attrs, renderData(state))
+    }
+    if (state.context.link !== true && !(parent?.[1].$?.html === 1 && parent[1].$?.block === 1)
+      && isAutolinkUrl(value) && isStandaloneBinding(parent, index)) return `<${value}>`
+    return state.one(value, state, parent, true)
+  }
+  const ifHandler: NodeHandler = async (node, state, parent) => {
+    const { branches, after } = conditionalBranches(node)
+    const rd = renderData(state)
+    const selected = branches.find(branch => branch[0] === "else"
+      || matchesCondition(branch[1], rd, options.validateConditionPath))
+    // SAFETY: Branches are Comark element tuples; entries after tag and attributes are child nodes.
+    return await renderNodes([...(selected?.slice(2) as Node[] ?? []), ...after], state, parent)
+  }
+  const eachHandler: NodeHandler = async (node, state, parent) => {
+    if (node[1].$?.html === 1) return await renderAuthoredHtml(node, state, parent, "markdown")
+    const name = eachItemName(node[1])
+    const path = String(node[1][":items"])
+    const rd = renderData(state)
+    const items = resolveBoundValue(node[1][":items"], rd)
+    if (!Array.isArray(items)) {
+      throw diagnostics.MARKDOWN_TEMPLATE_EACH_ITEMS({ path, found: items === undefined || items === null ? "is not defined" : "is not an array" })
+    }
+    // SAFETY: Comark element tuple entries after the tag and attributes are child nodes.
+    const children = node.slice(2) as Node[]
+    const singleChild = children.length === 1 ? children[0]! : undefined
+    const singleTable = singleChild !== undefined && Array.isArray(singleChild) && singleChild[0] === "table" && singleChild[1].$?.html !== 1
+    const parentScope = eachScopes.get(state)
+    const scope: Record<string, unknown> = Object.create(null)
+    if (parentScope) Object.assign(scope, parentScope)
+    const itemState: State = { ...state }
+    eachScopes.set(itemState, scope)
+    const chunks: string[] = []
+    let endsInList = false
+    let end = ""
+    for (let index = 0; index < items.length; index++) {
+      scope[name] = items[index]
+      const raw = singleChild !== undefined
+        ? await itemState.one(singleChild, itemState, parent, true)
+        : await renderNodes(children, itemState, parent)
+      let start = 0
+      while (start < raw.length && raw.charCodeAt(start) === 10) start++
+      let stop = raw.length
+      while (stop > start && raw.charCodeAt(stop - 1) === 10) stop--
+      if (start === stop) continue
+      const block = start === 0 && stop === raw.length ? raw : raw.slice(start, stop)
+      end = stop === raw.length ? "" : raw.slice(stop)
+      if (singleTable && chunks.length > 0) {
+        const firstNl = block.indexOf("\n")
+        const secondNl = firstNl === -1 ? -1 : block.indexOf("\n", firstNl + 1)
+        if (secondNl !== -1 && secondNl + 1 < block.length) chunks.push("\n", block.slice(secondNl + 1))
+        continue
+      }
+      if (chunks.length > 0) chunks.push(endsInList && listStart.test(block) ? "\n" : "\n\n")
+      chunks.push(block)
+      if (!singleTable) {
+        if (!block.includes("\n\n")) {
+          const c0 = block.charCodeAt(0)
+          if (c0 !== 32 && c0 !== 9) endsInList = listStart.test(block)
+        }
+        else {
+          const lastBlock = block.split(/\n{2,}/).findLast(chunk => !/^[\t ]/.test(chunk))
+          if (lastBlock !== undefined) endsInList = listStart.test(lastBlock)
+        }
+      }
+    }
+    if (end) chunks.push(end)
+    return chunks.join("")
+  }
+  const insertHandler: NodeHandler = async (node, state, parent) => {
+    if (!Object.hasOwn(node[1], ":markdown")) {
+      throw diagnostics.MARKDOWN_TEMPLATE_R0020({ message: '[vitehub] Markdown template Insert requires a markdown prop. Use :insert{:markdown="data.summary"}.' })
+    }
+    const path = node[1][":markdown"]
+    if (options.validateFragmentPath && (typeof path !== "string" || !path.startsWith("data.") || !options.validateFragmentPath(path.slice(5)))) {
+      throw diagnostics.MARKDOWN_TEMPLATE_R0020({ message: `[vitehub] Markdown template fragment "${String(path)}" must use an allowed data path.` })
+    }
+    const value = resolveTemplateBinding(node[1], renderData(state), "markdown")
+    if (typeof value !== "string") {
+      throw diagnostics.MARKDOWN_TEMPLATE_R0020({ message: `[vitehub] Markdown template Insert markdown prop "${String(path ?? "markdown")}" must resolve to a string.` })
+    }
+    const fragment = hasCustomPlugins
+      ? await parseMarkdown(value, { ...parseOptions, plugins: templatePlugins(...htmlPlugins, ...(customPlugins ?? [])) })
+      : await defaultInsertParser(value)
+    if (parent && (parent[0] === "p" || state.context.inline)) {
+      if (!fragment.nodes.length) return ""
+      if (fragment.nodes.length !== 1 || !Array.isArray(fragment.nodes[0]) || fragment.nodes[0][0] !== "p") {
+        throw diagnostics.MARKDOWN_TEMPLATE_R0021({ message: "[vitehub] Markdown template fragment cannot contain block Markdown when used inline. Put :insert on its own line, separated by blank lines." })
+      }
+      // SAFETY: The check above establishes a paragraph element whose remaining tuple entries are child nodes.
+      return await renderNodes(fragment.nodes[0].slice(2) as Node[], literalState(state), parent)
+    }
+    return await renderNodes(fragment.nodes, literalState(state), parent)
+  }
+  const aHandler: NodeHandler = async (node, state, parent) => {
+    rejectBoundStyle(node[1])
+    const rd = renderData(state)
+    const props = resolveScalarTemplateAttributes(node[1], rd)
+    const authoredHtml = node[1].$?.html === 1
+    rejectBoundEventHandlers(node[1])
+    const sanitized = authoredHtml ? await sanitizeUrlAttributes("a", props, node[1]) : props
+    const href = Object.hasOwn(node[1], ":href")
+      ? await safeLinkDestination(resolveScalarTemplateBinding({ ":value": node[1][":href"] }, rd), String(node[1][":href"]))
+      : authoredHtml ? sanitized.href : undefined
+    if (href === undefined) return await renderLink(node, state, parent)
+    // SAFETY: Preserve the element tag and children, replacing only its resolved attributes.
+    return await renderLink([node[0], { ...sanitized, href }, ...node.slice(2)] as ElementNode, state, parent)
+  }
+  const imgHandler: NodeHandler = async (node, state, parent) => {
+    rejectBoundEventHandlers(node[1])
+    if (node[1].$?.html !== 1) return await state.handlers.img!(node, state, parent)
+    return await renderAuthoredHtml(node, state, parent, "preserve")
+  }
   return prepared.restore((await renderMarkdown(tree, {
     components: {
-      Binding: async (node, state, parent) => {
-        if (typeof node[1][":value"] === "string") assertBindingRoot(node[1][":value"], renderDataScope(renderData(state)))
-        const index = parent && bindingIndex(node, parent, bindingPositions)
-        rejectLinkDestinationBinding(node, parent, index)
-        const value = resolveScalarTemplateBinding(node[1], renderData(state))
-        if (state.context.link !== true && !(parent?.[1].$?.html === 1 && parent[1].$?.block === 1)
-          && isAutolinkUrl(value) && isStandaloneBinding(parent, index)) return `<${value}>`
-        return state.one(value, state, parent, true)
-      },
-      If: async (node, state, parent) => {
-        const { branches, after } = conditionalBranches(node)
-        const selected = branches.find(branch => branch[0] === "else"
-          || matchesCondition(branch[1], renderData(state), options.validateConditionPath))
-        // SAFETY: Branches are Comark element tuples; entries after tag and attributes are child nodes.
-        return await renderNodes([...(selected?.slice(2) as Node[] ?? []), ...after], state, parent)
-      },
-      Each: async (node, state, parent) => {
-        if (node[1].$?.html === 1) return await renderAuthoredHtml(node, state, parent, "markdown")
-        const name = eachItemName(node[1])
-        const path = String(node[1][":items"])
-        const items = resolveTemplateAttributes({ ":items": node[1][":items"] }, renderData(state)).items
-        if (!Array.isArray(items)) {
-          throw diagnostics.MARKDOWN_TEMPLATE_EACH_ITEMS({ path, found: items === undefined || items === null ? "is not defined" : "is not an array" })
-        }
-        // SAFETY: Comark element tuple entries after the tag and attributes are child nodes.
-        const children = node.slice(2) as Node[]
-        const [first] = children
-        const singleTable = children.length === 1 && Array.isArray(first) && first[0] === "table" && first[1].$?.html !== 1
-        let rendered = ""
-        let endsInList = false
-        let end = ""
-        for (let index = 0; index < items.length; index++) {
-          const raw = await renderNodes(children, { ...state, renderData: { ...state.renderData, [name]: items[index] } }, parent)
-          const block = raw.replace(/^\n+|\n+$/g, "")
-          if (!block) continue
-          end = /\n*$/.exec(raw)![0]
-          if (singleTable && rendered) {
-            const rows = block.split("\n").slice(2).join("\n")
-            if (rows) rendered += `\n${rows}`
-            continue
-          }
-          if (rendered) rendered += endsInList && listStart.test(block) ? "\n" : "\n\n"
-          rendered += block
-          if (!singleTable) {
-            const lastBlock = block.split(/\n{2,}/).findLast(chunk => !/^[\t ]/.test(chunk))
-            if (lastBlock !== undefined) endsInList = listStart.test(lastBlock)
-          }
-        }
-        return rendered + end
-      },
+      binding: bindingHandler,
+      Binding: bindingHandler,
+      if: ifHandler,
+      If: ifHandler,
+      each: eachHandler,
+      Each: eachHandler,
+      else: unexpectedBranch,
       Else: unexpectedBranch,
+      "else-if": unexpectedBranch,
       ElseIf: unexpectedBranch,
-      Insert: async (node, state, parent) => {
-        if (!Object.hasOwn(node[1], ":markdown")) {
-          throw diagnostics.MARKDOWN_TEMPLATE_R0020({ message: '[vitehub] Markdown template Insert requires a markdown prop. Use :insert{:markdown="data.summary"}.' })
-        }
-        const path = node[1][":markdown"]
-        if (options.validateFragmentPath && (typeof path !== "string" || !path.startsWith("data.") || !options.validateFragmentPath(path.slice(5)))) {
-          throw diagnostics.MARKDOWN_TEMPLATE_R0020({ message: `[vitehub] Markdown template fragment "${String(path)}" must use an allowed data path.` })
-        }
-        const value = resolveTemplateBinding(node[1], renderData(state), "markdown")
-        if (typeof value !== "string") {
-          throw diagnostics.MARKDOWN_TEMPLATE_R0020({ message: `[vitehub] Markdown template Insert markdown prop "${String(path ?? "markdown")}" must resolve to a string.` })
-        }
-        const fragment = hasCustomPlugins
-          ? await parseMarkdown(value, { ...parseOptions, plugins: templatePlugins(...htmlPlugins, ...(customPlugins ?? [])) })
-          : await defaultInsertParser(value)
-        if (parent && (parent[0] === "p" || state.context.inline)) {
-          if (!fragment.nodes.length) return ""
-          if (fragment.nodes.length !== 1 || !Array.isArray(fragment.nodes[0]) || fragment.nodes[0][0] !== "p") {
-            throw diagnostics.MARKDOWN_TEMPLATE_R0021({ message: "[vitehub] Markdown template fragment cannot contain block Markdown when used inline. Put :insert on its own line, separated by blank lines." })
-          }
-          // SAFETY: The check above establishes a paragraph element whose remaining tuple entries are child nodes.
-          return await renderNodes(fragment.nodes[0].slice(2) as Node[], literalState(state), parent)
-        }
-        return await renderNodes(fragment.nodes, literalState(state), parent)
-      },
-      A: async (node, state, parent) => {
-        rejectBoundStyle(node[1])
-        const props = resolveScalarTemplateAttributes(node[1], renderData(state))
-        const authoredHtml = node[1].$?.html === 1
-        rejectBoundEventHandlers(node[1])
-        const sanitized = authoredHtml ? await sanitizeUrlAttributes("a", props, node[1]) : props
-        const href = Object.hasOwn(node[1], ":href")
-          ? await safeLinkDestination(resolveScalarTemplateBinding({ ":value": node[1][":href"] }, renderData(state)), String(node[1][":href"]))
-          : authoredHtml ? sanitized.href : undefined
-        if (href === undefined) return await renderLink(node, state, parent)
-        // SAFETY: Preserve the element tag and children, replacing only its resolved attributes.
-        return await renderLink([node[0], { ...sanitized, href }, ...node.slice(2)] as ElementNode, state, parent)
-      },
-      Img: async (node, state, parent) => {
-        rejectBoundEventHandlers(node[1])
-        if (node[1].$?.html !== 1) return await state.handlers.img!(node, state, parent)
-        return await renderAuthoredHtml(node, state, parent, "preserve")
-      },
+      insert: insertHandler,
+      Insert: insertHandler,
+      a: aHandler,
+      A: aHandler,
+      img: imgHandler,
+      Img: imgHandler,
       Html: {
         match: node => node[1].$?.html === 1,
         handler: async (node, state, parent) => renderAuthoredHtml(node, state, parent, "markdown"),
@@ -255,7 +338,7 @@ export async function renderMarkdownTemplateInternal(template: string, options: 
 }
 
 function isAutolinkUrl(value: string): boolean {
-  return /^(?:(?:https?|ftp):\/\/|mailto:)[^\s<>\\|]+$/i.test(value) && URL.canParse(value)
+  return value.includes(":") && /^(?:(?:https?|ftp):\/\/|mailto:)[^\s<>\\|]+$/i.test(value) && URL.canParse(value)
 }
 
 async function renderLink(node: ElementNode, state: State, parent: ElementNode | undefined): Promise<string> {

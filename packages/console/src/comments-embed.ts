@@ -1,6 +1,7 @@
 import { and, eq, inArray, ne } from "drizzle-orm"
 import { authSqliteSchema } from "vite-hub/auth/schema"
 
+import { attribute } from "./page.ts"
 import { consoleProjects, projectNotInTrash } from "./projects.ts"
 
 import type { ConsoleDatabase } from "./projects.ts"
@@ -14,10 +15,6 @@ const isolation = {
   "cross-origin-resource-policy": "cross-origin",
   "referrer-policy": "no-referrer",
   "x-content-type-options": "nosniff",
-}
-
-function attribute(value: string): string {
-  return value.replaceAll("&", "&amp;").replaceAll("\"", "&quot;").replaceAll("<", "&lt;").replaceAll(">", "&gt;")
 }
 
 function refused(status: number, text: string): Response {

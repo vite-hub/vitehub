@@ -223,7 +223,7 @@ onBeforeUnmount(() => {
   border-bottom: 1px dotted currentcolor;
   color: var(--ui-text-muted);
   font-family: var(--font-mono);
-  font-size: 0.625rem;
+  font-size: 0.75rem;
 }
 
 .vh-docs-rail-brand-badge-link {

@@ -2,6 +2,8 @@ import { posix } from "node:path"
 import { createHash } from "node:crypto"
 import { mapWithLimit } from "@vite-hub/internal/concurrency"
 
+import { isRecord } from "@vite-hub/internal/object"
+
 import { workspaceError } from "../core/errors.ts"
 import { contentStreamChunks, contentStreamToBytes, decodeFile, isWorkspaceBytes, normalizeWorkspacePath, sha256 } from "../core/path.ts"
 import { createSourceContext, normalizeWorkspaceSources, sourceMountContainsPath, sourceMountIntersectsPath } from "./config.ts"
@@ -850,7 +852,10 @@ async function* iterateMaterializationEntries(
     return
   }
 
-  if (source.source.getItems) {
+  const { fingerprint } = source.source
+  const inheritedGlobReader = source.source.getItems && Reflect.get(source.source.getItems, Symbol.for("vitehub.source.glob.getItems")) === true
+    && !(isRecord(fingerprint) && fingerprint.inferredSource === "glob")
+  if (source.source.getItems && !inheritedGlobReader) {
     const items = await source.source.getItems(ctx)
     const batchable = !source.source.getMeta || items.every(item => item.metadata != null)
     for (const item of items) {

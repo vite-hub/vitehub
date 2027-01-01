@@ -43,7 +43,7 @@ function next(): void {
   color: var(--muted-foreground);
   display: inline-flex;
   flex: none;
-  font-size: 0.6875rem;
+  font-size: 0.75rem;
   font-weight: 600;
   height: 1.625rem;
   justify-content: center;

@@ -25,7 +25,7 @@ index b7907cbbf2..ad9cb92ede 100644
 +  return [...patterns].filter((pattern) => pattern.startsWith("!") || !wildcards.some((base) => pattern !== `${base}*` && pattern.startsWith(base)));
 +}
 +function setupCloudflarePreset(nitro, config) {
-+  if (nitro.options.dev || nitro.options.static || !nitro.options.preset.includes("cloudflare-module")) {
++  if ((nitro.options.viteHubCloudflareAssets && nitro.options.viteHubMarkdownPages !== undefined) || nitro.options.dev || nitro.options.static || !nitro.options.preset.includes("cloudflare-module")) {
 +    return;
 +  }
 +  const cloudflare = nitro.options.cloudflare ||= {};

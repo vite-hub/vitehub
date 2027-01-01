@@ -1,6 +1,6 @@
 {
   "name": "@vite-hub/env",
-  "version": "0.19.0",
+  "version": "0.19.1",
   "description": "Safe build and runtime environment variables for ViteHub.",
   "keywords": [
     "env",
@@ -121,6 +121,7 @@
     "vitest": "catalog:tooling",
     "drizzle-orm": "catalog:database",
     "postgres": "catalog:database",
+    "@electric-sql/pglite": "catalog:database",
     "@libsql/client": "catalog:database",
     "miniflare": "4.20260730.0",
     "nitro": "catalog:unjs"

@@ -111,6 +111,17 @@ Compose passes `VITEHUB_MEMBERS`, the default team settings and the GitHub crede
 
 For `docker run`, stop and remove the old container with `docker stop vitehub-console && docker rm vitehub-console`. Run the [same command](#with-docker-run) again with the updated `.env` and the same volume. A restart alone does not apply the new values.
 
+## Link back to your own site
+
+To give people a way back to the site that the Console belongs to, set both variables in `.env`, then [apply them](#apply-configuration-changes):
+
+```sh [.env]
+VITEHUB_CONSOLE_HOME_LINK_LABEL=Team home
+VITEHUB_CONSOLE_HOME_LINK_URL=https://example.com
+```
+
+The sign-in page shows the link under the sign-in buttons, and the sidebar shows it above the account menu. The URL must use `https:`. Without both variables, the Console shows no link.
+
 ## Run it on Kubernetes
 
 This example uses one replica, one volume, and one Ingress. It replaces the old pod before starting a new one so two pods do not share the SQLite database.
@@ -285,6 +296,7 @@ On startup, the Console also keeps the three newest SQLite backups under `/data/
 | `VITEHUB_CONSOLE_DEFAULT_TEAM` | [Team ID to open for members on sign-in](#open-a-default-team-on-sign-in). |
 | `VITEHUB_CONSOLE_AUTO_ACCEPT_INVITES` | `true` accepts matching invitations to the default team on sign-in. Defaults to `false`. |
 | `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET` | GitHub sign-in. |
+| `VITEHUB_CONSOLE_HOME_LINK_LABEL`, `VITEHUB_CONSOLE_HOME_LINK_URL` | [A link back to your own site](#link-back-to-your-own-site). Both are needed, and the URL must use `https:`. |
 | `VITEHUB_CONSOLE_ALLOW_PRIVATE` | `true` allows links to private addresses. |
 | `PORT`, `HOST` | The listen port and address. The image uses `3000` and `0.0.0.0`. |
 

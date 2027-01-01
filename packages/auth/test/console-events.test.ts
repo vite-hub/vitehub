@@ -178,6 +178,33 @@ describe("Auth Console events", () => {
     expect(await data(api.activity())).toEqual({ enabled: false, events: [] });
   });
 
+  it("computes 30d analytics and 7d activeUsers in a single database aggregate query", async () => {
+    const app = await setup();
+    const now = Date.now();
+    await app.store.append({
+      id: "older-20d",
+      type: "user.signed_in",
+      time: new Date(now - 20 * 86400_000).toISOString(),
+      actor: "user:older-only-user",
+      userId: "older-only-user",
+      metadata: { method: "oauth:github" },
+    });
+    await app.store.append({
+      id: "recent-2d",
+      type: "user.signed_in",
+      time: new Date(now - 2 * 86400_000).toISOString(),
+      actor: "user:recent-only-user",
+      userId: "recent-only-user",
+      metadata: { method: "email-password" },
+    });
+    app.database.queries.length = 0;
+    const overview = await data(app.api.overview());
+    const aggregateQueries = app.database.queries.filter((query) => /UNION ALL/i.test(query));
+    expect(aggregateQueries).toHaveLength(1);
+    expect(overview.activeUsers).toBe(3);
+    expect(overview.analytics?.totals.activeUsers).toBe(4);
+  });
+
   it("does not expose extra properties from a custom event store", async () => {
     const { auth } = await fixture();
     const event = {

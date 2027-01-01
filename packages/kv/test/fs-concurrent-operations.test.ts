@@ -249,3 +249,56 @@ it("omits a key another reader swept before the listing got the lock", async () 
   })
   expect((await driver.listKeys({ limit: 10 })).keys).toEqual([])
 })
+
+it("keeps writes ordered behind a parallel clear and never resurrects expired keys during concurrent reads", async () => {
+  const driver = await openFsLiteDriver(base)
+  const longPad = "x".repeat(300)
+  const expiredKeys: string[] = []
+  const liveUserKeys: string[] = []
+  const otherKeys: string[] = []
+
+  const writes: Array<{ key: string, value: string, options?: Record<string, unknown> }> = []
+  for (let index = 0; index < 120; index++) {
+    const isLong = index % 15 === 0
+    if (index < 20) {
+      const key = isLong ? `user:expired:${index}:${longPad}` : `user:expired:${index}`
+      expiredKeys.push(key)
+      writes.push({ key, value: "stale", options: { ttl: 0.01 } })
+    }
+    else if (index < 90) {
+      const key = isLong ? `user:live:${index}:${longPad}` : `user:live:${index}`
+      liveUserKeys.push(key)
+      writes.push({ key, value: `live-${index}`, options: index % 3 === 0 ? { ttl: 60, metadata: { index } } : undefined })
+    }
+    else {
+      const key = isLong ? `other:${index}:${longPad}` : `other:${index}`
+      otherKeys.push(key)
+      writes.push({ key, value: `keep-${index}`, options: { ttl: 60 } })
+    }
+  }
+  await driver.setItems!(writes)
+  await new Promise(resolve => setTimeout(resolve, 30))
+
+  const clearPromise = Promise.resolve(driver.clear!("user:", {}))
+  const afterWrite = Promise.resolve(driver.setItem!("user:after", "fresh", { ttl: 60 }))
+  const concurrentReads = [
+    ...expiredKeys.map(async (key) => {
+      const value = await driver.getItem(key, {})
+      expect(value).toBeNull()
+    }),
+    ...liveUserKeys.slice(0, 20).map(async (key) => {
+      const value = await driver.getItem(key, {})
+      expect(value === null || String(value).startsWith("live-")).toBe(true)
+    }),
+  ]
+
+  const settled = await Promise.allSettled([clearPromise, afterWrite, ...concurrentReads])
+  expect(settled.filter(result => result.status === "rejected")).toEqual([])
+  await expect(driver.getItem("user:after", {})).resolves.toBe("fresh")
+  for (const key of [...expiredKeys, ...liveUserKeys]) {
+    await expect(driver.getItem(key, {})).resolves.toBeNull()
+  }
+  for (const key of otherKeys) {
+    await expect(driver.getItem(key, {})).resolves.toMatch(/^keep-/)
+  }
+}, 30_000)

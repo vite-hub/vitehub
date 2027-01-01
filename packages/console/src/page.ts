@@ -1,3 +1,5 @@
+import type { ConsoleHomeLink } from "./home-link.ts"
+
 /** The first paint of the Console page. The page draws the frame of this view until its app mounts. */
 export type ConsolePageBoot = "app" | "invite" | "shell" | "sign-in"
 
@@ -30,24 +32,40 @@ export function consolePageBoot(request: Request): ConsolePageBoot {
  */
 export const consoleAccountPath = "/api/account"
 
+const pathsWithNames = /^\/(?:agents|content|databases|invite)\//i
+
 /**
  * Whether the HTML fallback serves the Console page at a path. Routes and assets under /api, /p, /assets, /fonts, /mcp,
- * /page, /.well-known and the retired versioned skill routes answer a JSON 404 instead.
+ * /page, /.well-known and the retired versioned skill routes answer a JSON 404 instead. So does a path with a dot, such
+ * as `/favicon.ico` or `/.env.local`: the Console's own paths have none, except below the prefixes of `pathsWithNames`,
+ * which hold an invocation, a document, a database, a table, or an invitation (`gh.<login>.<uuid>`). Any path below those
+ * gets the page. Add the prefix of a new route with such names.
  */
 export function consolePageServes(pathname: string): boolean {
-  return !/^\/(?:(?:api|p|assets|fonts|mcp|page|\.well-known)(?:\/|$)|skills\/.)/.test(pathname)
+  if (/^\/(?:(?:api|p|assets|fonts|mcp|page|\.well-known)(?:\/|$)|skills\/.)/.test(pathname)) return false
+  return !/\.|%2e/i.test(pathname) || pathsWithNames.test(pathname)
 }
 
 /**
  * The page with the first paint of the request's view. A page of the sidebar also marks its row. With a session cookie,
- * the HTML starts the boot read, so the account loads while the page code downloads.
+ * the HTML starts the boot read, so the account loads while the page code downloads. A home link goes into a `meta`
+ * element that the app reads.
  */
-export function renderConsolePage(html: string, request: Request): string {
+export function renderConsolePage(html: string, request: Request, homeLink?: ConsoleHomeLink): string {
   const boot = consolePageBoot(request)
   const page = boot === "shell" ? /^\/(home|team|team-settings|env-values|mcp-client|trash|settings)\/?$/.exec(new URL(request.url).pathname)?.[1] ?? "" : ""
-  const marked = html.replace('data-vitehub-boot="app" data-vitehub-page=""', `data-vitehub-boot="${boot}" data-vitehub-page="${page}"`)
+  let marked = html.replace('data-vitehub-boot="app" data-vitehub-page=""', `data-vitehub-boot="${boot}" data-vitehub-page="${page}"`)
+  if (homeLink) {
+    const meta = `<meta name="vitehub-console-home-link" content="${attribute(homeLink.label)}" data-href="${attribute(homeLink.href)}">`
+    marked = marked.replace("<head>", () => `<head>\n    ${meta}`)
+  }
   if (boot !== "app" && boot !== "shell") return marked
   return marked.replace("<head>", `<head>\n    <link rel="preload" href="${consoleAccountPath}" as="fetch" crossorigin>`)
+}
+
+/** Escapes a value for a double-quoted HTML attribute. */
+export function attribute(value: string): string {
+  return value.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
 }
 
 /**

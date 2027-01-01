@@ -51,8 +51,13 @@ function syncTriggerStatements(table: string, key: Column, scope: readonly Colum
   const exit = (op: "delete" | "move", condition: string) => `${changes} SELECT ${name}, OLD.${k}, '${op}', ${old}, ${nowSql} WHERE ${condition};`
   const moved = scope.map(column => `OLD.${quote(column.name)} IS NOT NEW.${quote(column.name)}`).join(" OR ")
   const newKey = `OLD.${k} IS NOT NEW.${k}`
-  const conflict = unique.map(columns => `(${columns.map(({ name: column, collation }) => `"t".${quote(column)} = NEW.${quote(column)} COLLATE ${quote(collation)}`).join(" AND ")})`).join(" OR ")
-  const replaced = (other: string) => `${changes} SELECT ${name}, "t".${k}, 'move', ${oldRowSql([key, ...scope], `"t"`)}, ${nowSql} FROM ${target} AS "t" WHERE ${other} AND (${conflict || "0"});`
+  const match = (columns: readonly UniqueColumn[], qualifier: string) => `(${columns.map(({ name: column, collation }) => `${qualifier}${quote(column)} = NEW.${quote(column)} COLLATE ${quote(collation)}`).join(" AND ")})`
+  const conflict = unique.length === 0
+    ? "(0)"
+    : unique.length === 1
+      ? `(${match(unique[0]!, `"t".`)})`
+      : `"t".${k} IN (${unique.map(columns => `SELECT ${k} FROM ${target} WHERE ${match(columns, "")}`).join(" UNION ")})`
+  const replaced = (other: string) => `${changes} SELECT ${name}, "t".${k}, 'move', ${oldRowSql([key, ...scope], `"t"`)}, ${nowSql} FROM ${target} AS "t" WHERE ${other} AND ${conflict};`
   return [
     `CREATE TRIGGER ${quote(onInsert)} AFTER INSERT ON ${target} BEGIN ${put} END`,
     [

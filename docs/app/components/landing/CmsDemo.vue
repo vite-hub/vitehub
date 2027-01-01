@@ -597,7 +597,7 @@ function applySuggestion() {
 .rendered :deep(ul[class]), .rendered :deep(ol[class]) { padding: 0; margin: 0; list-style: none; }
 .rendered :deep(li[class]) { margin: 0; }
 .ui-sdk :deep([data-comark-block]) { margin: 0.75rem 0; padding: 0.25rem 0.75rem 0.5rem; border: 1px dashed var(--ui-border-accented, currentColor); border-radius: 0.5rem; }
-.ui-sdk :deep([data-comark-block])::before { content: "::" attr(data-comark-block); display: block; font: 500 0.6875rem/1.8 ui-monospace, monospace; color: var(--ui-text-muted, gray); }
+.ui-sdk :deep([data-comark-block])::before { content: "::" attr(data-comark-block); display: block; font: 500 0.75rem/1.8 ui-monospace, monospace; color: var(--ui-text-muted, gray); }
 .playback :deep(.ProseMirror > p:first-child) {
   min-height: 2lh;
 }

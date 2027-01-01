@@ -222,6 +222,32 @@ describe.each(databases)("outbox on %s", (_, open) => {
     expect(JSON.stringify(plans[0])).not.toContain("CORRELATED")
   })
 
+  it("handles namespace edge cases, colon markers, and prefix non-collisions", async () => {
+    const { db, outbox, stage } = await openOutbox(open)
+    await stage({ idempotencyKey: "k-plain", payload: 1, topic: "mail" })
+    await stage({ idempotencyKey: "k-leading", payload: 2, topic: ":leading" })
+    await stage({ idempotencyKey: "k-multi", payload: 3, topic: "a:b:c" })
+
+    expect((await outbox.list()).map(entry => entry.topic)).toEqual(["mail"])
+    expect((await outbox.list({ namespace: "" })).map(entry => entry.topic)).toEqual([":leading"])
+    expect((await outbox.list({ namespace: "a" })).map(entry => entry.topic)).toEqual(["a:b:c"])
+    expect(await outbox.list({ namespace: ":" })).toEqual([])
+    expect(await outbox.list({ namespace: "a:b" })).toEqual([])
+
+    const put = async (topic: string, idempotencyKey: string, id?: string) => {
+      await db.transaction(tx => outbox.stage(tx, { idempotencyKey, payload: null, topic }, () => {}, id === undefined ? {} : { id }))
+    }
+    await put("keys:key", "h-1", "evt_1")
+    await put("keys:key", "h-10", "evt_10")
+    await put("keys:key", "h-colon-used", "x:y")
+    await put("keys:key", "h-colon-orphan", "x:z")
+    await put("events:one", "evt_10")
+    await put("events:one", "x:y:replay:1")
+
+    await outbox.pruneGroups("keys:key", "events", ["evt_1", "evt_10", "x:y", "x:z"])
+    expect((await outbox.list({ namespace: "keys" })).map(entry => entry.id).sort()).toEqual(["evt_10", "x:y"])
+  })
+
   it("keeps a staged message only when the transaction commits", async () => {
     const { db, outbox, stage } = await openOutbox(open)
     const committed: string[] = []
@@ -506,7 +532,7 @@ describe("Cloudflare Postgres outbox", () => {
         await db.transaction(tx => outbox.stage(tx, { payload: { index }, topic: "jobs" }, () => {}))
       })
     }
-    expect(counts).toEqual({ advisory: 1, ddl: 7 })
+    expect(counts).toEqual({ advisory: 1, ddl: 9 })
     await runWithActiveCloudflareEnv(primaryEnv, async () => {
       expect(await outbox.list()).toHaveLength(10)
     })
@@ -514,7 +540,7 @@ describe("Cloudflare Postgres outbox", () => {
     await runWithActiveCloudflareEnv(secondaryEnv, async () => {
       await db.transaction(tx => outbox.stage(tx, { payload: { secondary: true }, topic: "jobs" }, () => {}))
     })
-    expect(counts).toEqual({ advisory: 2, ddl: 14 })
+    expect(counts).toEqual({ advisory: 2, ddl: 18 })
   })
 })
 
@@ -609,5 +635,142 @@ describe("outbox marker state and list query plans", () => {
       }
     }
     client.close()
+  })
+
+  it("uses namespace expression and idempotency_key indexes without temp B-tree sorts on SQLite", async () => {
+    const client = createClient({ url: ":memory:" })
+    const config = { connection: { url: ":memory:" }, dialect: "sqlite", name: "default" } as RuntimeDrizzleDatabaseConfig
+    const db = createDrizzleSqliteAdapter(config, {}, {
+      libsql: { createClient: () => client, drizzle: createLibsqlDrizzle },
+      missingConnection: "a URL",
+      requireRemoteUrl: false,
+    }) as unknown as TestDatabase
+    const outbox = createOutbox(db as never)
+    await db.transaction(tx => outbox.stage(tx, { idempotencyKey: "evt_1", payload: 1, topic: "vitehub-events:audit" }, () => {}))
+    await db.transaction(tx => outbox.stage(tx, { idempotencyKey: "h-colon", payload: null, topic: "vitehub-event-keys:key" }, () => {}, { id: "x:y" }))
+    await db.transaction(tx => outbox.stage(tx, { idempotencyKey: "x:y:replay:1", payload: 2, topic: "vitehub-events:audit" }, () => {}))
+    await db.transaction(tx => outbox.stage(tx, { idempotencyKey: "q1", payload: 3, topic: "mail" }, () => {}))
+
+    const captured: Array<{ label: string, statement: unknown }> = []
+    let label = ""
+    const origAll = db.all!.bind(db)
+    const traced = createOutbox(new Proxy(db, {
+      get: (target, key) => key === "all"
+        ? (statement: unknown) => {
+            if (label) captured.push({ label, statement })
+            return origAll(statement as never)
+          }
+        : Reflect.get(target, key),
+    }) as never)
+    await traced.list({ limit: 1 })
+
+    label = "ns"
+    await traced.list({ namespace: "vitehub-events", limit: 100 })
+    label = "default-ns"
+    await traced.list({ limit: 100 })
+    label = "ns-failed"
+    await traced.list({ namespace: "vitehub-events", state: "failed", limit: 100 })
+    label = "ns-pending"
+    await traced.list({ namespace: "vitehub-events", state: "pending", limit: 100 })
+    label = "prune-targeted"
+    await traced.pruneGroups("vitehub-event-keys:key", "vitehub-events", ["x:y"])
+    label = ""
+
+    const { dialect } = db as unknown as { dialect: { sqlToQuery: (query: unknown) => { sql: string, params: unknown[] } } }
+    for (const item of captured) {
+      const { sql: text, params } = dialect.sqlToQuery(item.statement)
+      const plan = await client.execute({ sql: `EXPLAIN QUERY PLAN ${text}`, args: params as never })
+      const details = plan.rows.map(row => String(row.detail)).join(" | ")
+      if (item.label === "ns" || item.label === "default-ns") {
+        expect(details).toContain("vitehub_outbox_ns_created")
+        expect(details).not.toContain("TEMP B-TREE")
+        expect(details).not.toContain("SCAN vitehub_outbox")
+      }
+      else if (item.label === "ns-failed") {
+        expect(details).toContain("vitehub_outbox_ns_state_created")
+        expect(details).not.toContain("TEMP B-TREE")
+      }
+      else if (item.label === "ns-pending") {
+        expect(details).toContain("vitehub_outbox_ns_state_created")
+      }
+      else if (item.label === "prune-targeted") {
+        expect(details).toContain("sqlite_autoindex_vitehub_outbox_1")
+        expect(details).toContain("vitehub_outbox_idempotency_key")
+      }
+    }
+    client.close()
+  })
+
+  it("uses namespace expression and idempotency_key indexes without sorts on PGlite", async () => {
+    const db = drizzlePglite({ client: pglite }) as unknown as TestDatabase
+    trackPostgresTransactionScopes(db as never)
+    await reset(db)
+    const outbox = createOutbox(db as never)
+    await db.transaction(tx => outbox.stage(tx, { idempotencyKey: "init", payload: 1, topic: "mail" }, () => {}))
+
+    const baseTime = 1_700_000_000_000
+    await pglite.exec(`
+      INSERT INTO vitehub_outbox (id, topic, idempotency_key, payload, options, state, attempts, next_attempt_at, claimed_until, last_error, created_at, sent_at)
+      SELECT
+        'row_' || lpad(i::text, 5, '0'),
+        CASE WHEN i % 2 = 0 THEN 'vitehub-events:listener-' || (i % 4) ELSE 'queue-' || (i % 4) END,
+        CASE WHEN i % 2 = 0 THEN 'evt_' || i ELSE 'row_' || lpad(i::text, 5, '0') END,
+        '{"i":' || i || '}',
+        NULL,
+        CASE WHEN i % 2 = 1 AND i % 3 = 0 THEN 'failed' WHEN i % 2 = 0 AND i % 15 = 0 THEN 'failed' ELSE 'sent' END,
+        1,
+        ${baseTime} + i,
+        NULL,
+        NULL,
+        ${baseTime} + i,
+        ${baseTime} + i
+      FROM generate_series(0, 2999) AS s(i);
+      INSERT INTO vitehub_outbox (id, topic, idempotency_key, payload, options, state, attempts, next_attempt_at, claimed_until, last_error, created_at, sent_at)
+      VALUES ('x:y', 'vitehub-event-keys:key', 'hash-xy', 'null', NULL, 'marker', 0, ${baseTime}, NULL, NULL, ${baseTime}, NULL),
+             ('del_xy', 'vitehub-events:audit', 'x:y:replay:1', '{}', NULL, 'sent', 1, ${baseTime}, NULL, NULL, ${baseTime}, ${baseTime});
+      ANALYZE vitehub_outbox;
+    `)
+
+    const captured: Array<{ label: string, statement: unknown }> = []
+    let label = ""
+    const origExecute = db.execute!.bind(db)
+    const traced = createOutbox(new Proxy(db, {
+      get: (target, key) => key === "execute"
+        ? (statement: unknown) => {
+            if (label) captured.push({ label, statement })
+            return origExecute(statement as never)
+          }
+        : Reflect.get(target, key),
+    }) as never)
+    await traced.list({ limit: 1 })
+
+    label = "ns"
+    expect(await traced.list({ namespace: "vitehub-events", limit: 50 })).toHaveLength(50)
+    label = "default-ns"
+    expect(await traced.list({ limit: 50 })).toHaveLength(50)
+    label = "ns-failed"
+    expect(await traced.list({ namespace: "vitehub-events", state: "failed", limit: 50 })).toHaveLength(50)
+    label = "prune-targeted"
+    await traced.pruneGroups("vitehub-event-keys:key", "vitehub-events", ["x:y"])
+    label = ""
+
+    const { dialect } = db as unknown as { dialect: { sqlToQuery: (query: unknown) => { sql: string, params: unknown[] } } }
+    for (const item of captured) {
+      const { sql: text, params } = dialect.sqlToQuery(item.statement)
+      const plan = await pglite.query<{ "QUERY PLAN": string }>(`EXPLAIN (ANALYZE, BUFFERS) ${text}`, params)
+      const planText = plan.rows.map(row => row["QUERY PLAN"]).join("\n")
+      if (item.label === "ns" || item.label === "default-ns") {
+        expect(planText).toContain("vitehub_outbox_ns_created")
+        expect(planText).not.toContain("Sort ")
+      }
+      else if (item.label === "ns-failed") {
+        expect(planText).toContain("vitehub_outbox_ns_state_created")
+        expect(planText).not.toContain("Sort ")
+      }
+      else if (item.label === "prune-targeted") {
+        expect(planText).toContain("Index Scan using vitehub_outbox_idempotency_key")
+        expect(planText).not.toContain("Seq Scan")
+      }
+    }
   })
 })

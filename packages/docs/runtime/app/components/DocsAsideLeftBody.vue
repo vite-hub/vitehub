@@ -467,7 +467,7 @@ function toggleGroup(pageGroup: DocsSidebarGroup<DocsAppPage>, event: Event) {
   margin-inline-start: auto;
   color: var(--ui-text-dimmed);
   font-family: var(--font-mono);
-  font-size: 0.6875rem;
+  font-size: 0.75rem;
   font-variant-numeric: tabular-nums;
   letter-spacing: 0;
   text-transform: none;

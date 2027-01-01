@@ -1,4 +1,4 @@
-import { test } from 'vitest'
+import { onTestFinished, test } from 'vitest'
 import { maintainerApproval } from '../src/babysitter/approval.ts'
 import assert from 'node:assert/strict'
 import { DatabaseSync } from 'node:sqlite'
@@ -278,6 +278,28 @@ test('admitApproved takes an outside PR once a maintainer approves it, keeps it 
   assert.equal((await inbox.get(repository, 8))?.status, 'terminal')
   const denied = normalizePullRequest(outside(approved, '2026-11-21T10:00:00Z', 'blocked'))
   assert.equal(inbox.eligible(repository, denied, (await inbox.get(repository, 8))!), false)
+})
+
+test.each([
+  ['approved', 1],
+  ['changes_requested', 0],
+] as const)('an outside PR whose last maintainer review is %s keeps that review when it leaves the queue and comes back', async (state, claims) => {
+  const inbox = new PullRequestInbox({path: ':memory:', repositories: [repository], admitApproved: true, filter: { author: { allow: ['onmax'] }, labels: { deny: ['skip'] } }})
+  onTestFinished(() => inbox.close())
+  const head = 'a'.repeat(40)
+  const outside = (minute: number, patch: Record<string, unknown> = {}) => pr({ number: 8, user: { login: 'outsider' }, author_association: 'CONTRIBUTOR', head: { sha: head, ref: 'fix', repo: { full_name: 'outsider/vitehub' } }, updated_at: `2026-11-21T10:0${minute}:00Z`, ...patch })
+  const review = (id: number, decision: string, login: string) => post(inbox, `review-${id}`, 'pull_request_review', { action: 'submitted', sender: { login }, pull_request: outside(0),
+    review: { id, state: decision, commit_id: head, author_association: 'OWNER', user: { login, type: 'User' }, submitted_at: `2026-11-21T10:00:0${id}Z` } })
+  await post(inbox, 'opened', 'pull_request', { action: 'opened', sender: { login: 'outsider' }, pull_request: outside(0) })
+  await review(1, 'approved', 'onmax')
+  await review(2, state, 'maintainer')
+  await post(inbox, 'closed', 'pull_request', { action: 'closed', sender: { login: 'vitehub-bot[bot]' }, pull_request: outside(1, { state: 'closed' }) })
+  assert.equal((await inbox.get(repository, 8))?.status, 'terminal')
+  await post(inbox, 'reopened', 'pull_request', { action: 'reopened', sender: { login: 'vitehub-bot[bot]' }, pull_request: outside(2) })
+  await post(inbox, 'labeled', 'pull_request', { action: 'labeled', sender: { login: 'onmax' }, pull_request: outside(3, { labels: ['skip'] }) })
+  assert.equal((await inbox.get(repository, 8))?.status, 'terminal')
+  await post(inbox, 'unlabeled', 'pull_request', { action: 'unlabeled', sender: { login: 'onmax' }, pull_request: outside(4, { labels: [] }) })
+  assert.equal((await inbox.claim(1)).length, claims)
 })
 
 test('admitApproved keeps an approval through a base update that the host asked for, and only that one', async t => {

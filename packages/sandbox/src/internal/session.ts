@@ -75,6 +75,10 @@ export interface RuntimeSession {
   }>;
   runWithInput?(options: RuntimeCommandOptions, input: Uint8Array): ReturnType<RuntimeSession["run"]>;
   spawn?(options: RuntimeCommandOptions): Promise<RuntimeProcess>;
+  statFile?(options: {
+    abortSignal?: AbortSignal;
+    path: string;
+  }): Promise<SandboxFileEntry | null>;
   stop(): Promise<void>;
   /** Set by the shared toolchain step before requirement checks. */
   toolchain?: SandboxResolvedToolchain;
@@ -249,6 +253,16 @@ export function createSandboxSession(
           recursive: options?.recursive,
         });
       },
+      ...(runtime.statFile
+        ? {
+            async stat(path: string, options?: { signal?: AbortSignal }) {
+              return await runtime.statFile!({
+                abortSignal: operationSignal(options?.signal),
+                path,
+              });
+            },
+          }
+        : {}),
       async writeFile(path, contents, options) {
         await runtime.writeBinaryFile({
           abortSignal: operationSignal(options?.signal),

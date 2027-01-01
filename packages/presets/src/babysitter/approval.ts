@@ -23,11 +23,17 @@ const reviewer = (review: GitHubEvidence) => String(review.user?.login ?? review
 
 type ReviewEvidence = { reviews: Record<string, GitHubEvidence> };
 
+const isDecisive = (review: GitHubEvidence): boolean => !review.deleted && hasWriteAccess(review.author_association ?? review.authorAssociation)
+  && ["APPROVED", "CHANGES_REQUESTED"].includes(String(review.state ?? "").toUpperCase());
+
+/** The reviews that `maintainerApproval()` reads, by the same keys. */
+export const approvalEvidence = (reviews: Record<string, GitHubEvidence>): Record<string, GitHubEvidence> =>
+  Object.fromEntries(Object.entries(reviews).filter(([, review]) => isDecisive(review)));
+
 function decisiveReviews(snapshot: ReviewEvidence): Map<string, GitHubEvidence> {
   const latest = new Map<string, GitHubEvidence>();
   const decisive = Object.values(snapshot.reviews)
-    .filter(review => !review.deleted && hasWriteAccess(review.author_association ?? review.authorAssociation)
-      && ["APPROVED", "CHANGES_REQUESTED"].includes(String(review.state ?? "").toUpperCase()))
+    .filter(isDecisive)
     .sort((a, b) => String(a.submitted_at ?? a.submittedAt ?? "").localeCompare(String(b.submitted_at ?? b.submittedAt ?? "")));
   for (const review of decisive) {
     const login = reviewer(review);

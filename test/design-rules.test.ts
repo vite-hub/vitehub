@@ -19,6 +19,16 @@ const surfaces = [
 
 const boxSurfaces = [...surfaces, "packages/ui/registry", "packages/ui/styles"]
 
+const textSurfaces = [
+  ...boxSurfaces,
+  "packages/ui/comment-marks.css",
+  "packages/internal/src/runtime",
+  "packages/channels/src/simulator/page.ts",
+  "packages/comments/src",
+  "packages/connections/src",
+  "packages/vite-hub/src/page",
+]
+
 const allowed = [
   "packages/docs/runtime/theme/vitehub.css",
   "packages/vite-hub/src/console/runtime/client/theme.css",
@@ -336,6 +346,36 @@ function scanSpacing(file: string, text: string): Finding[] {
   return findings
 }
 
+const textSizes = new Set([12, 13, 14, 16])
+
+const initialSelectors = new Set([
+  ".avatar",
+  '&[data-size="sm"] [data-slot="avatar"]',
+  '& [data-slot="comment-reply-header"] [data-slot="avatar-stack-item"]',
+  ".vitehub-app-crumb .vitehub-app-crumb__logo",
+  ".vitehub-account-shell .vitehub-account-shell__logo",
+  '[data-slot="avatar"][data-size="xs"]',
+  '[data-slot="avatar"][data-size="sm"]',
+  ".vitehub-apps__avatar",
+  ".vitehub-switcher__rail .vitehub-switcher__team-logo",
+])
+
+function scanTextSizes(file: string, text: string): Finding[] {
+  const source = cssWithoutComments(file, withoutComments(file, text))
+  const sizes = /(?<![\w-])(?:font(?:-size|Size)?\s*:\s*["'`]?(?:[1-9]00\s+)?|font-size=["']|text-\[(?:length:)?)(\d*\.?\d+)(rem|px)?(?![\w.%])/g
+  return [...source.matchAll(sizes)].flatMap((match) => {
+    const size = pixels(match[1]!, match[2] ?? "px")
+    if (size === 0 || size > 16 || textSizes.has(Number(size.toFixed(3)))) return []
+    if (size < 12 && file.endsWith("/console-avatar.vue") && /\bsize-[1-6]\s+$/.test(source.slice(0, match.index))) return []
+    const block = source.lastIndexOf("{", match.index)
+    const selector = source.slice(source.lastIndexOf("}", block) + 1, block).split("{").at(-1)!
+    const dimensions = [...source.slice(block, source.indexOf("}", match.index)).matchAll(/\b(?:width|height):\s*([\d.]+)(rem|px)\b/g)]
+    const initials = size < 12 && initialSelectors.has(selector.trim()) && dimensions.length > 0 && dimensions.every(dim => pixels(dim[1]!, dim[2]!) <= 24)
+    if (initials) return []
+    return [{ file, line: source.slice(0, match.index).split("\n").length, rule: "text size", text: match[0] }]
+  })
+}
+
 function scanIcons(file: string, source: string): Finding[] {
   const patterns = [
     /\brotate-cw\b|\bRotateCw\b|\blucide[-:]settings-2\b|\bSettings2\b|↗/g,
@@ -344,14 +384,35 @@ function scanIcons(file: string, source: string): Finding[] {
   return patterns.flatMap(pattern => [...source.matchAll(pattern)].map(match => ({ file, line: source.slice(0, match.index + match[0].length).split("\n").length, rule: "icon", text: match[0].split("\n").at(-1)!.trim() })))
 }
 
-function scanBoxes(scanFile: (file: string, text: string) => Finding[], exempt: string[] = []): Finding[] {
-  const files = new Set(boxSurfaces.flatMap((surface) => {
+function scanBoxes(scanFile: (file: string, text: string) => Finding[], exempt: string[] = [], roots = boxSurfaces): Finding[] {
+  const files = new Set(roots.flatMap((surface) => {
     const root = join(repoRoot, surface)
-    return surface.endsWith(".css") ? [root] : walkFiles(root, { ignoreDirs }).filter(file => sourceFile.test(file) || /\.(tsx|svelte)$/.test(file))
+    return /\.(css|ts)$/.test(surface) ? [root] : walkFiles(root, { ignoreDirs }).filter(file => sourceFile.test(file) || /\.(tsx|svelte)$/.test(file))
   }).map(file => relative(repoRoot, file)))
   return [...files].sort()
     .filter(path => !path.endsWith(".test.ts") && ![...allowed, ...exempt].some(prefix => path.startsWith(prefix)))
     .flatMap(path => scanFile(path, readFileSync(join(repoRoot, path), "utf8")))
+}
+
+const drawingsAndDataLines = [
+  "docs/app/components/landing/",
+  "docs/app/pages/cms.vue",
+  "packages/docs/src/navigation.ts",
+  "packages/ui/registry/line-chart/",
+  "packages/ui/src/motion/",
+  "playground/illustrations/",
+  "packages/vite-hub/src/console/runtime/components/console-database.vue",
+]
+
+function scanIconStrokes(file: string, text: string): Finding[] {
+  const source = cssWithoutComments(file, withoutComments(file, text))
+  return [...source.matchAll(/(?<![\w[-])(?:stroke-width|strokeWidth)\\?["']?\s*[:=]\s*\{?\\?["']?(\d*\.?\d+)/g)]
+    .filter((match) => {
+      const stroke = Number(match[1])
+      const checkbox = stroke === 3 && source.slice(Math.max(0, match.index - 700), match.index).includes("checkbox")
+      return stroke !== 1.5 && stroke <= 3 && !checkbox
+    })
+    .map(match => ({ file, line: source.slice(0, match.index).split("\n").length, rule: "icon stroke", text: match[0] }))
 }
 
 describe("design rules", () => {
@@ -430,6 +491,18 @@ describe("design rules", () => {
     expect(scanIcons("a.vue", `<a target="_blank">Docs</a><RouterLink to="/x"><Icon name="i-lucide-arrow-up-right" /></RouterLink>`)).toEqual([])
   })
 
+  it("draws every icon with a 1.5px stroke", () => {
+    const found = scanBoxes(scanIconStrokes, drawingsAndDataLines).map(finding => `${finding.file}:${finding.line} ${finding.text}`)
+    expect(found, `Leave the stroke to the design system, or use 1.5. See docs/design/components.md#icons.\n${found.join("\n")}`).toEqual([])
+  })
+
+  it("finds icons with another stroke", () => {
+    const flagged = ["svg { stroke-width: 1.75; }", '<Icon stroke-width="2" />', "<Icon strokeWidth={1.75} />", 'h("path", { "stroke-width": "2" })', '"<g stroke-width=\\"2\\">"']
+    for (const source of flagged) expect(scanIconStrokes("a.ts", source), source).toHaveLength(1)
+    expect(scanIconStrokes("a.ts", 'svg { stroke-width: 1.5; } h("path", { "stroke-width": 1.5 })')).toEqual([])
+    expect(scanIconStrokes("a.css", '[data-slot="checkbox-indicator"] > svg { stroke-width: 3; } .other svg { width: 1rem; } .dot { stroke-width: 5; }')).toEqual([])
+  })
+
   it("uses only the spaces of the design system", () => {
     const found = scanBoxes(scanSpacing).map(finding => `${finding.file}:${finding.line} ${finding.text}`)
     expect(found, `Use a step of the spacing scale, or calc() to line up with another part. See docs/design/tokens.md#spacing.\n${found.join("\n")}`).toEqual([])
@@ -449,6 +522,35 @@ describe("design rules", () => {
       "<i class=\"ps-[1.125rem]\" />",
       "<i class=\"ps-[calc(1rem+0.375rem)]\" />",
     ].join("\n")).map(finding => finding.line)).toEqual([2, 3, 6, 9, 10])
+  })
+
+  it("uses only the text sizes of the design system", () => {
+    const found = scanBoxes(scanTextSizes, [], textSurfaces).map(finding => `${finding.file}:${finding.line} ${finding.text}`)
+    expect(found, `Use 12px, 13px, 14px, or 16px. See docs/design/tokens.md#type.\n${found.join("\n")}`).toEqual([])
+  })
+
+  it("keeps avatar overflow counts at 12px regardless of the avatar size", () => {
+    const css = readFileSync(join(repoRoot, "packages/ui/registry/avatar-stack/avatar-stack.css"), "utf8")
+    expect(css).toMatch(/\[data-slot="avatar-stack-count"\]\s*\{[^}]*font-size:\s*0\.75rem;/)
+  })
+
+  it("finds text sizes off the scale", () => {
+    expect(scanTextSizes("example.vue", [
+      ".a { font-size: 0.75rem }",
+      ".b { font-size: 0.6875rem }",
+      ".c { font: 500 11px/1 sans-serif }",
+      ".d { font-size: 15px }",
+      ".e { font-size: 1.5rem }",
+      ".f { font-size: max(0.85em, 0.75rem) }",
+      ".avatar { font-size: 9px; height: 24px }",
+      ".avatar { font-size: 15px }",
+      "<i class=\"text-[10px]/3\" />",
+      "<i class=\"text-[13px]\" />",
+      "<text font-size=\"10\" />",
+      "{ fontSize: \"12.5px\" }",
+      ".avatar { font-size: 10px; height: 2rem }",
+      ".avatar-count { height: 20px; font-size: 10px }",
+    ].join("\n")).map(finding => finding.line)).toEqual([2, 3, 4, 8, 9, 11, 12, 13, 14])
   })
 
   describe("hand-written motion", () => {

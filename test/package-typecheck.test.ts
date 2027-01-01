@@ -111,3 +111,32 @@ describe("package type tests", () => {
     expect(checked).toContain(file.replaceAll("\\", "/"))
   })
 })
+
+describe("package typecheck builds", () => {
+  const packagesDir = fileURLToPath(new URL("../packages/", import.meta.url))
+  const packages = readdirSync(packagesDir).flatMap((name) => {
+    const packageDir = join(packagesDir, name)
+    if (!existsSync(join(packageDir, "package.json"))) return []
+    const { scripts } = JSON.parse(readFileSync(join(packageDir, "package.json"), "utf8")) as { scripts?: Record<string, string> }
+    return scripts?.typecheck && !/-t vite-hub#build/.test(scripts.typecheck) ? [[name, packageDir, scripts.typecheck] as const] : []
+  })
+
+  it.each(packages)("%s builds vite-hub first when the files it checks import it", (_, packageDir, script) => {
+    const queue = [...script.matchAll(/-p\s+(\S+)/g)].flatMap((match) => {
+      const configPath = join(packageDir, match[1]!)
+      const { config } = ts.readConfigFile(configPath, ts.sys.readFile)
+      return ts.parseJsonConfigFileContent(config, ts.sys, packageDir, undefined, configPath).fileNames
+    })
+    const seen = new Set<string>()
+    const importers: string[] = []
+    for (let file = queue.pop(); file; file = queue.pop()) {
+      if (seen.has(file) || file.includes("/node_modules/") || !ts.sys.fileExists(file)) continue
+      seen.add(file)
+      for (const { fileName } of ts.preProcessFile(readFileSync(file, "utf8"), true, true).importedFiles) {
+        if (fileName === "vite-hub" || fileName.startsWith("vite-hub/")) importers.push(file)
+        else if (fileName.startsWith(".")) queue.push(join(file, "..", fileName))
+      }
+    }
+    expect(importers).toEqual([])
+  }, 60_000)
+})

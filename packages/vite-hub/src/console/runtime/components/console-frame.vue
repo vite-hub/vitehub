@@ -175,7 +175,7 @@ const dashboard = provideConsoleDashboard("vitehub-console-v3", "rem");
   display: inline-flex;
   flex-shrink: 0;
   font-family: var(--font-mono);
-  font-size: 0.625rem;
+  font-size: 0.75rem;
   font-weight: 600;
   height: 1rem;
   justify-content: center;

@@ -1,4 +1,4 @@
-import { realpath, writeFile } from "node:fs/promises";
+import { mkdir, realpath, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { runInNewContext } from "node:vm";
 
@@ -281,5 +281,66 @@ describe("SandboxSession", () => {
       recursive: true,
     })).rejects.toBe(failure);
     expect(listedPaths.length).toBeLessThan(13);
+  });
+
+  it("exposes optional fs.stat when runtime.statFile is provided and omits it otherwise", async () => {
+    const baseRuntime = (): RuntimeSession => ({
+      defaultWorkingDirectory: "/workspace",
+      id: "stat-wire",
+      async existsFile() { return true; },
+      async listFiles() { return []; },
+      async makeDirectory() {},
+      async readBinaryFile() { return null; },
+      async removeFile() {},
+      async run() { return { exitCode: 0, stderr: "", stdout: "" }; },
+      async stop() {},
+      async writeBinaryFile() {},
+    });
+    const withoutStat = createSandboxSession(baseRuntime(), {
+      executionAuthority: { filesystem: { mode: "isolated" }, network: "none", runtime: "custom" },
+    } as never);
+    expect(withoutStat.fs.stat).toBeUndefined();
+
+    let receivedSignal: AbortSignal | undefined;
+    const withStat = createSandboxSession({
+      ...baseRuntime(),
+      async statFile({ abortSignal, path }) {
+        receivedSignal = abortSignal;
+        return path === "/workspace/a.txt" ? { path, size: 7, type: "file" } : null;
+      },
+    }, {
+      executionAuthority: { filesystem: { mode: "isolated" }, network: "none", runtime: "custom" },
+    } as never);
+    const controller = new AbortController();
+    await expect(withStat.fs.stat!("/workspace/a.txt", { signal: controller.signal })).resolves.toEqual({
+      path: "/workspace/a.txt",
+      size: 7,
+      type: "file",
+    });
+    expect(receivedSignal).toBe(controller.signal);
+    await expect(withStat.fs.stat!("/workspace/missing.txt")).resolves.toBeNull();
+  });
+
+  it("lists trusted-host files, directories, and symlinks deterministically with exclusions", async () => {
+    const workspace = await tempRoot("vitehub-trusted-walk-");
+    await mkdir(join(workspace, "a/nested"), { recursive: true });
+    await mkdir(join(workspace, "excluded/deep"), { recursive: true });
+    await writeFile(join(workspace, "a/nested/file.txt"), "hello");
+    await writeFile(join(workspace, "excluded/deep/secret.txt"), "secret");
+    await symlink(join(workspace, "a/nested/file.txt"), join(workspace, "a/link.txt"));
+    await symlink(join(workspace, "missing"), join(workspace, "dangling.txt"));
+
+    const session = await openTrustedHost({ cwd: workspace });
+    const listed = await session.fs.list(session.cwd, {
+      exclude: [`${session.cwd}/excluded`],
+      recursive: true,
+    });
+    expect(listed).toEqual([
+      { path: `${session.cwd}/a`, size: undefined, type: "directory" },
+      { path: `${session.cwd}/a/link.txt`, size: undefined, type: "symlink" },
+      { path: `${session.cwd}/a/nested`, size: undefined, type: "directory" },
+      { path: `${session.cwd}/a/nested/file.txt`, size: 5, type: "file" },
+      { path: `${session.cwd}/dangling.txt`, size: undefined, type: "symlink" },
+    ]);
   });
 });

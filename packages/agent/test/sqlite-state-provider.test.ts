@@ -663,9 +663,10 @@ describe("SQLite Agent State Provider", () => {
       expect(cacheValues[119]).toBe(119)
 
       expect(txCalls).toBe(0)
-      expect(batchReadCalls).toBe(2)
+      expect(batchReadCalls).toBe(0)
       expect(recordedSql.every(({ sql }) => /^(SELECT|WITH)\b/i.test(sql.trim()))).toBe(true)
       expect(recordedSql.every(({ args }) => args.length <= 90)).toBe(true)
+      expect(recordedSql.filter(({ sql }) => sql.includes("json_each"))).toHaveLength(2)
     }
     finally {
       clock.mockRestore()

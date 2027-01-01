@@ -60,7 +60,7 @@ span.vh-section-logo {
   border: 1px solid var(--ui-border-accented);
   border-radius: 0.25rem;
   display: inline-flex;
-  font-size: 0.6875rem;
+  font-size: 0.75rem;
   font-weight: 600;
   justify-content: center;
   line-height: 1;

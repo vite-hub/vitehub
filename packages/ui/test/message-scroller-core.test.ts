@@ -231,6 +231,178 @@ describe("message scroller core", () => {
     expect(follows()).toBe(false);
   });
 
+  it("does not follow again while the reader moves up in small steps inside the edge threshold", () => {
+    for (const input of ["pointer", "wheel"] as const) {
+      const scroller = setup({ edgeThreshold: () => 32 });
+      scroller.viewport.connect();
+      const end = scroller.metrics.scrollTop;
+      scrollBy(scroller, end - 5, input);
+      scrollBy(scroller, end - 14, "wheel");
+      expect(scroller.view.atEnd).toBe(true);
+      scroller.metrics.scrollHeight += 100;
+      grow();
+      expect(scroller.metrics.scrollTo).toHaveBeenCalledTimes(1);
+      expect(scroller.metrics.scrollTop).toBe(end - 14);
+
+      scrollBy(scroller, scroller.metrics.scrollHeight - scroller.metrics.clientHeight - 5);
+      scroller.metrics.scrollHeight += 100;
+      grow();
+      expect(scroller.metrics.scrollTo).toHaveBeenCalledTimes(2);
+    }
+  });
+
+  it("holds a drag when content grows before the scroll event", () => {
+    const scroller = setup();
+    scroller.viewport.connect();
+    scroller.viewport.onPointerdown();
+    scroller.metrics.scrollTop -= 5;
+    scroller.metrics.scrollHeight += 100;
+    grow();
+    expect(scroller.metrics.scrollTop).toBe(395);
+  });
+
+  it.each(["wheel", "keyboard"])("ignores a late automatic scroll event after upward %s input", (input) => {
+    const scroller = setup();
+    scroller.viewport.connect();
+    if (input === "wheel") scroller.viewport.onWheel(new WheelEvent("wheel", { deltaY: -5 }));
+    else scroller.viewport.onKeydown(new KeyboardEvent("keydown", { key: "ArrowUp" }));
+    scroller.viewport.onScroll();
+    scroller.metrics.scrollTop -= 5;
+    scroller.viewport.onScroll();
+    scroller.metrics.scrollHeight += 100;
+    grow();
+    expect(scroller.metrics.scrollTop).toBe(395);
+  });
+
+  it("keeps a pointer drag active across an automatic scroll before the first upward step", () => {
+    const scroller = setup();
+    scroller.viewport.connect();
+    scroller.viewport.onPointerdown();
+    scroller.metrics.scrollHeight += 100;
+    grow();
+    scroller.viewport.onScroll();
+    scroller.metrics.scrollTop -= 5;
+    scroller.viewport.onScroll();
+    scroller.viewport.onPointerup();
+    scroller.metrics.scrollHeight += 100;
+    grow();
+    expect(scroller.metrics.scrollTop).toBe(495);
+  });
+
+  it("follows growth during a stationary press when the automatic scroll event is late", () => {
+    const scroller = setup();
+    scroller.viewport.connect();
+    scroller.viewport.onPointerdown();
+    scroller.metrics.scrollHeight += 100;
+    grow();
+    scroller.metrics.scrollHeight += 100;
+    scroller.viewport.onScroll();
+    grow();
+    expect(scroller.metrics.scrollTop).toBe(600);
+  });
+
+  it.each(["scroll", "pointerup", "touchend"])("holds the last upward step when %s arrives first", (first) => {
+    const scroller = setup();
+    scroller.viewport.connect();
+    scroller.viewport.onPointerdown();
+    for (const top of [395, 398]) {
+      scroller.metrics.scrollTop = top;
+      scroller.viewport.onScroll();
+    }
+    scroller.metrics.scrollTop = 390;
+    if (first === "scroll") scroller.viewport.onScroll();
+    if (first === "touchend") scroller.viewportNode.dispatchEvent(new Event("touchend"));
+    else scroller.viewport.onPointerup();
+    if (first !== "scroll") scroller.viewport.onScroll();
+    scroller.metrics.scrollHeight += 100;
+    grow();
+    expect(scroller.metrics.scrollTop).toBe(390);
+  });
+
+  it("continues following after a native touch pan ends and the transcript shrinks", () => {
+    const scroller = setup();
+    scroller.viewport.connect();
+    scroller.viewport.onPointerdown();
+    scroller.viewportNode.dispatchEvent(new Event("pointercancel"));
+    scroller.metrics.scrollTop = 395;
+    scroller.viewport.onScroll();
+    scroller.viewportNode.dispatchEvent(new Event("touchend"));
+    scroller.metrics.scrollTop = 400;
+    scroller.viewport.onScroll();
+    scroller.metrics.scrollHeight -= 100;
+    scroller.metrics.scrollTop = 300;
+    scroller.viewport.onScroll();
+    scroller.metrics.scrollHeight += 100;
+    grow();
+    expect(scroller.metrics.scrollTop).toBe(400);
+  });
+
+  it.each([493, 495])("holds the reader at %i when the prepend scroll event arrives", (top) => {
+    const scroller = setup();
+    scroller.viewport.connect();
+    let ids = ["first"];
+    const content = scroller.core.content({ items: () => ids, jumpOnPrepend: () => false });
+    content.connect();
+    scroller.viewport.onPointerdown();
+    scroller.metrics.scrollTop = 395;
+    content.measure();
+    ids = ["older", ...ids];
+    scroller.metrics.scrollHeight += 100;
+    content.rendered();
+    expect(scroller.metrics.scrollTop).toBe(495);
+    if (top === 495) scroller.viewport.onScroll();
+    else scrollBy(scroller, top);
+    scroller.metrics.scrollHeight += 50;
+    grow();
+    expect(scroller.metrics.scrollTop).toBe(top);
+  });
+
+  it.each(["wheel", "pointer"] as const)("holds a fractional upward %s step when the scroll range stays the same", (input) => {
+    const scroller = setup();
+    scroller.viewport.connect();
+    scrollBy(scroller, 399.5, input);
+    scroller.metrics.scrollHeight += 50;
+    grow();
+    expect(scroller.metrics.scrollTop).toBe(399.5);
+  });
+
+  it.each(["wheel", "pointer"] as const)("holds a fractional %s step after the end moves to the reader", (input) => {
+    const scroller = setup();
+    scroller.viewport.connect();
+    scrollBy(scroller, 395, input);
+    scroller.metrics.scrollHeight -= 5;
+    grow();
+    scrollBy(scroller, 394.5, input);
+    scroller.metrics.scrollHeight += 50;
+    grow();
+    expect(scroller.metrics.scrollTop).toBe(394.5);
+  });
+
+  it("resumes following when the transcript shrinks and clamps the reader to the end", () => {
+    const scroller = setup();
+    scroller.viewport.connect();
+    scrollBy(scroller, 350);
+    scroller.metrics.scrollHeight = 400;
+    scroller.metrics.scrollTop = 299.6;
+    grow();
+    scroller.viewport.onScroll();
+    scroller.metrics.scrollHeight += 50;
+    grow();
+    expect(scroller.metrics.scrollTop).toBe(350);
+  });
+
+  it("holds an upward step before the automatic scroll event arrives", () => {
+    const scroller = setup();
+    scroller.viewport.connect();
+    scroller.metrics.scrollHeight += 100;
+    grow();
+    expect(scroller.metrics.scrollTop).toBe(500);
+    scrollBy(scroller, 495, "pointer");
+    scroller.metrics.scrollHeight += 100;
+    grow();
+    expect(scroller.metrics.scrollTop).toBe(495);
+  });
+
   it("never follows with manualScroll or a start position", () => {
     for (const options of [{ manualScroll: () => true }, { defaultScrollPosition: () => "start" as const }]) {
       const scroller = setup({ ...options, metrics: { scrollTop: 0 } });
@@ -372,5 +544,30 @@ describe("message scroller core", () => {
     grow();
     expect(scroller.metrics.scrollTo).toHaveBeenLastCalledWith({ behavior: "auto", top: 1000 });
     second();
+  });
+
+  it("keeps an anchored message in place when the content ends before it can reach the top", () => {
+    const scroller = setup({ previousItemPeek: () => 40, metrics: { scrollTop: 100 } });
+    scroller.viewport.connect();
+    const node = document.createElement("div");
+    node.getBoundingClientRect = () => new DOMRect(0, 450 - scroller.metrics.scrollTop, 100, 50);
+    scroller.viewportNode.getBoundingClientRect = () => new DOMRect(0, 10, 100, 100);
+    const item = scroller.core.item({ messageId: () => "user", scrollAnchor: () => true });
+    item.setElement(node);
+    item.connect();
+    expect(scroller.metrics.scrollTop).toBe(400);
+
+    scroller.viewport.onScroll();
+    expect(scroller.view.atEnd).toBe(true);
+    scroller.metrics.scrollTo.mockClear();
+    scroller.metrics.scrollHeight = 900;
+    grow();
+    expect(scroller.metrics.scrollTo).not.toHaveBeenCalled();
+    expect(scroller.metrics.scrollTop).toBe(400);
+
+    scrollBy(scroller, 800);
+    scroller.metrics.scrollHeight = 1000;
+    grow();
+    expect(scroller.metrics.scrollTo).toHaveBeenLastCalledWith({ behavior: "auto", top: 1000 });
   });
 });

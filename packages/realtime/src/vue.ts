@@ -37,6 +37,12 @@ import { realtimeErrorDiagnostics, type RealtimeRequestAction } from "./error-di
 
 export type { RealtimeRequestError, RealtimeRequestErrorCode, RealtimeRequestFailure, RealtimeRequestResult } from "./types.ts"
 
+/**
+ * The key of the sync plugin in `extensions`. Realtime bundles y-tiptap, so the key from an installed `@tiptap/y-tiptap`
+ * finds no state in these editors. Use this one with `getState(editor.state)` and `transaction.getMeta()`.
+ */
+export { ySyncPluginKey } from "@tiptap/y-tiptap"
+
 export { RealtimeCaret } from "./caret.ts"
 export type { RealtimeCaretOptions, RealtimeCaretUser } from "./caret.ts"
 

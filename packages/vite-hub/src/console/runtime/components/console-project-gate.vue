@@ -165,8 +165,9 @@ onMounted(() => {
 .vitehub-project-gate {
   align-items: start;
   display: grid;
+  height: 100dvh;
   justify-items: center;
-  min-height: 100dvh;
+  overflow-y: auto;
   padding: min(18dvh, 10rem) 1.5rem 1.5rem;
 }
 

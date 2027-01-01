@@ -149,4 +149,39 @@ describe("comments on the Postgres db.batch()", () => {
     expect(await tenantA.knownUsersByIds(["pg-ada", "pg-bob"], async () => true)).toEqual([{ id: "pg-ada", name: "PG Ada" }])
     expect((await tenantA.getByAttachment(key)).threads.map(t => t.id)).toEqual([owned.id])
   })
+
+  it("paginates knownUsers with row-value cursor and clears resolvedBy in deleteUser on Postgres", async () => {
+    const store = createCommentsStore(pglite as unknown as CommentsDatabase, tables)
+    const created = await store.createThread({
+      anchor: { kind: "page" },
+      attachments: [],
+      author: { id: "pg-lin", name: "PG Lin" },
+      body: "Older",
+      id: "pg-page-000",
+      mentions: [],
+      now: 1_000,
+      scope: "pg-paging",
+      subject: { kind: "page", id: "/" },
+      threadId: "pg-page-thread",
+    })
+    for (let index = 0; index < 205; index++) {
+      await store.addMessage(created.id, {
+        attachments: [],
+        author: { id: "pg-ada-page", name: "PG Ada Page" },
+        body: `Reply ${index}`,
+        id: `pg-page-${String(index + 1).padStart(3, "0")}`,
+        mentions: [],
+        now: 2_000 + Math.floor(index / 2),
+      })
+    }
+    expect(await store.knownUsers("pg", 2, async () => true, "pg-paging")).toEqual([
+      { id: "pg-ada-page", name: "PG Ada Page" },
+      { id: "pg-lin", name: "PG Lin" },
+    ])
+
+    const resolver = { id: "pg-resolver", name: "PG Resolver" }
+    await store.setStatus(created.id, "resolved", resolver, 10_000)
+    expect(await store.deleteUser(resolver.id)).toEqual([created.id])
+    expect((await store.getById(created.id))?.resolvedBy).toBeUndefined()
+  })
 })

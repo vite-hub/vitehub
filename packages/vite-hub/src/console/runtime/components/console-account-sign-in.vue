@@ -4,6 +4,7 @@ import { computed, nextTick, onMounted, ref, shallowRef } from "vue";
 
 import type { ConsoleSignInMethods } from "../client/account";
 import { acceptConsoleInvitation, linkConsoleGitHub, loadConsoleSignInMethods, signInWithGitHub, signInWithPasskey, signUpWithPasskey } from "../client/account";
+import { consoleHomeLink } from "../client/home-link";
 import { consoleSignInReturnPath, consoleSiteLink, finishConsoleSignIn, reloadConsoleAccount, useConsoleProjects } from "../client/project-session";
 import { consoleProjectHost } from "../client/projects";
 import ConsoleField from "./console-field.vue";
@@ -22,6 +23,7 @@ const invitedTeam = computed(() => {
   const invite = account.value?.defaultTeamInvitation;
   return invite && invite.id === props.invitation ? invite.teamName : undefined;
 });
+const homeLink = consoleHomeLink();
 const methods = shallowRef<ConsoleSignInMethods>();
 const busy = ref<"github" | "passkey" | "create" | "accept">();
 const problem = ref<string>();
@@ -142,6 +144,7 @@ const invitationPath = computed(() => props.invitation ? `/invite/${encodeURICom
   </template>
 
   <p v-if="problem" role="alert" class="text-sm text-error">{{ problem }}</p>
+  <a v-if="homeLink" :href="homeLink.href" rel="noreferrer" class="vitehub-account-sign-in__link inline-flex max-w-full items-center wrap-anywhere">{{ homeLink.label }}</a>
 </template>
 
 <style>

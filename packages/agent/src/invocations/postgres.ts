@@ -50,6 +50,7 @@ export function postgresAgentInvocationTables(options: { tablePrefix?: string } 
   }, table => [
     index(`${names.invocations}_status_sequence`).on(table.status, table.sequence.desc()),
     index(`${names.invocations}_status_updated_at`).on(table.status, table.updatedAt),
+    index(`${names.invocations}_updated_at_sequence`).on(table.updatedAt, table.sequence.desc()),
     index(`${names.invocations}_agent_name_sequence`).on(table.agentName, table.sequence.desc()),
     index(`${names.invocations}_agent_name_status_sequence`).on(table.agentName, table.status, table.sequence.desc()),
     index(`${names.invocations}_conversation_agent`)

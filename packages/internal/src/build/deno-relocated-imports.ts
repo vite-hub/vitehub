@@ -8,9 +8,16 @@
 import { scanModule, walk } from "./scan-module.ts"
 import type { CallExpression, Expression, NewExpression, Node, ScannedModule } from "./scan-module.ts"
 
+export interface LiteralDynamicImport {
+  literalEnd: number
+  specifier: string
+  start: number
+}
+
 export interface ImportSourceAnalysis {
   createRequireAliases: Set<string>
   executableSource: string
+  literalDynamicImports?: LiteralDynamicImport[]
 }
 
 export function isStandaloneCall(source: string, start: number): boolean {

@@ -135,9 +135,17 @@ A direct merge uses `merge: { strategy: 'direct', ready: 'approved-if-outside' }
 - Any other pull request waits until a reviewer with one of those associations approves its current head.
 - Each reviewer's latest `APPROVED` or `CHANGES_REQUESTED` review counts. Comments and dismissed reviews leave it standing.
 - A maintainer whose latest review requests changes blocks the merge, even when another maintainer approved.
-- A push after the approval, including the Babysitter's own repair, needs a new approval.
+- An approval carries over to the repairs that the Babysitter pushes on top of the approved commit. A push by anyone else, a maintainer included, needs a new approval.
 
-The Babysitter still repairs the pull request while it waits.
+To land an outside pull request that you fixed yourself, push the fix, then approve that commit. The push alone does not count as an approval.
+
+When your `filter` selects the author, the Babysitter repairs the pull request while it waits. The default filter leaves outside authors out. Set `lifecycle.approval` to select their pull requests too, once a maintainer approves the current head:
+
+```ts fragment
+lifecycle: { approval: true },
+```
+
+The Babysitter then repairs and merges the pull request, and the approval also carries over to its own base updates. `filter.author.deny`, `filter.authorAssociation.deny`, and labels still exclude an approved pull request.
 
 A bot's `author_association` is usually `NONE` or `CONTRIBUTOR`, so its pull requests wait for an approval too. List the authors you trust in `trustedAuthors`, alongside the `filter` above, and the gate merges their pull requests like a maintainer's:
 

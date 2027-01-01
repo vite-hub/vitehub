@@ -35,6 +35,7 @@ export const commentThreads = pgTable("vitehub_comment_threads", {
   index("vitehub_comment_threads_subject_updated").on(table.subjectKind, table.subjectId, table.updatedAt, table.id),
   index("vitehub_comment_threads_scope_subject_updated").on(table.scope, table.subjectKind, table.subjectId, table.updatedAt, table.id),
   index("vitehub_comment_threads_author_updated").on(table.authorId, table.updatedAt, table.id),
+  index("vitehub_comment_threads_resolved_by").on(table.id).where(sql`resolved_by IS NOT NULL`),
 ])
 
 /** One Markdown message. The first message of a thread is the comment. `mentions` holds ids and optional names as JSON. `attachments` holds a JSON list. */
@@ -53,6 +54,7 @@ export const commentMessages = pgTable("vitehub_comment_messages", {
 }, table => [
   index("vitehub_comment_messages_thread").on(table.threadId, table.createdAt),
   index("vitehub_comment_messages_author_created").on(table.authorId, table.createdAt, table.id),
+  index("vitehub_comment_messages_created").on(table.createdAt, table.id),
   index("vitehub_comment_messages_attachments").on(table.id, table.threadId).where(sql`attachments <> '[]'`),
 ])
 

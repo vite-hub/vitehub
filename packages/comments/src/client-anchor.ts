@@ -72,14 +72,21 @@ function selectorForRoot(root: Element): string {
   return `:scope${targets.viewSelector(root, root) ?? ""}`
 }
 
-function lookup(root: ParentNode, selector: string): Element[] {
+function lookup(root: ParentNode, selector: string, selectors?: Map<string, Element[]>): Element[] {
+  const cached = selectors?.get(selector)
+  if (cached) return cached
   const element = elementOfNode(root)
-  if (element && (selector === ":scope" || selector === selectorForRoot(element))) return [element]
-  try {
-    return [...root.querySelectorAll(selector)]
-  } catch {
-    return []
+  let found: Element[]
+  if (element && (selector === ":scope" || selector === selectorForRoot(element))) found = [element]
+  else {
+    try {
+      found = [...root.querySelectorAll(selector)]
+    } catch {
+      found = []
+    }
   }
+  selectors?.set(selector, found)
+  return found
 }
 
 function isOnly(root: ParentNode, selector: string, element: Element): boolean {
@@ -109,9 +116,13 @@ export function selectorFor(element: Element, root: ParentNode = defaultRoot(ele
   return parts.join(" > ")
 }
 
-function boxOf(element: Element): AnchorRect {
+function boxOf(element: Element, pass?: ResolvePass): AnchorRect {
+  const cached = pass?.boxes.get(element)
+  if (cached) return cached
   const { left, top, width, height } = element.getBoundingClientRect()
-  return { left, top, width, height }
+  const box = { left, top, width, height }
+  pass?.boxes.set(element, box)
+  return box
 }
 
 function pointTarget(point: AnchorPoint, options: CreateAnchorOptions): Element | undefined {
@@ -204,13 +215,56 @@ interface TextResolution {
   score: number
 }
 
-function blockOf(element: Element): Element {
+interface ResolvePass {
+  locate: Locate
+  selectors: Map<string, Element[]>
+  boxes: WeakMap<Element, AnchorRect>
+  styles: WeakMap<Element, CSSStyleDeclaration>
+  clipBoxes: WeakMap<Element, readonly AnchorRect[]>
+  blockBoxes: WeakMap<Element, AnchorRect>
+}
+
+const emptyRects: readonly AnchorRect[] = []
+
+function styleOf(element: Element, view: Window, pass?: ResolvePass): CSSStyleDeclaration {
+  const cached = pass?.styles.get(element)
+  if (cached) return cached
+  const style = view.getComputedStyle(element)
+  pass?.styles.set(element, style)
+  return style
+}
+
+function blockBoxOf(element: Element, pass?: ResolvePass): AnchorRect {
+  const cached = pass?.blockBoxes.get(element)
+  if (cached) return cached
   const view = ownerDocument(element)?.defaultView
-  for (let node: Element | null = element; node; node = node.parentElement) {
-    const display = view?.getComputedStyle(node).display ?? "block"
-    if (!display.startsWith("inline") && display !== "contents") return node
+  if (!pass) {
+    for (let node: Element | null = element; node; node = node.parentElement) {
+      const display = view?.getComputedStyle(node).display ?? "block"
+      if (!display.startsWith("inline") && display !== "contents") return boxOf(node)
+    }
+    return boxOf(element)
   }
-  return element
+  const visited: Element[] = []
+  let block: Element | undefined
+  for (let node: Element | null = element; node; node = node.parentElement) {
+    const hit = pass.blockBoxes.get(node)
+    if (hit) {
+      for (const seen of visited) pass.blockBoxes.set(seen, hit)
+      return hit
+    }
+    visited.push(node)
+    const display = view ? styleOf(node, view, pass).display : "block"
+    if (!display.startsWith("inline") && display !== "contents") {
+      block = node
+      break
+    }
+  }
+  const box = boxOf(block ?? element, pass)
+  if (block) {
+    for (const seen of visited) pass.blockBoxes.set(seen, box)
+  }
+  return box
 }
 
 type Locate = ReturnType<typeof commentText.locator>
@@ -218,25 +272,25 @@ type Locate = ReturnType<typeof commentText.locator>
 const PIN_GUTTER = 8
 const PIN_ROOM = 28 + 2
 
-function resolveText(anchor: TextAnchor, element: Element, locate: Locate): TextResolution | undefined {
+function resolveText(anchor: TextAnchor, element: Element, locate: Locate, pass?: ResolvePass): TextResolution | undefined {
   const match = locate(element, anchor)
   if (!match) return undefined
   const { range } = match
-  const own = boxOf(element)
-  let rect = own
+  let rect: AnchorRect | undefined
   if (typeof range.getBoundingClientRect === "function") {
     const { left, top, width, height } = range.getBoundingClientRect()
     if (visible({ left, top, width, height })) rect = { left, top, width, height }
   }
+  rect ??= boxOf(element, pass)
   const lines = typeof range.getClientRects === "function" ? [...range.getClientRects()].filter(visible) : []
   const last = lines.at(-1) ?? rect
   if (!visible(rect)) return undefined
   const view = ownerDocument(element)?.defaultView
-  const block = boxOf(blockOf(element))
+  const block = blockBoxOf(element, pass)
   const x = Math.min(Math.max(block.left + block.width, last.left + last.width) + PIN_GUTTER, (view?.innerWidth ?? Infinity) - PIN_ROOM)
   const y = last.top + last.height / 2
   return {
-    position: { clipped: isClipped(element, last.left + Math.max(0, last.width - 1), y), detached: false, kind: "text", x, y, width: rect.width, height: rect.height, element },
+    position: { clipped: isClipped(element, last.left + Math.max(0, last.width - 1), y, pass), detached: false, kind: "text", x, y, width: rect.width, height: rect.height, element },
     score: match.score,
     ambiguous: match.ambiguous,
   }
@@ -248,13 +302,50 @@ function composedParent(element: Element): Element | null {
   return root instanceof ShadowRoot ? root.host : null
 }
 
-function isClipped(element: Element, x: number, y: number): boolean {
+function clipsOverflow(style: CSSStyleDeclaration): boolean {
+  const { overflow, overflowX, overflowY } = style
+  return (overflow !== "" && overflow !== "visible")
+    || (overflowX !== "" && overflowX !== "visible")
+    || (overflowY !== "" && overflowY !== "visible")
+}
+
+function clipBoxesOf(start: Element | null, view: Window, pass: ResolvePass): readonly AnchorRect[] {
+  if (!start) return emptyRects
+  const hit = pass.clipBoxes.get(start)
+  if (hit) return hit
+  const chain: Element[] = []
+  let base: readonly AnchorRect[] = emptyRects
+  for (let node: Element | null = start; node; node = composedParent(node)) {
+    const cached = pass.clipBoxes.get(node)
+    if (cached) {
+      base = cached
+      break
+    }
+    chain.push(node)
+  }
+  let current = base
+  for (let index = chain.length - 1; index >= 0; index--) {
+    const node = chain[index]!
+    if (clipsOverflow(styleOf(node, view, pass))) {
+      const box = boxOf(node, pass)
+      if (visible(box)) current = current.length ? [...current, box] : [box]
+    }
+    pass.clipBoxes.set(node, current)
+  }
+  return current
+}
+
+function isClipped(element: Element, x: number, y: number, pass?: ResolvePass): boolean {
   const view = element.ownerDocument.defaultView
   if (!view) return false
+  if (pass) {
+    for (const box of clipBoxesOf(composedParent(element), view, pass)) {
+      if (x < box.left - 1 || x > box.left + box.width + 1 || y < box.top - 1 || y > box.top + box.height + 1) return true
+    }
+    return false
+  }
   for (let node = composedParent(element); node; node = composedParent(node)) {
-    const { overflow, overflowX, overflowY } = view.getComputedStyle(node)
-    const clips = [overflow, overflowX, overflowY].some(value => value !== "" && value !== "visible")
-    if (!clips) continue
+    if (!clipsOverflow(view.getComputedStyle(node))) continue
     const box = boxOf(node)
     if (!visible(box)) continue
     if (x < box.left - 1 || x > box.left + box.width + 1 || y < box.top - 1 || y > box.top + box.height + 1) return true
@@ -273,12 +364,13 @@ export function anchorRange(anchor: TextAnchor, root: ParentNode = document): Ra
 /** Share the text of each element for one highlight update. Start a new pass after a DOM change. */
 export function createRangeResolver(root: ParentNode = document) {
   const locate = commentText.locator()
-  return (anchor: TextAnchor) => rangeWith(anchor, root, locate)
+  const selectors = new Map<string, Element[]>()
+  return (anchor: TextAnchor) => rangeWith(anchor, root, locate, selectors)
 }
 
-function rangeWith(anchor: TextAnchor, root: ParentNode, locate: Locate) {
+function rangeWith(anchor: TextAnchor, root: ParentNode, locate: Locate, selectors?: Map<string, Element[]>) {
   let best: { range: Range, score: number, ambiguous: boolean } | undefined
-  for (const element of lookup(root, anchor.selector)) {
+  for (const element of lookup(root, anchor.selector, selectors)) {
     const match = locate(element, anchor)
     if (!match) continue
     if (!best || match.score > best.score) best = match
@@ -302,19 +394,26 @@ export function resolveAnchor(anchor: CommentAnchor, root: ParentNode = document
  * long page with many text comments costs one scan, not one per comment. Call it again after the page changes.
  */
 export function resolveAnchors<Key>(anchors: Iterable<readonly [Key, CommentAnchor]>, root: ParentNode = document): Map<Key, AnchorPosition> {
-  const locate = commentText.locator()
+  const pass: ResolvePass = {
+    locate: commentText.locator(),
+    selectors: new Map(),
+    boxes: new WeakMap(),
+    styles: new WeakMap(),
+    clipBoxes: new WeakMap(),
+    blockBoxes: new WeakMap(),
+  }
   const positions = new Map<Key, AnchorPosition>()
-  for (const [key, anchor] of anchors) positions.set(key, resolveWith(anchor, root, locate))
+  for (const [key, anchor] of anchors) positions.set(key, resolveWith(anchor, root, pass.locate, pass))
   return positions
 }
 
-function resolveWith(anchor: CommentAnchor, root: ParentNode, locate: Locate): AnchorPosition {
+function resolveWith(anchor: CommentAnchor, root: ParentNode, locate: Locate, pass?: ResolvePass): AnchorPosition {
   if (anchor.kind === "page") return { clipped: false, detached: false, kind: "page", x: 0, y: 0, width: 0, height: 0 }
-  const found = lookup(root, anchor.selector)
+  const found = lookup(root, anchor.selector, pass?.selectors)
   if (anchor.kind === "text") {
     let best: TextResolution | undefined
     for (const element of found) {
-      const resolution = resolveText(anchor, element, locate)
+      const resolution = resolveText(anchor, element, locate, pass)
       if (resolution && (!best || resolution.score > best.score)) best = resolution
       else if (resolution && best && resolution.score === best.score) best.ambiguous = true
     }
@@ -322,11 +421,11 @@ function resolveWith(anchor: CommentAnchor, root: ParentNode, locate: Locate): A
   }
   const element = found.length === 1 ? found[0] : undefined
   if (!element || (anchor.kind === "image" && !targets.matchesImage(element, anchor.imageKey))) return { detached: true }
-  const box = boxOf(element)
+  const box = boxOf(element, pass)
   if (!visible(box)) return { detached: true }
   const width = "width" in anchor && anchor.width ? anchor.width / 1000 * box.width : 0
   const height = "height" in anchor && anchor.height ? anchor.height / 1000 * box.height : 0
   const x = box.left + anchor.x / 1000 * box.width
   const y = box.top + anchor.y / 1000 * box.height
-  return { clipped: isClipped(element, x, y), detached: false, kind: anchor.kind, x, y, width, height, element }
+  return { clipped: isClipped(element, x, y, pass), detached: false, kind: anchor.kind, x, y, width, height, element }
 }

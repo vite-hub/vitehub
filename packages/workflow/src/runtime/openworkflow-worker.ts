@@ -46,9 +46,11 @@ async function prepareOpenWorkflowWorker(options: CreateOpenWorkflowWorkerOption
   if (registry !== getWorkflowRuntimeRegistry()) setWorkflowRuntimeRegistry(registry)
 
   const runtime = await getOpenWorkflowRuntime(config)
-  for (const name of Object.keys(registry).sort()) {
-    const definition = await loadWorkflowDefinition(name)
-    if (definition) await registerOpenWorkflowDefinition(runtime, name, definition)
+  const names = Object.keys(registry).sort()
+  const definitions = await Promise.all(names.map(loadWorkflowDefinition))
+  for (let index = 0; index < names.length; index++) {
+    const definition = definitions[index]
+    if (definition) await registerOpenWorkflowDefinition(runtime, names[index]!, definition)
   }
 
   return {

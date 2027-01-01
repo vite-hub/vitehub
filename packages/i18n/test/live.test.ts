@@ -6,6 +6,7 @@ import { runInNewContext } from "node:vm"
 
 import { createRecord, parseRecord } from "@diglot/core"
 import { writeRecord } from "@diglot/store"
+import { serialiseRecord } from "@diglot/store/runtime"
 import { compileMessage } from "@lingui/message-utils/compileMessage"
 import { VITEHUB_GENERATED_ROOT } from "@vite-hub/internal/build/vite"
 import { toResponse } from "@vite-hub/runtime/internal/response"
@@ -1175,5 +1176,181 @@ describe("live catalog runtime status", () => {
     const [, afterSave] = await translations.missing("es", { limit: 10 })
     expect(afterSave?.total).toBe(5)
     expect(openSpy.mock.calls.length).toBeGreaterThan(opensAfterPage1)
+  })
+})
+
+describe("digest-deduplicated and sparse Workspace reads", () => {
+  const third = { hash: messageSegment("Third message").hash, id: messageId("Third message"), message: "Third message" }
+  const sources: SourceMessages = {
+    [deploy.id]: { message: deploy.message, hash: deploy.hash, origins: [] },
+    [note.id]: { message: note.message, hash: note.hash, origins: [] },
+    [third.id]: { message: third.message, hash: third.hash, origins: [] },
+  }
+
+  it.each(["sparse", "full-copy"] as const)("skips unchanged and shadowed reads with digests (%s draft)", async (mode) => {
+    const store = memoryWorkspace(true)
+    const deployPath = recordPath("es", deploy.hash)
+    const notePath = recordPath("es", note.hash)
+    const thirdPath = recordPath("es", third.hash)
+    const publishedFiles = {
+      [deployPath]: serialiseRecord(record(deploy.message, "Despliega v1")),
+      [notePath]: serialiseRecord(record(note.message, "Nota v1")),
+      [thirdPath]: serialiseRecord(record(third.message, "Tercero v1")),
+    }
+    const editedDeploy = serialiseRecord(record(deploy.message, "Despliega v2"))
+    const draftFiles = mode === "sparse"
+      ? { [deployPath]: editedDeploy }
+      : { ...publishedFiles, [deployPath]: editedDeploy }
+
+    await store.raw.history.commit({ ref: "published", ifHead: null, changes: { put: publishedFiles } })
+    await store.raw.history.commit({ ref: "draft", ifHead: null, changes: { put: draftFiles } })
+
+    const preloaded: string[][] = []
+    const open = store.workspace.history.open.bind(store.workspace.history)
+    const trackedWorkspace: WritableTranslationsWorkspace = {
+      history: {
+        ...store.workspace.history,
+        open: async (id) => {
+          const [error, view] = await open(id)
+          if (error) return [error, undefined]
+          return [undefined, {
+            ...view,
+            preload: async (paths) => {
+              preloaded.push([...paths])
+              return [undefined, undefined]
+            },
+          }]
+        },
+      },
+    }
+
+    installWorkspaceServer(store, { workspace: { open: () => trackedWorkspace, sources } })
+    const translations = useTranslations()
+    await translations.revision()
+
+    store.fileReads.length = 0
+    preloaded.length = 0
+    expect(await translations.status()).toEqual([{ locale: "es", messages: 3, published: 3, drafted: 1, missing: 0 }])
+    expect(store.fileReads).toHaveLength(4)
+    expect(preloaded.flat().sort()).toEqual([deployPath, deployPath, notePath, thirdPath].sort())
+
+    store.fileReads.length = 0
+    preloaded.length = 0
+    const [, listed] = await translations.list("es", { ref: "draft" })
+    expect(listed?.[deploy.id]?.text).toBe("Despliega v2")
+    expect(listed?.[note.id]?.text).toBe("Nota v1")
+    expect(listed?.[third.id]?.text).toBe("Tercero v1")
+    expect(store.fileReads).toHaveLength(3)
+    expect(preloaded.flat().sort()).toEqual([deployPath, notePath, thirdPath].sort())
+
+    store.fileReads.length = 0
+    preloaded.length = 0
+    const [, missing] = await translations.missing("es")
+    expect(missing?.total).toBe(0)
+    expect(store.fileReads).toHaveLength(3)
+    expect(preloaded.flat().sort()).toEqual([deployPath, notePath, thirdPath].sort())
+
+    store.fileReads.length = 0
+    preloaded.length = 0
+    expect(await translations.publish()).toMatchObject({ published: 1 })
+    expect(store.fileReads).toEqual([deployPath, deployPath, deployPath])
+    expect(preloaded).toEqual([[deployPath], [deployPath], [deployPath]])
+
+    store.fileReads.length = 0
+    preloaded.length = 0
+    expect(await translations.publish()).toMatchObject({ published: 0 })
+    expect(store.fileReads).toEqual([])
+    expect(preloaded).toEqual([])
+  })
+
+  it("keeps full fallback parity when the workspace view omits digests", async () => {
+    const store = memoryWorkspace(false)
+    const deployPath = recordPath("es", deploy.hash)
+    const notePath = recordPath("es", note.hash)
+    const publishedFiles = {
+      [deployPath]: JSON.stringify(record(deploy.message, "Despliega v1")),
+      [notePath]: JSON.stringify(record(note.message, "Nota v1")),
+    }
+    const draftFiles = {
+      [deployPath]: JSON.stringify(record(deploy.message, "Despliega v2")),
+      [notePath]: publishedFiles[notePath],
+    }
+
+    await store.raw.history.commit({ ref: "published", ifHead: null, changes: { put: publishedFiles } })
+    await store.raw.history.commit({ ref: "draft", ifHead: null, changes: { put: draftFiles } })
+    installWorkspaceServer(store, { workspace: { sources } })
+    const translations = useTranslations()
+
+    expect(await translations.status()).toEqual([{ locale: "es", messages: 3, published: 2, drafted: 1, missing: 1 }])
+    const [, listed] = await translations.list("es", { ref: "draft" })
+    expect(listed?.[deploy.id]?.text).toBe("Despliega v2")
+    expect(listed?.[note.id]?.text).toBe("Nota v1")
+    expect((await translations.missing("es"))[1]?.items.map(item => item.id)).toEqual([third.id])
+    expect(await translations.publish()).toMatchObject({ published: 1 })
+    expect(await translations.publish()).toMatchObject({ published: 0 })
+  })
+
+  it.each([true, false])("falls back to published when a draft file is corrupt (digests: %s)", async (withDigests) => {
+    const store = memoryWorkspace(withDigests)
+    const deployPath = recordPath("es", deploy.hash)
+    const notePath = recordPath("es", note.hash)
+    const unchangedNote = JSON.stringify(record(note.message, "Nota v1"))
+    await store.raw.history.commit({
+      ref: "published",
+      ifHead: null,
+      changes: {
+        put: {
+          [deployPath]: JSON.stringify(record(deploy.message, "Despliega v1")),
+          [notePath]: unchangedNote,
+        },
+      },
+    })
+    await store.raw.history.commit({
+      ref: "draft",
+      ifHead: null,
+      changes: {
+        put: {
+          [deployPath]: "{corrupt json",
+          [notePath]: unchangedNote,
+        },
+      },
+    })
+
+    installWorkspaceServer(store, { workspace: { sources: { [deploy.id]: sources[deploy.id]!, [note.id]: sources[note.id]! } } })
+    const translations = useTranslations()
+
+    const [, listed] = await translations.list("es", { ref: "draft" })
+    expect(listed?.[deploy.id]?.text).toBe("Despliega v1")
+    expect(listed?.[note.id]?.text).toBe("Nota v1")
+    expect((await translations.missing("es"))[1]?.total).toBe(0)
+    expect(await translations.status()).toEqual([{ locale: "es", messages: 2, published: 2, drafted: 0, missing: 0 }])
+    expect(await translations.publish()).toMatchObject({ published: 0 })
+  })
+
+  it("treats formatting-only differences with different digests as unchanged", async () => {
+    const store = memoryWorkspace(true)
+    const deployPath = recordPath("es", deploy.hash)
+    const current = record(deploy.message, "Despliega v1")
+    await store.raw.history.commit({ ref: "published", ifHead: null, changes: { put: { [deployPath]: JSON.stringify(current) } } })
+    await store.raw.history.commit({ ref: "draft", ifHead: null, changes: { put: { [deployPath]: JSON.stringify(current, null, 2) } } })
+
+    installWorkspaceServer(store, { workspace: { sources: { [deploy.id]: sources[deploy.id]! } } })
+    const translations = useTranslations()
+
+    expect(await translations.status()).toEqual([{ locale: "es", messages: 1, published: 1, drafted: 0, missing: 0 }])
+    expect(await translations.publish()).toMatchObject({ published: 0 })
+  })
+
+  it("reads only draft files on first publish when published has no head", async () => {
+    const store = memoryWorkspace(true)
+    const deployPath = recordPath("es", deploy.hash)
+    await store.raw.history.commit({ ref: "draft", ifHead: null, changes: { put: { [deployPath]: JSON.stringify(record(deploy.message, "Despliega v1")) } } })
+
+    installWorkspaceServer(store, { workspace: { sources: { [deploy.id]: sources[deploy.id]! } } })
+    const translations = useTranslations()
+    store.fileReads.length = 0
+
+    expect(await translations.publish()).toMatchObject({ published: 1 })
+    expect(store.fileReads).toEqual([deployPath, deployPath])
   })
 })

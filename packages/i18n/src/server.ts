@@ -7,8 +7,8 @@ import { generateMessageId } from "@lingui/message-utils/generateMessageId"
 import { i18nErrorDiagnostics } from "./errors.ts"
 import { findPreviousTranslations } from "./lineage.ts"
 import { translationProblem } from "./placeholders.ts"
-import { createLiveTranslations, draftRef, publishedRef, readRevisionRecord, readRevisionRecords, recordChanges, workspaceData } from "./live.ts"
-import { diglotSegment, isVisible, messageSegment, recordPath } from "./record-format.ts"
+import { createLiveTranslations, draftRef, publishedRef, readDraftChanges, readMergedRevisionRecords, readRevisionRecord, readRevisionRecords, readVisibleRevisionPair, workspaceData } from "./live.ts"
+import { diglotSegment, messageSegment, recordPath } from "./record-format.ts"
 import { localeHeader } from "./locales.ts"
 import { configureI18n, resolveRequestLocale, setI18nScope } from "./runtime.ts"
 
@@ -378,12 +378,16 @@ function writable(state: ServerState): WritableTranslationsWorkspace {
   return workspace.open("write") as WritableTranslationsWorkspace
 }
 
-async function recordsAtHead(workspace: TranslationsWorkspace, head: { id: string } | null, locales: readonly string[]): Promise<Record<string, TranslationRecords>> {
+async function recordsAt(workspace: TranslationsWorkspace, ref: string, locales: readonly string[]): Promise<Record<string, TranslationRecords>> {
+  const head = workspaceData(await workspace.history.head({ ref }))
   return head ? await readRevisionRecords(workspaceData(await workspace.history.open(head.id)), locales) : {}
 }
 
-async function recordsAt(workspace: TranslationsWorkspace, ref: string, locales: readonly string[]): Promise<Record<string, TranslationRecords>> {
-  return recordsAtHead(workspace, workspaceData(await workspace.history.head({ ref })), locales)
+async function revisionHeads(workspace: TranslationsWorkspace): Promise<readonly [{ id: string } | null, { id: string } | null]> {
+  return await Promise.all([
+    workspace.history.head({ ref: publishedRef }).then(workspaceData),
+    workspace.history.head({ ref: draftRef }).then(workspaceData),
+  ])
 }
 
 function applyReview(current: TranslationRecord | undefined, transition: ReviewTransition): TranslationRecord | ResultError<"I18N_INVALID_TRANSLATION"> {
@@ -430,14 +434,6 @@ export function useTranslations(): Translations {
   }
 
   const sources = state.options.workspace.sources ?? {}
-  const drafts = async (locales: readonly string[]) => {
-    const workspace = writable(state)
-    const [published, draft] = await Promise.all([recordsAt(workspace, publishedRef, locales), recordsAt(workspace, draftRef, locales)])
-    const visible = (records: Record<string, TranslationRecords>) => Object.fromEntries(
-      Object.entries(records).map(([locale, messages]) => [locale, Object.fromEntries(Object.entries(messages).filter(([, record]) => isVisible(record)))]),
-    )
-    return { published: visible(published), draft: visible(draft) }
-  }
 
   return {
     async revision() {
@@ -445,32 +441,36 @@ export function useTranslations(): Translations {
       return state.live?.revision ?? "build"
     },
     async status() {
-      const { published, draft } = await drafts(translated)
+      const workspace = writable(state)
+      const [publishedHead, draftHead] = await revisionHeads(workspace)
+      const { published, draft } = await readVisibleRevisionPair(workspace, publishedHead, draftHead, translated)
       const ids = Object.keys(sources)
       return translated.map((locale) => {
-        const done = ids.filter(id => published[locale]?.[id])
-        const drafted = ids.filter(id => draft[locale]?.[id] && JSON.stringify(draft[locale][id]) !== JSON.stringify(published[locale]?.[id]))
-        const covered = new Set([...done, ...ids.filter(id => draft[locale]?.[id])])
-        return { locale, messages: ids.length, published: done.length, drafted: drafted.length, missing: ids.length - covered.size }
+        const publishedLocale = published[locale]
+        const draftLocale = draft[locale]
+        let publishedCount = 0
+        let draftedCount = 0
+        let coveredCount = 0
+        for (const id of ids) {
+          const publishedRecord = publishedLocale?.[id]
+          const draftRecord = draftLocale?.[id]
+          if (publishedRecord) publishedCount++
+          if (draftRecord && draftRecord !== publishedRecord && (!publishedRecord || JSON.stringify(draftRecord) !== JSON.stringify(publishedRecord))) {
+            draftedCount++
+          }
+          if (publishedRecord || draftRecord) coveredCount++
+        }
+        return { locale, messages: ids.length, published: publishedCount, drafted: draftedCount, missing: ids.length - coveredCount }
       })
     },
     missing: (locale, options) => withLocale(locale, async (entry) => {
       const workspace = writable(state)
-      const [publishedHead, draftHead] = await Promise.all([
-        workspace.history.head({ ref: publishedRef }).then(workspaceData),
-        workspace.history.head({ ref: draftRef }).then(workspaceData),
-      ])
+      const [publishedHead, draftHead] = await revisionHeads(workspace)
       const cacheKey = `${publishedHead?.id ?? ""}\0${draftHead?.id ?? ""}\0${entry}`
       let cached = state.missingCache.get(cacheKey)
       if (!cached) {
-        const [published, draft] = await Promise.all([
-          recordsAtHead(workspace, publishedHead, [entry]),
-          recordsAtHead(workspace, draftHead, [entry]),
-        ])
-        const visible = (records: TranslationRecords | undefined): TranslationRecords => records
-          ? Object.fromEntries(Object.entries(records).filter(([, record]) => isVisible(record)))
-          : {}
-        const records = { ...visible(published[entry]), ...visible(draft[entry]) }
+        const merged = await readMergedRevisionRecords(workspace, publishedHead, draftHead, [entry], { visibleOnly: true })
+        const records = merged[entry] ?? {}
         const previous = findPreviousTranslations(sources, records)
         const missingIds = Object.keys(sources).filter(id => !Object.hasOwn(records, id)).sort()
         cached = { missingIds, previous }
@@ -498,10 +498,13 @@ export function useTranslations(): Translations {
     }),
     list: (locale, options) => withLocale(locale, async (entry) => {
       const workspace = writable(state)
-      const published = await recordsAt(workspace, publishedRef, [entry])
-      if (options?.ref !== "draft") return [undefined, published[entry] ?? {}]
-      const draft = await recordsAt(workspace, draftRef, [entry])
-      return [undefined, { ...published[entry], ...draft[entry] }]
+      if (options?.ref !== "draft") {
+        const published = await recordsAt(workspace, publishedRef, [entry])
+        return [undefined, published[entry] ?? {}]
+      }
+      const [publishedHead, draftHead] = await revisionHeads(workspace)
+      const merged = await readMergedRevisionRecords(workspace, publishedHead, draftHead, [entry])
+      return [undefined, merged[entry] ?? {}]
     }),
     save: input => withLocale(input.locale, async (entry) => {
       const problem = input.translation === "" ? undefined : translationProblem(input.source, input.translation)
@@ -532,12 +535,8 @@ export function useTranslations(): Translations {
     }),
     async publish(options) {
       const workspace = writable(state)
-      const [draft, publishedHead] = await Promise.all([
-        recordsAt(workspace, draftRef, translated),
-        workspace.history.head({ ref: publishedRef }).then(workspaceData),
-      ])
-      const published = await recordsAtHead(workspace, publishedHead, translated)
-      const put = recordChanges(draft, published)
+      const [publishedHead, draftHead] = await revisionHeads(workspace)
+      const put = await readDraftChanges(workspace, publishedHead, draftHead, translated)
       const count = Object.keys(put).length
       if (!count) return { revision: publishedHead?.id ?? null, published: 0 }
       const revision = workspaceData(await workspace.history.commit({

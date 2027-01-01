@@ -176,6 +176,7 @@ The contract with an app's page tools loader:
 | `VITEHUB_MEMBERS` | Optional. Who may sign up and sign in, such as `github-org:acme`. Unset lets anyone sign up. See [Let only members sign in](#let-only-members-sign-in). |
 | `VITEHUB_CONSOLE_DEFAULT_TEAM` | Optional. The team ID to open for its members on sign-in. This setting grants no access. |
 | `VITEHUB_CONSOLE_AUTO_ACCEPT_INVITES` | Optional. Set to `true` to accept matching invitations to the default team on sign-in. Off by default. |
+| `VITEHUB_CONSOLE_HOME_LINK_LABEL`, `VITEHUB_CONSOLE_HOME_LINK_URL` | Optional. A link back to the site that this Console belongs to, on the sign-in page and in the sidebar. Both are needed, and the URL must use `https:`. No link by default. |
 | `VITEHUB_CONSOLE_ALLOW_PRIVATE` | `true` lets the Console link private addresses, such as `localhost`, `10.0.0.8`, or `*.internal`, over `https:` or `http:`. Off by default, so a person who links a project cannot make the Console fetch an address in its own network. The check reads the host name: a public name that resolves to a private address passes it. |
 | `VITEHUB_CONSOLE_COMMENTERS` | Optional. The emails, comma-separated, of the people who may comment on the Console's own pages. A signed-in account is not enough. Without it, nobody may. |
 | `VITEHUB_CONSOLE_ENV_VALUES` | Optional. `1` stores env values in this Console. Off by default. The operator can read the stored values. See [Env values](#env-values). |
@@ -238,7 +239,7 @@ The `/api/projects` routes and the forward need a session or an API key. They ac
 | `GET /device` | The page where a person approves `vitehub login`. It needs no session to open. |
 | `/api/auth/**` | Better Auth: sign-in, passkeys, and teams (`/api/auth/organization/*`). |
 
-Other paths answer with the Console page, built by `pnpm --filter vite-hub build:console-account`. Build it before the app.
+Another path with a dot, such as `/favicon.ico`, answers `404`, except below `/agents/`, `/content/`, `/databases/`, and `/invite/`. Other paths answer with the Console page, built by `pnpm --filter vite-hub build:console-account`. Build it before the app.
 
 ## Deploy
 

@@ -122,7 +122,7 @@ export interface Outbox {
   /** Builds a batch statement and a provisional ID. A duplicate key keeps the existing row and discards this ID. */
   statement: (message: OutboxMessage, onCommit: (id: string) => unknown, insert?: OutboxStatementOptions) => Promise<{ id: string, statement: object }>
   /** Deletes group markers with no remaining deliveries. A delivery key is the marker ID, optionally with a suffix. */
-  pruneGroups: (markerTopic: string, deliveryNamespace: string) => Promise<void>
+  pruneGroups: (markerTopic: string, deliveryNamespace: string, candidateIds?: readonly string[]) => Promise<void>
   /**
    * Takes pending messages that are due for one sender and counts an attempt. A taken message stays with the sender for
    * five minutes: when its process dies, the next claim after that takes it again. With `id`, it takes that message only.
@@ -142,7 +142,7 @@ export interface Outbox {
    */
   prune: (before: number, options?: OutboxPruneOptions) => Promise<number>
   /** Deletes expired `sent` and `failed` messages together, in one batch when the driver supports `db.batch()`. */
-  pruneSweep?: (options: { namespace?: string, sentBefore: number, failedBefore: number }) => Promise<number>
+  pruneSweep?: (options: { namespace?: string, sentBefore: number, failedBefore: number, prunedKeys?: Set<string> }) => Promise<number>
 }
 
 export const outboxTable = "vitehub_outbox"
@@ -162,10 +162,19 @@ function isPostgres(db: IdempotencyDatabase): db is { execute(query: SQL): Promi
   return typeof db.execute === "function"
 }
 
+const noNamespaceSentinel = ":"
+
+function namespaceExpression(postgres: boolean, topic = sql.raw("topic")): SQL {
+  return postgres
+    ? sql`(CASE WHEN position(':' IN ${topic}) > 0 THEN split_part(${topic}, ':', 1) ELSE ':' END)`
+    : sql`(CASE WHEN instr(${topic}, ':') > 0 THEN substr(${topic}, 1, instr(${topic}, ':') - 1) ELSE ':' END)`
+}
+
 function createStatements(db: IdempotencyDatabase): SQL[] {
   const postgres = isPostgres(db)
   const time = postgres ? sql.raw("BIGINT") : sql.raw("INTEGER")
   const idempotencyKeyColumn = postgres ? sql.raw('idempotency_key COLLATE "C"') : sql.raw("idempotency_key")
+  const nsExpr = namespaceExpression(postgres)
   return [
     sql`CREATE TABLE IF NOT EXISTS ${table} (id TEXT PRIMARY KEY NOT NULL, topic TEXT NOT NULL, idempotency_key TEXT NOT NULL, payload TEXT NOT NULL, options TEXT, state TEXT NOT NULL, attempts INTEGER NOT NULL, next_attempt_at ${time} NOT NULL, claimed_until ${time}, last_error TEXT, created_at ${time} NOT NULL, sent_at ${time})`,
     sql`CREATE UNIQUE INDEX IF NOT EXISTS vitehub_outbox_topic_key ON ${table} (topic, idempotency_key)`,
@@ -174,6 +183,8 @@ function createStatements(db: IdempotencyDatabase): SQL[] {
     sql`CREATE INDEX IF NOT EXISTS vitehub_outbox_state_sent_at ON ${table} (state, sent_at)`,
     sql`CREATE INDEX IF NOT EXISTS vitehub_outbox_topic_created ON ${table} (topic, created_at DESC, id DESC)`,
     sql`CREATE INDEX IF NOT EXISTS vitehub_outbox_idempotency_key ON ${table} (${idempotencyKeyColumn}, created_at DESC, id DESC)`,
+    sql`CREATE INDEX IF NOT EXISTS vitehub_outbox_ns_created ON ${table} (${nsExpr}, created_at DESC, id DESC)`,
+    sql`CREATE INDEX IF NOT EXISTS vitehub_outbox_ns_state_created ON ${table} (${nsExpr}, state, created_at DESC, id DESC)`,
   ]
 }
 
@@ -254,13 +265,27 @@ function topicInNamespace(topic: string, namespace: string | undefined): boolean
 }
 
 function inNamespace(namespace: string | undefined, postgres: boolean, topic = sql.raw("topic")): SQL {
-  if (namespace === undefined) return sql`${topic} NOT LIKE '%:%'`
+  if (namespace === undefined) return sql`${namespaceExpression(postgres, topic)} = ${noNamespaceSentinel}`
+  if (namespace.includes(":")) return sql`FALSE`
+  return sql`${namespaceExpression(postgres, topic)} = ${namespace}`
+}
+
+function namespacePrefixRange(namespace: string, postgres: boolean, topic: SQL): SQL {
   if (namespace.includes(":")) return sql`FALSE`
   const prefix = `${namespace}:`
   const upper = `${namespace};`
   return postgres
     ? sql`(${topic} COLLATE "C" >= ${prefix} AND ${topic} COLLATE "C" < ${upper})`
     : sql`(${topic} >= ${prefix} AND ${topic} < ${upper})`
+}
+
+function addPrunedKeyCandidates(keys: Set<string>, idempotencyKey: string): void {
+  keys.add(idempotencyKey)
+  let colon = idempotencyKey.indexOf(":")
+  while (colon !== -1) {
+    keys.add(idempotencyKey.slice(0, colon))
+    colon = idempotencyKey.indexOf(":", colon + 1)
+  }
 }
 
 function backoff(attempts: number): number {
@@ -336,24 +361,44 @@ export function createOutbox(db: IdempotencyDatabase): Outbox {
       if (statement === null || typeof statement !== "object") throw databaseErrorDiagnostics.DATABASE_AFTER_COMMIT_NO_TRANSACTION()
       return { id, statement: afterBatchCommit(statement, () => onCommit(id)) }
     },
-    async pruneGroups(markerTopic, deliveryNamespace) {
+    async pruneGroups(markerTopic, deliveryNamespace, candidateIds) {
+      if (candidateIds !== undefined && candidateIds.length === 0) return
       const postgres = isPostgres(db)
-      const deliveries = inNamespace(deliveryNamespace, postgres, sql.raw("delivery.topic"))
+      const deliveryRange = namespacePrefixRange(deliveryNamespace, postgres, postgres ? sql.raw("delivery.topic") : sql.raw("+delivery.topic"))
+      const exactKey = postgres
+        ? sql`delivery.idempotency_key COLLATE "C" = marker.id`
+        : sql`delivery.idempotency_key = marker.id`
+      const prefixKey = postgres
+        ? sql`(delivery.idempotency_key COLLATE "C" >= marker.id || ':' AND delivery.idempotency_key COLLATE "C" < marker.id || ';')`
+        : sql`(delivery.idempotency_key >= marker.id || ':' AND delivery.idempotency_key < marker.id || ';')`
+      const unusedIndexed = sql`NOT EXISTS (SELECT 1 FROM ${table} AS delivery WHERE ${exactKey} AND ${deliveryRange})
+        AND NOT EXISTS (SELECT 1 FROM ${table} AS delivery WHERE ${prefixKey} AND ${deliveryRange})`
+      const markerTopicColumn = postgres ? sql.raw("marker.topic") : sql.raw("+marker.topic")
+      const pruneCandidates = async (ids: readonly string[]) => {
+        for (const chunk of chunkParameters(ids, { limit: postgres ? 1000 : 90 })) {
+          const placeholders = sql.join(chunk.map(id => sql`${id}`), sql`, `)
+          await query(sql`DELETE FROM ${table} AS marker WHERE ${markerTopicColumn} = ${markerTopic} AND marker.id IN (${placeholders}) AND ${unusedIndexed} RETURNING id`)
+        }
+      }
+      if (candidateIds !== undefined) {
+        await pruneCandidates(candidateIds)
+        return
+      }
+      const deliveries = namespacePrefixRange(deliveryNamespace, postgres, sql.raw("delivery.topic"))
       const colons = postgres ? sql`position(':' IN marker.id)` : sql`instr(marker.id, ':')`
       const group = postgres
         ? sql`split_part(delivery.idempotency_key, ':', 1)`
         : sql`CASE WHEN instr(delivery.idempotency_key, ':') > 0 THEN substr(delivery.idempotency_key, 1, instr(delivery.idempotency_key, ':') - 1) ELSE delivery.idempotency_key END`
-      const unused = postgres
+      const unusedSimple = postgres
         ? sql`NOT EXISTS (SELECT 1 FROM ${table} AS delivery WHERE ${deliveries} AND ${group} = marker.id)`
         : sql`marker.id NOT IN (SELECT ${group} FROM ${table} AS delivery WHERE ${deliveries})`
-      await query(sql`DELETE FROM ${table} AS marker WHERE marker.topic = ${markerTopic} AND ${colons} = 0 AND ${unused} RETURNING id`)
-      await query(sql`DELETE FROM ${table} AS marker WHERE marker.topic = ${markerTopic} AND ${colons} > 0 AND NOT EXISTS (
-        SELECT 1 FROM ${table} AS delivery WHERE ${deliveries}
-          AND (delivery.idempotency_key = marker.id OR substr(delivery.idempotency_key, 1, length(marker.id) + 1) = marker.id || ':')
-      ) RETURNING id`)
+      await query(sql`DELETE FROM ${table} AS marker WHERE marker.topic = ${markerTopic} AND ${colons} = 0 AND ${unusedSimple} RETURNING id`)
+      const colonRows = await query(sql`SELECT id FROM ${table} WHERE topic = ${markerTopic} AND ${postgres ? sql`position(':' IN id)` : sql`instr(id, ':')`} > 0`)
+      if (colonRows.length > 0) await pruneCandidates(colonRows.map(row => String(row.id)))
     },
     async claim({ id, limit = 50, namespace, now = Date.now(), dueBy = now }: OutboxClaimOptions = {}) {
-      const free = sql`state = 'pending' AND (claimed_until IS NULL OR claimed_until <= ${now}) AND ${inNamespace(namespace, isPostgres(db))}`
+      const postgres = isPostgres(db)
+      const free = sql`state = 'pending' AND (claimed_until IS NULL OR claimed_until <= ${now}) AND ${inNamespace(namespace, postgres, !postgres && id === undefined ? sql.raw("+topic") : undefined)}`
       const pick = id === undefined
         ? sql`SELECT id FROM ${table} WHERE ${free} AND next_attempt_at <= ${dueBy} ORDER BY created_at, id LIMIT ${limit}`
         : sql`SELECT id FROM ${table} WHERE ${free} AND id = ${id}`
@@ -424,6 +469,14 @@ export function createOutbox(db: IdempotencyDatabase): Outbox {
         const prefixWhere = sql.join([...baseFilters, prefixKey], sql` AND `)
         return (await queryRows(db, sql`SELECT * FROM (SELECT * FROM ${table} WHERE ${exactWhere} UNION ALL SELECT * FROM ${table} WHERE ${prefixWhere}) AS outbox_family ORDER BY created_at DESC, id DESC LIMIT ${limit}`)).map(toEntry)
       }
+      if (state === "pending" && id === undefined && topic === undefined && keyFamily === undefined) {
+        const ns = topicFilters[0]!
+        return (await queryRows(db, sql`SELECT * FROM (
+          SELECT * FROM (SELECT * FROM ${table} WHERE ${ns} AND state = 'pending' ORDER BY created_at DESC, id DESC LIMIT ${limit}) AS outbox_pending_rows
+          UNION ALL
+          SELECT * FROM (SELECT * FROM ${table} WHERE ${ns} AND state = 'marker' ORDER BY created_at DESC, id DESC LIMIT ${limit}) AS outbox_marker_rows
+        ) AS outbox_pending ORDER BY created_at DESC, id DESC LIMIT ${limit}`)).map(toEntry)
+      }
       return (await queryRows(db, sql`SELECT * FROM ${table} WHERE ${sql.join(baseFilters, sql` AND `)} ORDER BY created_at DESC, id DESC LIMIT ${limit}`)).map(toEntry)
     },
     async retry(id, { namespace }: OutboxNamespaceOption = {}) {
@@ -433,8 +486,8 @@ export function createOutbox(db: IdempotencyDatabase): Outbox {
     },
     async prune(before, { namespace, state = "sent" }: OutboxPruneOptions = {}) {
       const postgres = isPostgres(db)
-      const ns = inNamespace(namespace, postgres)
-      if (state === "failed") return (await query(sql`DELETE FROM ${table} WHERE state = 'failed' AND created_at < ${before} AND ${ns} RETURNING id`)).length
+      if (state === "failed") return (await query(sql`DELETE FROM ${table} WHERE state = 'failed' AND created_at < ${before} AND ${inNamespace(namespace, postgres)} RETURNING id`)).length
+      const ns = inNamespace(namespace, postgres, !postgres ? sql.raw("+topic") : undefined)
       const holds = sql.raw(`options LIKE '%"${dedupeUntilKey}"%'`)
       const sentBefore = sql`state = 'sent' AND sent_at < ${before} AND ${ns}`
       const deletePlain = sql`DELETE FROM ${table} WHERE ${sentBefore} AND (options IS NULL OR NOT ${holds}) RETURNING id`
@@ -466,14 +519,15 @@ export function createOutbox(db: IdempotencyDatabase): Outbox {
       }
       return pruned
     },
-    async pruneSweep({ namespace, sentBefore, failedBefore }) {
+    async pruneSweep({ namespace, sentBefore, failedBefore, prunedKeys }) {
       const postgres = isPostgres(db)
-      const ns = inNamespace(namespace, postgres)
+      const sentNs = inNamespace(namespace, postgres, !postgres ? sql.raw("+topic") : undefined)
+      const failedNs = inNamespace(namespace, postgres)
       const holds = sql.raw(`options LIKE '%"${dedupeUntilKey}"%'`)
-      const sentFilter = sql`state = 'sent' AND sent_at < ${sentBefore} AND ${ns}`
-      const deletePlain = sql`DELETE FROM ${table} WHERE ${sentFilter} AND (options IS NULL OR NOT ${holds}) RETURNING id`
+      const sentFilter = sql`state = 'sent' AND sent_at < ${sentBefore} AND ${sentNs}`
+      const deletePlain = sql`DELETE FROM ${table} WHERE ${sentFilter} AND (options IS NULL OR NOT ${holds}) RETURNING idempotency_key`
       const selectHeld = sql`SELECT id, options FROM ${table} WHERE ${sentFilter} AND ${holds}`
-      const deleteFailed = sql`DELETE FROM ${table} WHERE state = 'failed' AND created_at < ${failedBefore} AND ${ns} RETURNING id`
+      const deleteFailed = sql`DELETE FROM ${table} WHERE state = 'failed' AND created_at < ${failedBefore} AND ${failedNs} RETURNING idempotency_key`
       let plain: Record<string, unknown>[]
       let held: Record<string, unknown>[]
       let failed: Record<string, unknown>[]
@@ -497,10 +551,18 @@ export function createOutbox(db: IdempotencyDatabase): Outbox {
         if ((dedupeDeadline(row.options) ?? -Infinity) > now) continue
         expiredIds.push(String(row.id))
       }
+      if (prunedKeys) {
+        for (const row of plain) addPrunedKeyCandidates(prunedKeys, String(row.idempotency_key))
+        for (const row of failed) addPrunedKeyCandidates(prunedKeys, String(row.idempotency_key))
+      }
       let pruned = plain.length + failed.length
       for (const chunk of chunkParameters(expiredIds, { limit: isPostgres(db) ? 1000 : 100 })) {
         const placeholders = sql.join(chunk.map(id => sql`${id}`), sql`, `)
-        pruned += (await query(sql`DELETE FROM ${table} WHERE id IN (${placeholders}) AND state = 'sent' RETURNING id`)).length
+        const deleted = await query(sql`DELETE FROM ${table} WHERE id IN (${placeholders}) AND state = 'sent' RETURNING idempotency_key`)
+        pruned += deleted.length
+        if (prunedKeys) {
+          for (const row of deleted) addPrunedKeyCandidates(prunedKeys, String(row.idempotency_key))
+        }
       }
       return pruned
     },

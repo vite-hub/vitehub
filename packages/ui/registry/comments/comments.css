@@ -10,7 +10,7 @@
       border-radius: 4px;
       padding-inline: 4px;
       font: inherit;
-      font-size: 10px;
+      font-size: 12px;
       line-height: 17px;
       font-variant-numeric: tabular-nums;
     }
@@ -48,7 +48,7 @@
     background: color-mix(in oklab, var(--vh-comment-mark), black 10%);
     border-radius: calc(var(--vh-radius) * 0.5);
     color: var(--vh-on-media, white);
-    font: 500 0.6875rem/1rem ui-monospace, SFMono-Regular, Menlo, monospace;
+    font: 500 0.75rem/1rem ui-monospace, SFMono-Regular, Menlo, monospace;
     font-variant-numeric: tabular-nums;
     left: -2px;
     padding: 0.0625rem 0.25rem;
@@ -149,7 +149,7 @@
     background: var(--vh-highlighted);
     border-radius: 9999px;
     color: var(--vh-inverted);
-    font-size: 0.625rem;
+    font-size: 0.75rem;
     font-weight: 600;
     line-height: 1;
     min-width: 1rem;
@@ -390,6 +390,8 @@
 
   [data-slot="comment-composer"] {
     align-items: flex-start;
+    anchor-name: --vh-comment-composer;
+    anchor-scope: --vh-comment-composer, --vh-comment-field;
     display: flex;
     gap: 0.5rem;
     padding: 0.5rem;
@@ -402,8 +404,37 @@
   }
 
   [data-slot="comment-composer"] [data-slot="prompt-input-textarea"] {
+    anchor-name: --vh-comment-field;
     min-height: 2.25rem;
     padding-block: 0.5rem 0.125rem;
+  }
+
+  /* The text of the field once more, over it, with its mentions in color. */
+  [data-slot="comment-composer-mirror"] {
+    box-sizing: border-box;
+    color: var(--vh-highlighted);
+    left: anchor(--vh-comment-field left);
+    overflow: hidden;
+    overflow-wrap: break-word;
+    pointer-events: none;
+    position: absolute;
+    top: anchor(--vh-comment-field top);
+    white-space: pre-wrap;
+  }
+
+  [data-slot="comment-composer-mirror-mention"] {
+    color: var(--vh-text-info, var(--vh-info));
+  }
+
+  [data-slot="comment-composer-box"]:has(> [data-slot="comment-composer-mirror"]) [data-slot="prompt-input-textarea"] {
+    caret-color: var(--vh-highlighted);
+    color: transparent;
+  }
+
+  @media (forced-colors: active) {
+    [data-slot="comment-composer-mirror"] {
+      display: none;
+    }
   }
 
   [data-slot="comment-composer"][data-shake="flash"] [data-slot="prompt-input-group"] {
@@ -420,20 +451,23 @@
 
   [data-slot="comment-composer-mentions"] {
     background: var(--vh-bg);
+    border: 0;
     border-radius: calc(var(--vh-radius) * 1.5);
-    box-shadow: var(--vh-shadow-floating, 0 0 0 1px var(--vh-border));
-    left: 0;
+    box-shadow: var(--vh-shadow-popover);
+    box-sizing: border-box;
+    color: var(--vh-text);
+    font-size: 0.875rem;
+    inset: auto;
+    line-height: 1.25rem;
     list-style: none;
-    margin: 0.25rem 0 0;
+    margin: 0 0 0.25rem;
     padding: 0.25rem;
-    position: absolute;
-    top: 100%;
-    width: 100%;
+    position: fixed;
+    position-anchor: --vh-comment-composer;
+    position-area: top;
+    position-try-fallbacks: flip-block;
+    width: anchor-size(width);
     z-index: 1;
-  }
-
-  :is([data-slot="comment-card-composer"], [data-slot="comment-card"][data-kind="composer"]) [data-slot="comment-composer-mentions"] {
-    position: static;
   }
 
   [data-slot="comment-composer-mention"] {
@@ -454,17 +488,10 @@
 
   [data-slot="comment-composer-mentions"][data-state] {
     align-items: center;
-    border-radius: var(--vh-radius);
-    box-sizing: border-box;
     display: flex;
     gap: 0.5rem;
     justify-content: space-between;
     padding: 0.375rem 0.625rem;
-  }
-
-  [data-slot="comment-composer"][data-frame="none"] [data-slot="comment-composer-mentions"][data-state] {
-    box-shadow: none;
-    padding-block: 0.125rem;
   }
 
   [data-slot="comment-composer-mention-empty"] {
@@ -838,11 +865,10 @@
   }
 
   [data-slot="comment-mention"] {
-    background: var(--vh-comment-mention-bg, color-mix(in oklab, var(--vh-bg-accented) 80%, transparent));
+    background: var(--vh-comment-mention-bg, transparent);
     border-radius: calc(var(--vh-radius) * 0.5);
-    color: var(--vh-highlighted);
+    color: var(--vh-text-info, var(--vh-info));
     font-weight: 500;
-    padding: 0 0.125rem;
   }
 
   [data-slot="comment-mention"][data-self="true"] {
@@ -860,16 +886,21 @@
   }
 
   [data-slot="comment-composer-mention-label"] {
-    display: grid;
     flex: 1;
     min-width: 0;
-    overflow-wrap: anywhere;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 
   [data-slot="comment-composer-mention-username"],
   [data-slot="comment-composer-mention-kind"] {
     color: var(--vh-muted);
     font-size: 0.75rem;
+  }
+
+  [data-slot="comment-composer-mention-username"] {
+    margin-inline-start: 0.375rem;
   }
 
   [data-slot="comment-composer-mention"] [data-slot="avatar-stack"] {
@@ -989,7 +1020,7 @@
     background: color-mix(in oklab, var(--vh-highlighted) 55%, transparent);
     color: var(--vh-inverted);
     display: grid;
-    font-size: 0.9375rem;
+    font-size: 0.875rem;
     font-variant-numeric: tabular-nums;
     font-weight: 500;
     inset: 0;
@@ -1094,7 +1125,7 @@
     border-radius: 9999px;
     box-shadow: 0 0 0 2px var(--vh-bg);
     color: var(--vh-inverted);
-    font-size: 0.6875rem;
+    font-size: 0.75rem;
     font-variant-numeric: tabular-nums;
     font-weight: 600;
     height: 1.125rem;
@@ -1389,14 +1420,6 @@
         inset-block-start: 0;
       }
     }
-  }
-
-  /* The page box and the reply box sit at the bottom, so their mention menus open upward. */
-  [data-slot="comment-panel-composer"] [data-slot="comment-composer-mentions"],
-  [data-slot="comment-thread"] > [data-slot="comment-composer"] [data-slot="comment-composer-mentions"] {
-    bottom: 100%;
-    margin: 0 0 0.25rem;
-    top: auto;
   }
 
   [data-slot="comment-panel"] > [data-slot="comment-thread"] {

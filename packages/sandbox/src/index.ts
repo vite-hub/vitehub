@@ -233,6 +233,7 @@ export interface SandboxFiles {
   realpath?(path: string, options?: SandboxFileOptions): Promise<string>;
   rename?(source: string, destination: string, options?: SandboxFileOptions): Promise<void>;
   rm(path: string, options?: SandboxRemoveFileOptions): Promise<void>;
+  stat?(path: string, options?: SandboxFileOptions): Promise<SandboxFileEntry | null>;
   writeFile(path: string, contents: Uint8Array, options?: SandboxFileOptions): Promise<void>;
 }
 

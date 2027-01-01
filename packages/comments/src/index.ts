@@ -142,8 +142,7 @@ export function defineComments(options: DefineCommentsOptions = {}): Comments {
         return [undefined, await withForge(current, await current.store.list({ ...rest, ...(subject ? { subject } : {}), limit }))]
       }
       catch (error) {
-        if (Reflect.get(Object(error), "code") === "COMMENTS_R0019") throw error
-        return [commentsErrors.COMMENTS_INVALID_INPUT({ issue: error instanceof Error ? error.message : String(error) }), undefined]
+        return [invalidInput(error), undefined]
       }
     }),
     get: id => withRuntime(async current => one(current, await current.store.getById(id), id)),

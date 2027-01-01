@@ -26,7 +26,7 @@ import {
   validateFields,
   warnUntypedFields,
 } from "./documents.ts"
-import { coalesce, createComarkHistorySource, defaultRoute, defaultTitleField, derivedFromOf, draftBases, draftSynced, markdownCode, markdownFence, normalizeRoute, preloadUncachedPaths, publishMismatchError as mismatchError, pullRequestTitle, readPublishEntries, registerReferenceDocumentReader, resolveStatusEntries, singleFlight, textOf, translationLineagePaths, writeMetadata } from "./collections-helpers.ts"
+import { coalesce, createComarkHistorySource, defaultRoute, defaultTitleField, derivedFromOf, draftBases, draftSynced, markdownCode, markdownFence, normalizeRoute, preloadUncachedPaths, publishMismatchError as mismatchError, pullRequestTitle, readPublishEntries, registerReferenceDocumentReader, resolveStatusEntries, singleFlight, textOf, translationLineagePaths, validateScheduledDocuments, writeMetadata } from "./collections-helpers.ts"
 import { assertRef, conflictRef, contentConflict, contentNotFound } from "./collections-errors.ts"
 import { contentErrorDiagnostics } from "./error-diagnostics.ts"
 import { fieldsJsonSchema } from "./fields-schema.ts"
@@ -1919,7 +1919,8 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
     }
 
     async function restoreFromTrash(id: string, writeOptions: ContentWriteOptions = {}): Promise<IndexedDocument> {
-      const entry = await trash.entry(name, id, localeOf(writeOptions.locale))
+      const locale = localeOf(writeOptions.locale)
+      const entry = await trash.entry(name, id, locale, pathFor(id, locale))
       return await restore(id, entry.revision, { ...writeOptions, ifDigest: null })
     }
 
@@ -2544,7 +2545,7 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
   /** Every file of a revision on the `schedules` or `trash` ref, with a reader. */
   async function openAllFiles(revision: WorkspaceRevision) {
     const opened = await openRevision(revision, "all")
-    return { files: opened.files, read: (path: string) => readText(opened, path) }
+    return { files: opened.files, read: (path: string) => readText(opened, path), preload: (paths: readonly string[]) => preload(opened, paths) }
   }
 
   const schedules = createContentSchedules({
@@ -2560,16 +2561,12 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
     },
     mismatch: mismatchError,
     validate: async (expect: readonly ContentScheduledDocument[]) => {
-      const draft = await refState("draft")
-      const invalid: ContentInvalidDocument[] = []
-      for (const { collection: name, id } of expect) {
-        const collection = requireCollection(name)
-        const path = collection.pathFor(id)
-        const digest = draft.opened?.files.get(path)
-        if (!draft.opened || digest === undefined) continue
-        const parsed = await collection.parseText(await readText(draft.opened, path))
-        if (parsed.issues) invalid.push({ collection: name, id, path, issues: parsed.issues })
-      }
+      const invalid = await validateScheduledDocuments({
+        opened: (await refState("draft")).opened,
+        expect,
+        resolve: (name, id) => ({ path: requireCollection(name).pathFor(id), parse: requireCollection(name).parseEntry }),
+        preload,
+      })
       if (invalid.length) throw contentInvalidDocuments("schedule", invalid)
     },
     publish: async (scheduled, beforeCommit) => await publish({

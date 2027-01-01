@@ -1,14 +1,19 @@
 import { betterAuth } from "better-auth";
+import { drizzleAdapter } from "@better-auth/drizzle-adapter/relations-v2";
+import { oauthProvider } from "@better-auth/oauth-provider";
 import { memoryAdapter } from "better-auth/adapters/memory";
 import { createAuthMiddleware } from "better-auth/api";
-import { admin, customSession } from "better-auth/plugins";
+import { admin, customSession, jwt } from "better-auth/plugins";
+import { drizzle as drizzleSqlite } from "drizzle-orm/node-sqlite";
+import { getTableConfig } from "drizzle-orm/sqlite-core";
 import { describe, expect, it, vi } from "vitest";
 import { createAuthConsole, describeAuthConsoleFields } from "../src/console-runtime.ts";
 import { getAuthForDefinition } from "../src/internal/server.ts";
+import { createAuthSqliteSchema } from "../src/schema-sqlite.ts";
 import { createSignUpModePlugin, readSignUpMode, writeSignUpMode } from "../src/sign-up-mode.ts";
 import { defineFixedAuth } from "./fixed-auth.ts";
 import { fixture } from "./fixtures/console.ts";
-import { cookieHeader, memoryTables, signUpRequest, unwrap as data } from "./support/http.ts";
+import { cookieHeader, managedSqlite, memoryTables, signUpRequest, unwrap as data } from "./support/http.ts";
 
 describe("Auth Console with real Better Auth plugins", () => {
   it("binds bearer Auth changes to their user's live session and keeps impersonation session-only", async () => {
@@ -729,6 +734,83 @@ describe("Auth Console with real Better Auth plugins", () => {
     expect(adminsOnly.total).toBe(12);
     expect(adminsOnly.items.every((entry) => entry.role === "admin")).toBe(true);
     expect(adminsOnly.items.map((entry) => entry.id)).not.toContain(operator.id);
+  });
+
+  it("keyset-paginates ids() and computedAdminIds() on SQLite without OFFSET, while keeping OR search accurate", async () => {
+    const sqlite = managedSqlite();
+    const schema = createAuthSqliteSchema({ plugins: ["admin"] });
+    for (const table of Object.values(schema)) {
+      const config = getTableConfig(table);
+      const cols = config.columns.map(
+        (c) => `"${c.name}" ${c.getSQLType()}${c.primary ? " PRIMARY KEY" : ""}${c.notNull ? " NOT NULL" : ""}${c.isUnique ? " UNIQUE" : ""}`,
+      );
+      sqlite.exec(`CREATE TABLE "${config.name}" (${cols.join(", ")})`);
+    }
+    const nowSec = Math.floor(Date.now() / 1000);
+    sqlite.exec("BEGIN");
+    const insUser = sqlite.prepare(
+      `INSERT INTO "user" ("id", "name", "email", "email_verified", "role", "banned", "created_at", "updated_at") VALUES (?, ?, ?, 1, ?, ?, ?, ?)`,
+    );
+    const insConsent = sqlite.prepare(
+      `INSERT INTO "oauth_consent" ("id", "client_id", "user_id", "scopes", "created_at", "updated_at") VALUES (?, 'c1', ?, 'openid', ?, ?)`,
+    );
+    for (let i = 0; i < 1150; i++) {
+      const prefix = i % 2 === 0 ? "User" : "user";
+      const id = `${prefix}_${String(i).padStart(4, "0")}`;
+      const email = `${prefix.toLowerCase()}_${String(i).padStart(4, "0")}@example.com`;
+      insUser.run(id, `Person ${i}`, email, "user", i % 10 === 0 ? 1 : 0, nowSec, nowSec);
+      insConsent.run(`Consent_${String(i).padStart(4, "0")}`, id, nowSec, nowSec);
+    }
+    sqlite.exec("COMMIT");
+
+    const queries: string[] = [];
+    const rawPrepare = sqlite.prepare.bind(sqlite);
+    sqlite.prepare = ((query: string) => {
+      queries.push(query);
+      return rawPrepare(query);
+    }) as typeof sqlite.prepare;
+
+    const db = drizzleSqlite({ client: sqlite });
+    const auth = betterAuth({
+      database: drizzleAdapter(db, { provider: "sqlite", schema }),
+      secret: "keyset-test-secret-123456789012345678901234567890",
+      baseURL: "http://localhost:3000",
+      plugins: [admin(), jwt(), oauthProvider({ loginPage: "/login", consentPage: "/consent" })],
+    });
+
+    const api = createAuthConsole(auth, {});
+    queries.length = 0;
+    const agents = await data(api.users({ filter: "agents", limit: 25 }));
+    expect(agents.total).toBe(1150);
+    expect(agents.items).toHaveLength(25);
+    const consentQueries = queries.filter((q) => /FROM "oauth_consent"/i.test(q));
+    expect(consentQueries.length).toBeGreaterThanOrEqual(3);
+    expect(consentQueries.every((q) => !/\bOFFSET\b/i.test(q))).toBe(true);
+    expect(consentQueries.filter((q) => /"id" > \?/i.test(q)).length).toBe(consentQueries.length - 1);
+
+    const seenIds = new Set<string>();
+    const computedApi = createAuthConsole(auth, {
+      roles: {
+        editable: false,
+        reason: "Computed",
+        read: (users) => {
+          for (const u of users) seenIds.add(u.id);
+          return Object.fromEntries(users.map((u) => [u.id, u.email.endsWith("00@example.com") ? "admin" : "user"]));
+        },
+      },
+    });
+    queries.length = 0;
+    const computed = await data(computedApi.users({ filter: "admins", limit: 25 }));
+    expect(computed.total).toBe(12);
+    expect(seenIds.size).toBe(1150);
+    const scanQueries = queries.filter((q) => /FROM "user".*ORDER BY "user"\."email"/i.test(q));
+    expect(scanQueries.length).toBe(3);
+    expect(scanQueries.every((q) => !/\bOFFSET\b/i.test(q))).toBe(true);
+    expect(scanQueries.filter((q) => /"email" > \?/i.test(q)).length).toBe(2);
+
+    const searched = await data(api.users({ search: "user_01", filter: "banned", limit: 25 }));
+    expect(searched.total).toBe(10);
+    expect(searched.items.every((u) => u.banned)).toBe(true);
   });
 
   it("still fetches all providers in user(id) when the user has more than 100 accounts", async () => {

@@ -155,7 +155,7 @@ export function viteHubPageSvgIcon(viewBox: string, path: string, attributes: Re
 
 export function pageActionIcon(icon: string | { fill: string }): SVGSVGElement {
   return typeof icon === "string"
-    ? viteHubPageSvgIcon("0 0 24 24", icon, { fill: "none", stroke: "currentColor", "stroke-width": "2", "stroke-linecap": "round", "stroke-linejoin": "round" })
+    ? viteHubPageSvgIcon("0 0 24 24", icon, { fill: "none", stroke: "currentColor", "stroke-width": "1.5", "stroke-linecap": "round", "stroke-linejoin": "round" })
     : viteHubPageSvgIcon("0 0 24 24", icon.fill, { fill: "currentColor" })
 }
 
@@ -570,7 +570,7 @@ export function mountViteHubPagePill(options: ViteHubPagePillOptions): HTMLEleme
     button.dataset.motionPress = ""
     button.setAttribute("aria-label", exit.label)
     button.title = exit.label
-    button.append(viteHubPageSvgIcon("0 0 24 24", "M18 6 6 18M6 6l12 12", { width: "15", height: "15", fill: "none", stroke: "currentColor", "stroke-width": "2", "stroke-linecap": "round" }))
+    button.append(viteHubPageSvgIcon("0 0 24 24", "M18 6 6 18M6 6l12 12", { width: "15", height: "15", fill: "none", stroke: "currentColor", "stroke-width": "1.5", "stroke-linecap": "round" }))
     if (!exit.menu) button.addEventListener("click", event => exit.press(event.detail === 0))
   }
   toolbar.append(mark, ...button ? [button] : [])

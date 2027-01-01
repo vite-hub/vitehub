@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
-import { dirname, join } from "node:path"
+import { join } from "node:path"
 import { after, test } from "node:test"
 import { fileURLToPath } from "node:url"
 import vue from "@vitejs/plugin-vue"
@@ -35,14 +35,15 @@ const unstyledSlots = new Set([
 const openViews = readdirSync(join(root, "open")).map(file => file.replace(/\.vue$/, "")).sort()
 
 const webCss = fileURLToPath(import.meta.resolve("@ui-sdk/core/web.css"))
-const family = [webCss, join(styles, "default.css")].map(file => readFileSync(file, "utf8")).join("\n")
+const family = inlineWebCss(readFileSync(join(styles, "default.css"), "utf8"), readFileSync(webCss, "utf8"))
 const familySlots = new Set([...family.matchAll(/data-slot="([a-z-]+)"/g)].map(match => match[1]))
 const familyEndings = [...family.matchAll(/data-slot\$="([a-z-]+)"/g)].map(match => match[1])
 const styled = slot => familySlots.has(slot) || familyEndings.some(ending => slot.endsWith(ending))
 
-const scopedFile = fileURLToPath(new URL("../../node_modules/.cache/kit-styles/default.scoped.css", import.meta.url))
-mkdirSync(dirname(scopedFile), { recursive: true })
-writeFileSync(scopedFile, scopeStyles(inlineWebCss(readFileSync(join(styles, "default.css"), "utf8"), readFileSync(webCss, "utf8"))))
+const cache = fileURLToPath(new URL("../../node_modules/.cache/kit-styles/", import.meta.url))
+mkdirSync(cache, { recursive: true })
+writeFileSync(join(cache, "default.css"), family)
+writeFileSync(join(cache, "default.scoped.css"), scopeStyles(family))
 
 const server = await createServer({
   configFile: false,
@@ -50,7 +51,7 @@ const server = await createServer({
   plugins: [vue()],
   resolve: {
     alias: [
-      { find: "@vite-hub/kit/styles/default.scoped.css", replacement: scopedFile },
+      { find: /^@vite-hub\/kit\/styles\/(default(?:\.scoped)?\.css)$/, replacement: `${cache}$1` },
       { find: /^@vite-hub\/kit\/styles\/(.+)$/, replacement: `${styles}$1` },
       { find: /^@vite-hub\/kit\/(.+)$/, replacement: `${src}$1.ts` },
     ],

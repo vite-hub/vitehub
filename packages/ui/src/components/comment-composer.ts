@@ -26,6 +26,7 @@ import {
 } from "../internal/comment-composer-core.ts";
 import type { CommentComposerFrame, CommentComposerSize, CommentComposerSlots } from "../../registry/comments/index.ts";
 import { displayName, toPerson } from "../../registry/comments/person.ts";
+import { mentionName } from "../internal/comment-mentions.ts";
 import { injectComments } from "../internal/comments-context.ts";
 import { CommentImageEditor } from "../internal/comment-image-editor.ts";
 import { CommentImageStack, type CommentStackImage } from "../internal/comment-image-stack.ts";
@@ -49,6 +50,8 @@ export const CommentComposer = defineComponent({
   name: "CommentComposer",
   props: {
     modelValue: { default: "", type: String },
+    /** The labels saved with the message at the start of an edit. */
+    initialMentionNames: { type: Object as PropType<Record<string, string>> },
     /** The ids of the people mentioned so far. */
     mentions: { default: () => [], type: Array as PropType<string[]> },
     /** The attached files. Use `v-model:files` to clear them after a send. Without it the composer keeps its own list. */
@@ -115,7 +118,7 @@ export const CommentComposer = defineComponent({
   setup(props, { emit, expose, slots }) {
     const comments = injectComments();
     const root = ref<HTMLElement | null>(null);
-    const picked = new Map<string, string>();
+    const picked = new Map(Object.entries(props.initialMentionNames ?? {}));
     const menuId = useId();
     const view = proxyRefs({
       dragging: ref(false),
@@ -129,10 +132,6 @@ export const CommentComposer = defineComponent({
     });
 
     const knownPeople = computed(() => [...props.people, ...(comments?.people.value ?? [])]);
-    const nameOf = (id: string): string | undefined => {
-      const person = knownPeople.value.find((entry) => entry.id === id);
-      return picked.get(id) ?? (person ? person.username ?? displayName(person) : undefined);
-    };
     const search = (): ((query: string) => Promise<CommentUser[]>) | undefined => {
       if (props.users) return props.users;
       if (comments) return comments.users;
@@ -154,7 +153,7 @@ export const CommentComposer = defineComponent({
       layout: () => props.layout,
       mentions: () => props.mentions,
       menuId,
-      nameOf,
+      personOf: (id) => knownPeople.value.find((person) => person.id === id),
       participants: () => props.participants,
       picked,
       root: () => root.value,
@@ -333,7 +332,7 @@ export const CommentComposer = defineComponent({
             view.menu && view.menu.items.length === 0
               ? h(
                   "div",
-                  { "data-slot": "comment-composer-mentions", "data-state": view.menu.failed ? "error" : "empty", role: "status" },
+                  { "data-slot": "comment-composer-mentions", "data-state": view.menu.failed ? "error" : "empty", popover: "manual", role: "status" },
                   [
                     h("p", { "data-slot": "comment-composer-mention-empty" },
                       slots["mention-empty"]?.({ failed: view.menu.failed, query: view.menu.query })
@@ -345,7 +344,7 @@ export const CommentComposer = defineComponent({
               : view.menu
               ? h(
                   "ul",
-                  { "aria-label": "People", "data-slot": "comment-composer-mentions", id: `${menuId}-list`, role: "listbox" },
+                  { "aria-label": "People", "data-slot": "comment-composer-mentions", id: `${menuId}-list`, popover: "manual", role: "listbox" },
                   view.menu.items.map((person, index) => {
                     const active = index === view.menu?.index;
                     return h(
@@ -365,7 +364,7 @@ export const CommentComposer = defineComponent({
                         h(AvatarStack, { "aria-hidden": "true", people: [toPerson(person)], size: "sm" }),
                         h("span", { "data-slot": "comment-composer-mention-label" }, [
                           h("span", { "data-slot": "comment-composer-mention-name" }, displayName(person)),
-                          person.username ? h("span", { "data-slot": "comment-composer-mention-username" }, `@${person.username}`) : null,
+                          mentionName(person, view.menu?.items ?? []) !== displayName(person) ? h("span", { "data-slot": "comment-composer-mention-username" }, `@${person.username}`) : null,
                         ]),
                         person.kind === "agent" ? h("span", { "data-slot": "comment-composer-mention-kind" }, "Agent") : null,
                       ],
