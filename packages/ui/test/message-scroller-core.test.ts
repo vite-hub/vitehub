@@ -343,7 +343,8 @@ describe("message scroller core", () => {
     let ids = ["first"];
     const content = scroller.core.content({ items: () => ids, jumpOnPrepend: () => false });
     content.connect();
-    scrollBy(scroller, 395);
+    scroller.viewport.onPointerdown();
+    scroller.metrics.scrollTop = 395;
     content.measure();
     ids = ["older", ...ids];
     scroller.metrics.scrollHeight += 100;
@@ -354,6 +355,15 @@ describe("message scroller core", () => {
     scroller.metrics.scrollHeight += 50;
     grow();
     expect(scroller.metrics.scrollTop).toBe(top);
+  });
+
+  it.each(["wheel", "pointer"] as const)("holds a fractional upward %s step when the scroll range stays the same", (input) => {
+    const scroller = setup();
+    scroller.viewport.connect();
+    scrollBy(scroller, 399.5, input);
+    scroller.metrics.scrollHeight += 50;
+    grow();
+    expect(scroller.metrics.scrollTop).toBe(399.5);
   });
 
   it("resumes following when the transcript shrinks and clamps the reader to the end", () => {
