@@ -242,7 +242,15 @@ describe.each(ports)("@vitehub registry for %s", (port) => {
   });
 
   it("requires the comark-ui release with shared styles and includes its peers", () => {
-    for (const name of ["markdown", "message-parts"]) expect(built(name).dependencies, name).toEqual(expect.arrayContaining(["comark-ui@^0.19.4", "comark", "markshape"]));
+    const { peerDependencies: peers }: { peerDependencies: Record<string, string> } = JSON.parse(read("node_modules/comark-ui/package.json"));
+    const required = ["comark-ui@^0.19.4", `comark@${peers.comark}`, `markshape@${peers.markshape}`];
+    const comarkOf = (entry: RegistryItem) => (entry.dependencies ?? []).filter((dependency) => /^(?:@?comark|markshape)/.test(dependency)).sort();
+    const found = Object.fromEntries(ported.map((entry) => [entry.name, comarkOf(entry)]).filter(([, dependencies]) => dependencies?.length));
+    expect(found).toEqual({
+      markdown: [...required, `@comark/${port}@${peers.comark}`].sort(),
+      "markdown-editor": [...required].sort(),
+      "message-parts": [...required].sort(),
+    });
   });
 
   it("has the example of each ported item that has one in Vue, so the parity check covers the item", () => {
