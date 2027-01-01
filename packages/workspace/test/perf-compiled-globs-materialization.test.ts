@@ -465,9 +465,12 @@ describe("batched materialization incremental listing, concurrency, conflicts, a
       ? createLocalWorkspaceStore(await tempDir("vitehub-stream-"), { locks: "process" })
       : createMemoryWorkspaceStore()
     const abort = new AbortController()
+    let continued = false
     async function* replacement() {
       yield new TextEncoder().encode("new")
       abort.abort()
+      yield new Uint8Array([1])
+      continued = true
     }
     const refresh = (replace: boolean) => materializeWorkspaceSources({
       name: "buffer",
@@ -482,6 +485,7 @@ describe("batched materialization incremental listing, concurrency, conflicts, a
     const original = await store.readFile("repo/file")
     expect(original).toBeDefined()
     await expect(refresh(true)).rejects.toThrow()
+    expect(continued).toBe(false)
     expect(abort.signal.aborted).toBe(true)
     await expect(store.readFile("repo/file")).resolves.toEqual(original)
   })
@@ -535,6 +539,10 @@ describe("batched materialization incremental listing, concurrency, conflicts, a
     }
     try {
       await expect(syncWorkspaceDefinition({ name }, store, abort.signal)).rejects.toThrow()
+      store.readFile = readFile
+      store.getMeta = getMeta
+      await syncWorkspaceDefinition({ name }, store, AbortSignal.timeout(2000))
+      expect(await store.readFile("repo/file")).toBeUndefined()
     }
     finally {
       release()

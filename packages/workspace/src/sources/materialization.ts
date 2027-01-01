@@ -1,3 +1,4 @@
+import { throwIfAborted, waitForMaterialization } from "./wait.ts"
 import { posix } from "node:path"
 import { createHash } from "node:crypto"
 import { mapWithLimit } from "@vite-hub/internal/concurrency"
@@ -350,13 +351,6 @@ function shouldMaterializeSource(source: ResolvedWorkspaceSource, options: Works
   return source.materialize === "build" && Boolean(options?.path)
 }
 
-function throwIfAborted(signal: AbortSignal | undefined) {
-  if (!signal?.aborted) return
-  throw signal.reason instanceof Error
-    ? signal.reason
-    : workspaceError("[vitehub] Workspace source materialization aborted.")
-}
-
 async function reportMaterializationProgress(
   options: WorkspaceMaterializeSourcesOptions | undefined,
   source: ResolvedWorkspaceSource,
@@ -645,7 +639,7 @@ async function reconcileRemovedStartupSourcesInternal(
     for (const path of previousPaths) {
       if (source.mountPath && !sourceMountContainsPath(source, path)) continue
       await control.mutate(() => withWorkspaceStoreMutation(store, async () => {
-        const file = await store.readFile(path)
+        const file = await waitForMaterialization(store.readFile(path), signal)
         const durableOwner = await readWorkspaceFileOwner(store, path, true, signal)
         if (!file) return
         if (file.metadata?.workspaceSourceOwner !== workspace && durableOwner?.workspace !== workspace) return
@@ -1505,7 +1499,7 @@ async function writeMaterializedFile(
       }
       return { digest: hash.digest("hex"), storeDigest: written.digest, size }
     }
-    const content = await contentStreamToBytes(file.contentStream)
+    const content = await waitForMaterialization(contentStreamToBytes(file.contentStream, signal), signal)
     throwIfAborted(signal)
     await store.writeFile(path, { path: file.path, content, mediaType: file.mediaType, metadata: file.metadata })
     return { contentEqual: previousContent !== undefined && contentEquals(previousContent, content), digest: await sha256(content), size: content.byteLength }
