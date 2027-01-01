@@ -251,6 +251,21 @@ describe("message scroller core", () => {
     }
   });
 
+  it("keeps a pointer drag active across an automatic scroll before the first upward step", () => {
+    const scroller = setup();
+    scroller.viewport.connect();
+    scroller.viewport.onPointerdown();
+    scroller.metrics.scrollHeight += 100;
+    grow();
+    scroller.viewport.onScroll();
+    scroller.metrics.scrollTop -= 5;
+    scroller.viewport.onScroll();
+    scroller.viewport.onPointerup();
+    scroller.metrics.scrollHeight += 100;
+    grow();
+    expect(scroller.metrics.scrollTop).toBe(495);
+  });
+
   it("holds an upward step before the automatic scroll event arrives", () => {
     const scroller = setup();
     scroller.viewport.connect();
