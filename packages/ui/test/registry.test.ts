@@ -76,17 +76,17 @@ describe("@vitehub registry", () => {
     expect(item("example-status")?.registryDependencies).toEqual(["@vitehub/status"]);
     expect(item("example-copy-button")?.registryDependencies).toEqual(["@vitehub/copy-button"]);
     expect(item("base")?.registryDependencies).toEqual(["@vitehub/theme", "@vitehub/core"]);
-    expect(item("motion")?.dependencies).toEqual(["@vite-hub/ui@>=0.6.1 <1.0.0"]);
+    const ui = "@vite-hub/ui@>=0.19.1 <1.0.0";
+    expect(item("motion")?.dependencies).toEqual([ui]);
     expect(item("avatar-stack")?.registryDependencies).toEqual(["@vitehub/core", "@vitehub/motion"]);
-    const ui = "@vite-hub/ui@>=0.6.2 <1.0.0";
     expect(item("code-block")?.registryDependencies).toEqual(["@vitehub/copy-button", "@vitehub/core"]);
     expect(item("code-block")?.dependencies).toBeUndefined();
     expect(item("code-view")?.dependencies).toEqual([ui]);
     expect(item("file-tree")?.dependencies).toEqual([ui]);
     expect(item("example-code-block")?.dependencies).toEqual([ui]);
     expect(item("comments")?.registryDependencies).toEqual(["@vitehub/avatar-stack", "@vitehub/core", "@vitehub/motion", "@vitehub/relative-time"]);
-    expect(item("comments")?.dependencies).toEqual(["@lucide/vue", "@vite-hub/comments", "@vite-hub/ui@>0.18.0 <1.0.0"]);
-    expect(item("example-comments")?.dependencies).toContain("@vite-hub/ui@>0.18.0 <1.0.0");
+    expect(item("comments")?.dependencies).toEqual(["@lucide/vue", "@vite-hub/comments", ui]);
+    expect(item("example-comments")?.dependencies).toContain(ui);
     expect(dependenciesOf("mixed", ['import "@vite-hub/ui/motion"; import("@vite-hub/ui/diffs");'], {}).packages).toEqual([ui]);
     expect(item("markdown")?.registryDependencies).toEqual(["@vitehub/code-block", "@vitehub/core"]);
     expect(item("markdown")?.dependencies).toEqual(["@lucide/vue", `@ui-sdk/vue@${pins["@ui-sdk/vue"]}`, ui]);
@@ -193,6 +193,20 @@ import { ref } from "vue";
   });
 });
 
+describe.each(["vue", ...ports] as const)("@vite-hub/ui range in the %s registry", (framework) => {
+  const output = Object.entries(buildRegistry(source, framework)).filter(([name]) => !name.endsWith("registry.json"));
+  const rangesOf = (content: string) => ((JSON.parse(content) as RegistryItem).dependencies ?? []).filter((dependency) => dependency.startsWith("@vite-hub/ui"));
+
+  it("is the same in every item, because a CLI keeps just one range when it installs several items in any order", () => {
+    expect([...new Set(output.flatMap(([, content]) => rangesOf(content)))]).toEqual(["@vite-hub/ui@>=0.19.1 <1.0.0"]);
+  });
+
+  it("is on the comments item, which needs the mention helpers of 0.19.1", () => {
+    const comments = output.find(([name]) => name.endsWith("/comments.json") || name === "comments.json");
+    expect(rangesOf(comments?.[1] ?? "{}")).toEqual(["@vite-hub/ui@>=0.19.1 <1.0.0"]);
+  });
+});
+
 describe.each(ports)("@vitehub registry for %s", (port) => {
   const output = buildRegistry(source, port);
   const ported = registryItems(source, port).items;
@@ -225,29 +239,6 @@ describe.each(ports)("@vitehub registry for %s", (port) => {
     expect(built("button").files).toContainEqual(expect.objectContaining(port === "react" ? { path: "components/vitehub/button/index.ts" } : { target: "vitehub/button/index.ts" }));
     expect(built("theme").devDependencies).toEqual(port === "react" ? undefined : ["shadcn-svelte"]);
     expect(built("base").config).toEqual(port === "react" ? { iconLibrary: "lucide", registries: { "@vitehub": "https://vitehub.dev/r/react/{name}.json" } } : { iconLibrary: "lucide" });
-  });
-
-  it("uses one comments-compatible UI range across the registry", () => {
-    const ranges = new Set(ported.flatMap((entry) => (built(entry.name).dependencies as string[] | undefined) ?? []).filter((dependency) => dependency.startsWith("@vite-hub/ui@")));
-    expect([...ranges]).toEqual(["@vite-hub/ui@>0.18.0 <1.0.0"]);
-  });
-
-  it.each(["comments", "example-comments"])("keeps a compatible UI range when installing %s with other items", (name) => {
-    const ranges = new Set<string>();
-    function visit(itemName: string) {
-      const entry = ported.find((candidate) => candidate.name === itemName);
-      const children = entry?.registryDependencies ?? [];
-      if (port === "react") children.forEach((child) => visit(child.slice("@vitehub/".length)));
-      for (const dependency of entry?.dependencies ?? []) {
-        if (dependency.startsWith("@vite-hub/ui@")) ranges.add(dependency);
-      }
-      if (port === "svelte") children.forEach((child) => visit(child.slice("@vitehub/".length)));
-    }
-    for (const order of [[name], ["motion", "code-block", name], [name, "code-block", "motion"]]) {
-      ranges.clear();
-      order.forEach(visit);
-      expect([...ranges], order.join(", ")).toEqual(["@vite-hub/ui@>0.18.0 <1.0.0"]);
-    }
   });
 
   it("requires the comark-ui release with shared styles and includes its peers", () => {

@@ -24,7 +24,9 @@ The built-in live-site overlay uses a different thread and anchor format.
 
 [Set up the registry](/docs/ui/installation#install-from-the-registry) to copy the example and its components into your app.
 
-For Vue, React and Svelte, `comments` and `example-comments` require `@vite-hub/ui` at `>0.18.0 <1.0.0`. Version 0.18.0 lacks the helpers that position the pins.
+For Vue, React and Svelte, every registry item that uses `@vite-hub/ui` requires `>=0.19.1 <1.0.0`. Version 0.19.0 lacks the mention helpers that `comments` imports.
+
+If your package manager waits before it installs a new release, such as with `minimumReleaseAge` in pnpm or `min-release-age` in npm, `add` stops with an error until a version in this range is old enough. Wait, or exempt the ViteHub packages in that setting.
 
 ::ui-registry{name="comments"}
 ::
