@@ -26,7 +26,8 @@ import { isPasskeyEmail } from "../../src/accounts.ts"
 import { teamNotInTrash } from "../../src/archived-teams.ts"
 import { consoleMemberApps, memberAppColumns, memberPolicyFor, memberReaches, memberSectionMode } from "../../src/member-apps.ts"
 import { privateHttpProjectUrl } from "../../src/project-url.ts"
-import { consoleProjects, projectNotInTrash, scopeConsoleProjectStore } from "../../src/projects.ts"
+import { consoleProjects, projectNotInTrash } from "../../src/project-table.ts"
+import { scopeConsoleProjectStore } from "../../src/projects.ts"
 import { hostedCommentGuestRoles } from "../../src/hosted-comments.ts"
 import {
   createConsoleSiteStore,

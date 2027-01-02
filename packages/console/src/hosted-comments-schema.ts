@@ -1,6 +1,6 @@
 import { commentsSqliteTables } from "vite-hub/comments/database"
 
-import { consoleProjects } from "./projects.ts"
+import { consoleProjects } from "./project-table.ts"
 
 /**
  * The hosted Comments of the linked projects: the Comments tables with `console_comment` names, and the project id in

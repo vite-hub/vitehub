@@ -12,7 +12,7 @@ import consoleAuth from "../server/auth.ts"
 import { ConsoleOperationProblem, runConsoleOperation } from "../server/console-operations/index.ts"
 import { consoleOrganization } from "../src/invitation-apps.ts"
 import { keepInvitationEmailPrivate } from "../src/invitation-privacy.ts"
-import { consoleMemberApps } from "../src/member-apps.ts"
+import { consoleMemberApps, memberAppColumns, setMemberApps } from "../src/member-apps.ts"
 import { createConsoleProjectStore } from "../src/projects.ts"
 import { jsonPost, signedSessionCookie } from "./support/auth.ts"
 import { consoleExampleOrigin, consoleTestSecret, openConsoleDatabase } from "./support/database.ts"
@@ -412,7 +412,7 @@ describe("the member and invitation operations", () => {
       const shop = (await store.create({ createdBy: "owner", label: "Shop", url: "https://shop.example.com" }))!
       return { docs: docs.id, shop: shop.id }
     }
-    const appRows = (userId: string) => db().select({ projectIds: consoleMemberApps.projectIds }).from(consoleMemberApps)
+    const appRows = (userId: string) => db().select({ apps: memberAppColumns.apps }).from(consoleMemberApps)
       .innerJoin(member, eq(consoleMemberApps.memberId, member.id)).where(and(eq(member.organizationId, "t1"), eq(member.userId, userId)))
     const create = async (input: Record<string, unknown>, person: Person = "admin") => (await run("invitations.create", { email: "invitee@example.com", ...input }, person) as { created: boolean, invitation: { id: string, projectIds: string[] | null, projectSections?: Record<string, string[]> } })
 
@@ -423,7 +423,7 @@ describe("the member and invitation operations", () => {
       expect(await run("invitations.list", {}, "owner")).toMatchObject({ invitations: [{ id: created.id, projectIds: [docs] }] })
       expect(await run("invitations.mine", {}, "invitee")).toMatchObject({ invitations: [{ id: created.id, projectIds: [docs] }] })
       expect(await run("invitations.accept", { id: created.id }, "invitee")).toMatchObject({ invitation: { projectIds: [docs] }, member: { projectIds: [docs], role: "member", userId: "invitee" } })
-      expect(await appRows("invitee")).toEqual([{ projectIds: [docs] }])
+      expect(await appRows("invitee")).toEqual([{ apps: { [docs]: null } }])
       const { members } = await run("members.list", {}, "owner") as { members: Array<{ userId: string, projectIds: string[] | null }> }
       expect(members.find(item => item.userId === "invitee")?.projectIds).toEqual([docs])
     })
@@ -434,7 +434,7 @@ describe("the member and invitation operations", () => {
       const accepted = await browserAs("invitee")("accept-invitation", { invitationId: created.id })
       expect(accepted.status).toBe(200)
       expect(await db().select({ role: member.role }).from(member).where(and(eq(member.organizationId, "t1"), eq(member.userId, "invitee")))).toEqual([{ role: "member" }])
-      expect(await appRows("invitee")).toEqual([{ projectIds: [docs] }])
+      expect(await appRows("invitee")).toEqual([{ apps: { [docs]: null } }])
     })
 
     it("creates no policy row for an invitation without a list, on either path", async () => {
@@ -451,7 +451,7 @@ describe("the member and invitation operations", () => {
 
     it("refuses the wrong recipient and an existing member without changing app access", async () => {
       const { docs } = await apps()
-      await db().insert(consoleMemberApps).values({ projectIds: [docs], memberId: "m-member" })
+      await setMemberApps(db(), "m-member", [docs])
       const { invitation: created } = await create({ email: "second@example.com" })
       const accept = browserAs("member")
       expect((await accept("accept-invitation", { invitationId: created.id })).status).toBe(403)
@@ -460,7 +460,7 @@ describe("the member and invitation operations", () => {
       expect(await refusal(run("invitations.accept", { id: own }, "member"))).toMatchObject({ status: 409, code: "CONSOLE_INVITATION_MEMBER" })
       expect(await db().select({ id: member.id }).from(member).where(and(eq(member.userId, "member"), eq(member.organizationId, "t1")))).toEqual([{ id: "m-member" }])
       expect(await db().select({ status: invitation.status }).from(invitation).where(eq(invitation.id, own))).toEqual([{ status: "pending" }])
-      expect(await appRows("member")).toEqual([{ projectIds: [docs] }])
+      expect(await appRows("member")).toEqual([{ apps: { [docs]: null } }])
     })
 
     it("accepts only one of two invitations when the browser and account operation race", async () => {
@@ -474,7 +474,7 @@ describe("the member and invitation operations", () => {
       ])
       expect([browser.status, operation?.status ?? 200].sort()).toEqual([200, 409])
       expect(await db().select({ id: member.id }).from(member).where(and(eq(member.userId, "invitee"), eq(member.organizationId, "t1")))).toHaveLength(1)
-      expect(await appRows("invitee")).toEqual(browser.ok ? [{ projectIds: [docs] }] : [])
+      expect(await appRows("invitee")).toEqual(browser.ok ? [{ apps: { [docs]: null } }] : [])
     })
 
     it("refuses a list for a role other than member, and an app of another team", async () => {
@@ -495,9 +495,6 @@ describe("the member and invitation operations", () => {
       expect(await appRows("invitee")).toEqual([])
     })
 
-    const sectionRows = (userId: string) => db().select({ projectIds: consoleMemberApps.projectIds, projectSections: consoleMemberApps.projectSections }).from(consoleMemberApps)
-      .innerJoin(member, eq(consoleMemberApps.memberId, member.id)).where(and(eq(member.organizationId, "t1"), eq(member.userId, userId)))
-
     it("carries section limits to the new member on both acceptance paths", async () => {
       const { docs, shop } = await apps()
       for (const [person, accept] of [
@@ -505,11 +502,11 @@ describe("the member and invitation operations", () => {
         ["second", async (id: string) => expect((await browserAs("second")("accept-invitation", { invitationId: id })).status).toBe(200)],
       ] as const) {
         const { invitation: created } = await create({ email: `${person}@example.com`, projectIds: [docs, shop], projectSections: { [docs]: ["comments:read"] } })
-        expect(created).toMatchObject({ projectIds: [docs, shop], projectSections: { [docs]: ["comments:read"] } })
+        expect(created).toMatchObject({ projectIds: [docs, shop].sort(), projectSections: { [docs]: ["comments:read"] } })
         expect(await run("invitations.list", {}, "owner")).toMatchObject({ invitations: [{ id: created.id, projectSections: { [docs]: ["comments:read"] } }] })
         expect(await run("invitations.mine", {}, person)).toMatchObject({ invitations: [{ id: created.id, projectSections: { [docs]: ["comments:read"] } }] })
         await accept(created.id)
-        expect(await sectionRows(person), person).toEqual([{ projectIds: [docs, shop], projectSections: { [docs]: ["comments:read"] } }])
+        expect(await appRows(person), person).toEqual([{ apps: { [docs]: ["comments:read"], [shop]: null } }])
       }
     })
 
@@ -522,7 +519,7 @@ describe("the member and invitation operations", () => {
       expect((await create({ projectSections: {} })).invitation).not.toHaveProperty("projectSections")
       expect(await refusal(create({ projectSections: { [shop]: ["site"] } }))).toMatchObject({ code: "CONSOLE_MEMBER_SECTIONS_APP_INVALID", status: 400 })
       expect(await run("invitations.accept", { id: first.id }, "invitee")).toMatchObject({ member: { projectIds: [docs] } })
-      expect(await sectionRows("invitee")).toEqual([{ projectIds: [docs], projectSections: null }])
+      expect(await appRows("invitee")).toEqual([{ apps: { [docs]: null } }])
     })
 
     it("refuses section limits without an app list, and for owners and admins", async () => {

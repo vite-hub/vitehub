@@ -6,7 +6,8 @@ import { authSqliteSchema } from "vite-hub/auth/schema"
 
 import { consoleMemberApps, memberAppColumns, memberPolicyFor } from "./member-apps.ts"
 import { teamNotInTrash } from "./archived-teams.ts"
-import { consoleProjects, listConsoleProjects } from "./projects.ts"
+import { consoleProjects } from "./project-table.ts"
+import { listConsoleProjects } from "./projects.ts"
 import { readConsoleRuntimeEnv } from "./runtime-env.ts"
 
 import type { GenericEndpointContext } from "better-auth"

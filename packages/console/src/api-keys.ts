@@ -1,21 +1,23 @@
-import { and, desc, eq } from "drizzle-orm"
-import { index, integer, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core"
+import { and, desc, eq, inArray, sql } from "drizzle-orm"
+import { index, integer, primaryKey, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core"
 import { authSqliteSchema } from "vite-hub/auth/schema"
+import { z } from "zod"
 
 import { teamNotInTrash } from "./archived-teams.ts"
 import { consoleMemberApps, memberAppColumns, memberPolicyFor } from "./member-apps.ts"
+import { consoleProjects } from "./project-table.ts"
 
 import type { MemberAppPolicy } from "./member-apps.ts"
-import type { ConsoleDatabase } from "./projects.ts"
+import type { BatchConsoleDatabase, ConsoleDatabase } from "./projects.ts"
 
 const { member, organization, user } = authSqliteSchema
 
 /**
  * One row for each API key. The key itself is never stored: `key_hash` is its SHA-256 digest, and `start` is the first
  * characters after the prefix, so a person can tell keys apart. A key acts for the person who made it, in one team, and
- * only on the projects in `project_ids` when it has them. An account-wide key, which the CLI device login makes, acts
- * in any team of the person, chosen for each call, and `team_id` is its default. Deleting the person or the team deletes
- * their keys.
+ * only on the projects in {@link consoleApiKeyProjects}, or on every project when `all_projects` is set. A key with
+ * neither reaches nothing. An account-wide key, which the CLI device login makes, acts in any team of the person, chosen
+ * for each call, and `team_id` is its default. Deleting the person or the team deletes their keys.
  */
 export const consoleApiKeys = sqliteTable("console_api_keys", {
   id: text("id").primaryKey(),
@@ -24,7 +26,7 @@ export const consoleApiKeys = sqliteTable("console_api_keys", {
   name: text("name").notNull(),
   start: text("start").notNull(),
   keyHash: text("key_hash").notNull(),
-  projectIds: text("project_ids", { mode: "json" }).$type<string[]>(),
+  allProjects: integer("all_projects", { mode: "boolean" }).notNull().default(false),
   accountWide: integer("account_wide", { mode: "boolean" }).notNull().default(false),
   createdAt: integer("created_at").notNull(),
   expiresAt: integer("expires_at").notNull(),
@@ -34,6 +36,18 @@ export const consoleApiKeys = sqliteTable("console_api_keys", {
   index("console_api_keys_user_idx").on(table.userId),
   index("console_api_keys_team_idx").on(table.teamId),
 ])
+
+/** One row for each project that an API key without `all_projects` may open. */
+export const consoleApiKeyProjects = sqliteTable("console_api_key_projects", {
+  keyId: text("key_id").notNull().references(() => consoleApiKeys.id, { onDelete: "cascade" }),
+  projectId: text("project_id").notNull().references(() => consoleProjects.id, { onDelete: "cascade" }),
+}, table => [
+  primaryKey({ columns: [table.keyId, table.projectId] }),
+  index("console_api_key_projects_project_idx").on(table.projectId),
+])
+
+const linkedProjectIds = sql`(select json_group_array(${consoleApiKeyProjects.projectId}) from ${consoleApiKeyProjects} where ${eq(consoleApiKeyProjects.keyId, consoleApiKeys.id)})`
+  .mapWith(value => z.array(z.string()).parse(JSON.parse(String(value))))
 
 /**
  * The device codes of RFC 8628, the table of Better Auth's `deviceAuthorization()`. Two columns are the Console's own:
@@ -101,6 +115,7 @@ export interface CreateConsoleApiKeyInput {
   userId: string
   teamId: string
   name: string
+  /** The projects that the key may open. `null` or no value is every project, and an empty list is no project. */
   projectIds?: readonly string[] | null
   /** Let the key act in every team of the person. `teamId` stays its default team. */
   accountWide?: boolean
@@ -108,17 +123,17 @@ export interface CreateConsoleApiKeyInput {
 }
 
 /**
- * Make a key for a member of a team. The answer holds the key once: show it to the person and forget it. Returns
- * `undefined` when the person is not a member of the team.
+ * Make a key for a member of a team. The answer holds the key once: show it to the person and forget it. An id that is
+ * no project of the team gives no link. Returns `undefined` when the person is not a member of the team.
  */
-export async function createConsoleApiKey(db: ConsoleDatabase, input: CreateConsoleApiKeyInput, now = Date.now()): Promise<{ apiKey: ConsoleApiKey, key: string } | undefined> {
+export async function createConsoleApiKey(db: BatchConsoleDatabase, input: CreateConsoleApiKeyInput, now = Date.now()): Promise<{ apiKey: ConsoleApiKey, key: string } | undefined> {
   const [team] = await db.select({ id: organization.id, name: organization.name }).from(member)
     .innerJoin(organization, eq(organization.id, member.organizationId))
     .where(and(eq(member.organizationId, input.teamId), eq(member.userId, input.userId)))
     .limit(1)
   if (!team) return undefined
   const key = randomKey()
-  const projectIds = input.projectIds?.length ? [...new Set(input.projectIds)] : null
+  const allProjects = !input.projectIds
   const values = {
     id: crypto.randomUUID(),
     teamId: input.teamId,
@@ -126,29 +141,34 @@ export async function createConsoleApiKey(db: ConsoleDatabase, input: CreateCons
     name: input.name.trim().slice(0, 100) || "API key",
     start: key.slice(0, consoleApiKeyPrefix.length + 4),
     keyHash: await hashConsoleApiKey(key),
-    projectIds,
+    allProjects,
     accountWide: input.accountWide === true,
     createdAt: now,
     expiresAt: now + Math.min(Math.max(input.days ?? defaultApiKeyDays, 1), maxApiKeyDays) * day,
     lastUsedAt: null,
   }
-  await db.insert(consoleApiKeys).values(values)
-  const { keyHash: _hash, teamId: _team, userId: _user, ...shown } = values
-  return { apiKey: { ...shown, team: { id: String(team.id), name: String(team.name) } }, key }
+  const asked = JSON.stringify(input.projectIds ?? [])
+  const [, links] = await db.batch([
+    db.insert(consoleApiKeys).values(values),
+    db.insert(consoleApiKeyProjects).select(db.select({ keyId: sql<string>`${values.id}`.as("key_id"), projectId: consoleProjects.id }).from(consoleProjects)
+      .where(and(eq(consoleProjects.teamId, input.teamId), inArray(consoleProjects.id, sql`(select value from json_each(${asked}))`)))).returning({ projectId: consoleApiKeyProjects.projectId }),
+  ])
+  const { allProjects: _all, keyHash: _hash, teamId: _team, userId: _user, ...shown } = values
+  return { apiKey: { ...shown, projectIds: allProjects ? null : links.map(link => link.projectId), team: { id: String(team.id), name: String(team.name) } }, key }
 }
 
 /** The keys of a person, in every team, the newest first. Expired keys stay in the list until the person revokes them. */
 export async function listConsoleApiKeys(db: ConsoleDatabase, userId: string): Promise<ConsoleApiKey[]> {
-  const rows = await db.select({ key: consoleApiKeys, teamName: organization.name }).from(consoleApiKeys)
+  const rows = await db.select({ key: consoleApiKeys, projectIds: linkedProjectIds, teamName: organization.name }).from(consoleApiKeys)
     .innerJoin(organization, eq(organization.id, consoleApiKeys.teamId))
     .where(eq(consoleApiKeys.userId, userId))
     .orderBy(desc(consoleApiKeys.createdAt), desc(consoleApiKeys.id))
-  return rows.map(({ key, teamName }) => ({
+  return rows.map(({ key, projectIds, teamName }) => ({
     id: key.id,
     name: key.name,
     start: key.start,
     team: { id: key.teamId, name: String(teamName) },
-    projectIds: key.projectIds ?? null,
+    projectIds: key.allProjects ? null : projectIds,
     accountWide: key.accountWide,
     createdAt: key.createdAt,
     expiresAt: key.expiresAt,
@@ -192,6 +212,7 @@ export async function verifyConsoleApiKey(db: ConsoleDatabase, key: string, now 
   if (!key.startsWith(consoleApiKeyPrefix)) return undefined
   const [found] = await db.select({
     key: consoleApiKeys,
+    projectIds: linkedProjectIds,
     role: member.role,
     name: user.name,
     email: user.email,
@@ -214,7 +235,7 @@ export async function verifyConsoleApiKey(db: ConsoleDatabase, key: string, now 
     teamId: found.key.teamId,
     teamName: String(found.teamName),
     roles,
-    projectIds: found.key.projectIds ?? null,
+    projectIds: found.key.allProjects ? null : found.projectIds,
     accountWide: found.key.accountWide,
     expiresAt: found.key.expiresAt,
     ...(found.role === null ? {} : { memberPolicy: memberPolicyFor(roles, found) }),

@@ -2,7 +2,7 @@ import { consoleEditorEmbedQuery, isConsoleEditorEmbedPath, normalizeConsoleProj
 import { and, eq } from "drizzle-orm"
 
 import { privateHttpProjectUrl } from "./project-url.ts"
-import { consoleProjects, projectNotInTrash } from "./projects.ts"
+import { consoleProjects, projectNotInTrash } from "./project-table.ts"
 
 import type { ConsoleDatabase } from "./projects.ts"
 

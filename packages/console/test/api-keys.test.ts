@@ -3,7 +3,7 @@ import { verifyMcpRequest } from "vite-hub/auth/mcp"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { jsonPost } from "./support/auth.ts"
-import { consoleOrigin, consoleTestSecret, openConsoleDatabase } from "./support/database.ts"
+import { consoleOrigin, consoleTestSecret, limitMember, openConsoleDatabase } from "./support/database.ts"
 import { callMcpJsonRpc, createMcpOAuthHarness, loadConsoleMcpTools } from "./support/mcp.ts"
 
 import type { Client } from "@libsql/client"
@@ -282,10 +282,7 @@ describe("Console API keys", () => {
       const adaApp = await link("t-ada", "https://ada.example.com")
       const bobAllowed = await link("t-bob", "https://bob-allowed.example.com")
       await link("t-bob", "https://bob-hidden.example.com")
-      await client.execute({
-        sql: "insert into console_member_apps (member_id, project_ids, project_sections) values ('m3', ?, null)",
-        args: [JSON.stringify([bobAllowed.id])],
-      })
+      await limitMember(client, "m3", { [bobAllowed.id]: null })
       const key = await makeKey({ accountWide: true, name: "vitehub CLI", teamId: "t-ada" })
       expect(await projectIds(await listProjects.fetch(bearer(key.key)))).toEqual([adaApp.id])
       expect(await projectIds(await listProjects.fetch(bearer(key.key, { team: "t-bob" })))).toEqual([bobAllowed.id])

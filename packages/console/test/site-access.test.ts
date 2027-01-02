@@ -6,7 +6,7 @@ import { createConsoleSiteStore, readSiteIntent, siteIntentCookie, siteIntentLif
 
 import { operationRpcRequest, operationRpcResponse } from "../../internal/test-utils/operation-rpc.ts"
 import { decodeCallerHeader, firstCookie, jsonPost, publicKeysFor } from "./support/auth.ts"
-import { consoleOrigin, consoleTestSecret, openConsoleDatabase, seedConsole } from "./support/database.ts"
+import { consoleOrigin, consoleTestSecret, limitMember, openConsoleDatabase, seedConsole } from "./support/database.ts"
 
 import type { OperationRpcTestResult } from "../../internal/test-utils/operation-rpc.ts"
 import type { LinkedConsoleProject } from "../src/projects.ts"
@@ -327,7 +327,7 @@ describe("Site access in the Console", () => {
     app.answer = { ok: true, output: { write: true, signedRoles: true, roles: commentRoles } }
     const { client, project } = await setup()
     await client.execute("insert into member (id, organization_id, user_id, role, created_at) values ('m2', 't-ada', 'u-bob', 'member', 0)")
-    await client.execute({ sql: "insert into console_member_apps (member_id, project_ids, project_sections) values ('m2', ?, ?)", args: [JSON.stringify([project.id]), JSON.stringify({ [project.id]: ["comments:read"] })] })
+    await limitMember(client, "m2", { [project.id]: ["comments:read"] })
     vi.stubGlobal("fetch", async (target: Request | string | URL, init?: RequestInit) => {
       const body = new TextDecoder().decode(init?.body as ArrayBuffer)
       const { operation } = operationRpcRequest(target, body)
@@ -359,7 +359,7 @@ describe("Site access in the Console", () => {
     expect((await consoleSiteRoute(new Request(site), bob)).status).toBe(403)
     expect((await consoleSiteRoute(new Request(`${site}/invites`, { method: "POST" }), bob)).status).toBe(403)
 
-    await client.execute({ sql: "update console_member_apps set project_sections = ? where member_id = 'm2'", args: [JSON.stringify({ [project.id]: ["logs"] })] })
+    await client.execute("update console_member_projects set sections = '[\"logs\"]' where member_id = 'm2'")
     const limited = await visitApp(pass)
     expect(await verifyAt(project, limited.location, limited.appState)).toMatchObject({ ok: true, claims: { roles: ["console"] } })
     app.answer = { ok: true, output: { write: true, roles: commentRoles } }
@@ -784,7 +784,7 @@ describe("Shared-URL visit and preview lookup efficiency", () => {
       projects.push(created)
     }
     await client.execute({ sql: "insert into console_archived_teams (team_id, archived_at, archived_by) values ('t-4', 1, 'u-other')", args: [] })
-    await client.execute({ sql: "insert into console_member_apps (member_id, project_ids) values ('m-ada-limited', '[]')", args: [] })
+    await limitMember(client, "m-ada-limited", {})
     const statementSql = (stmt: string | { sql: string } | [string, ...unknown[]]) => typeof stmt === "string" ? stmt : Array.isArray(stmt) ? stmt[0] : stmt.sql
     const queries: string[] = []
     const origExecute = client.execute.bind(client)

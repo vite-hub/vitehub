@@ -28,7 +28,7 @@ import {
 } from "./hosted-comments-session.ts"
 import { consoleMemberApps, memberAppColumns, memberPolicyFor, memberReaches, memberSectionMode, sectionModeIn } from "./member-apps.ts"
 import { consoleHandledOperation } from "./operation-registry.ts"
-import { consoleProjects, projectNotInTrash } from "./projects.ts"
+import { consoleProjects, projectNotInTrash } from "./project-table.ts"
 import { consoleSiteGrants, createConsoleSiteStore, siteMemberAccess, sitePassCookie, sitePassSetCookie } from "./site-access.ts"
 
 import type { Diagnostic } from "nostics"
@@ -333,7 +333,7 @@ async function resolveHostedCommentsApiContext(db: ConsoleDatabase, projectId: s
   if (!row) return notFound()
   if (!tokenHash || !row.sessionId) return problem(401, consoleErrorDiagnostics.CONSOLE_HOSTED_COMMENTS_TOKEN_INVALID())
   const project: HostedProject = { id: row.projectId, teamId: row.projectTeamId, url: row.projectUrl }
-  const mode = row.userId ? hostedMode({ projectIds: row.projectIds, projectSections: row.projectSections, role: row.memberRole, writeEveryApp: row.writeEveryApp }, project.id) : undefined
+  const mode = row.userId ? hostedMode({ apps: row.apps, role: row.memberRole, writeEveryApp: row.writeEveryApp }, project.id) : undefined
   let person: HostedCommentsPerson | undefined
   if (row.sessionGrantId) {
     if (row.grantId && row.grantKind === "comments" && row.grantProjectId === project.id && row.grantRevokedAt === null && row.grantExpiresAt !== null && row.grantExpiresAt > now && mode === "write") {
