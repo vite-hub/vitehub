@@ -9,7 +9,7 @@ import { resetConsoleMcp } from "../src/mcp-client.ts"
 import { databaseConsoleMcpRecords } from "../src/mcp-client-records.ts"
 import { consoleMcpHandler, consoleMcpMaxRequestBytes } from "../src/mcp-client-rpc.ts"
 import { jsonPost } from "./support/auth.ts"
-import { consoleExampleOrigin, consoleTestSecret, openConsoleDatabase, seedConsole } from "./support/database.ts"
+import { consoleExampleOrigin, consoleTestSecret, limitMember, openConsoleDatabase, seedConsole } from "./support/database.ts"
 
 const session = vi.hoisted(() => ({ db: undefined as unknown, team: "team-1", user: "user-1" }))
 vi.mock("vite-hub/database", () => ({ useDatabase: () => ({ db: session.db }) }))
@@ -327,7 +327,7 @@ describe("Console MCP client", () => {
         members: [["m-1", "team-1", "user-1", "member"]],
         now: 0,
       })
-      await client.execute({ args: [JSON.stringify({ "project-1": ["kv:read"] })], sql: "INSERT INTO console_member_apps (member_id, project_ids, project_sections) VALUES ('m-1', '[\"project-1\"]', ?)" })
+      await limitMember(client, "m-1", { "project-1": ["kv:read"] })
       const connected = valueOf(await call(scope, "mcp-client.connect", { server: `${origin}/mcp`, token: "pasted-token" }))
       for (const [team, user, count] of [["team-1", "user-1", 1], ["team-2", "user-1", 1], ["team-1", "user-2", 0]] as const) {
         session.team = team

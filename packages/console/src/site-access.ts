@@ -8,7 +8,7 @@ import { isSiteTokenKind, readSiteTokenTarget, signSiteToken, siteTokenUrl } fro
 
 import { isPasskeyEmail } from "./accounts.ts"
 import { consoleMemberApps, memberAppColumns, memberPolicyFor, memberReaches } from "./member-apps.ts"
-import { consoleProjects, projectNotInTrash } from "./projects.ts"
+import { consoleProjects, projectNotInTrash } from "./project-table.ts"
 
 import type { ConsoleSigningKey } from "@vite-hub/internal/console-signature"
 import type { SiteAccessPolicy, SiteCommentsAgent, SiteTokenKind, SiteTokenTarget } from "@vite-hub/internal/site-token"

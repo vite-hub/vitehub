@@ -3,7 +3,7 @@ import { verifyMcpRequest } from "vite-hub/auth/mcp"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { jsonPost } from "./support/auth.ts"
-import { consoleOrigin, consoleTestSecret, openConsoleDatabase } from "./support/database.ts"
+import { consoleOrigin, consoleTestSecret, limitMember, openConsoleDatabase } from "./support/database.ts"
 import { callMcpJsonRpc, createMcpOAuthHarness, loadConsoleMcpTools } from "./support/mcp.ts"
 
 import type { Client } from "@libsql/client"
@@ -141,6 +141,18 @@ describe("Console API keys", () => {
     expect(await verifyConsoleApiKey(db, left.key)).toMatchObject({ roles: ["member"] })
     await client.execute("delete from member where id = 'm3'")
     expect(await verifyConsoleApiKey(db, left.key)).toBeUndefined()
+  })
+
+  it("returns linked project ids in id order even when projects were created in reverse order", async () => {
+    const { client, makeKey } = await setup()
+    for (const id of ["z", "a"]) {
+      await client.execute({
+        sql: "insert into console_projects (id, team_id, url, key_sealed, public_key, created_by, created_at) values (?, 't-ada', ?, 'sealed', 'public', 'u-ada', 1)",
+        args: [id, `https://${id}.example.com`],
+      })
+    }
+    const { apiKey } = await makeKey({ projectIds: ["z", "a"] })
+    expect(apiKey.projectIds).toEqual(["a", "z"])
   })
 
   it("acts only in the key's team and on the key's projects", async () => {
@@ -282,10 +294,7 @@ describe("Console API keys", () => {
       const adaApp = await link("t-ada", "https://ada.example.com")
       const bobAllowed = await link("t-bob", "https://bob-allowed.example.com")
       await link("t-bob", "https://bob-hidden.example.com")
-      await client.execute({
-        sql: "insert into console_member_apps (member_id, project_ids, project_sections) values ('m3', ?, null)",
-        args: [JSON.stringify([bobAllowed.id])],
-      })
+      await limitMember(client, "m3", { [bobAllowed.id]: null })
       const key = await makeKey({ accountWide: true, name: "vitehub CLI", teamId: "t-ada" })
       expect(await projectIds(await listProjects.fetch(bearer(key.key)))).toEqual([adaApp.id])
       expect(await projectIds(await listProjects.fetch(bearer(key.key, { team: "t-bob" })))).toEqual([bobAllowed.id])

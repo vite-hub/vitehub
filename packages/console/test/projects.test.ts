@@ -16,7 +16,6 @@ async function database() {
     "CREATE TABLE `member` (`id` text PRIMARY KEY, `organization_id` text NOT NULL)",
     "CREATE TABLE `user` (`id` text PRIMARY KEY, `name` text NOT NULL)",
     "INSERT INTO `user` VALUES ('u', 'Ada')",
-    "CREATE TABLE `console_member_apps` (`member_id` text PRIMARY KEY, `project_ids` text NOT NULL, `project_sections` text, FOREIGN KEY (`member_id`) REFERENCES `member`(`id`) ON DELETE CASCADE)",
   ])
   const storeFor = (teamId = "team-1", secret = consoleTestSecret) => createConsoleProjectStore(db, secret, teamId)
   const callerFor = (roles: string[] = ["owner"], teamId = "team-1", user: ConsoleTeamCaller["user"] = { id: "u", name: "Ada" }): ConsoleTeamCaller => ({

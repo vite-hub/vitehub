@@ -1,13 +1,14 @@
-import { and, asc, desc, eq, isNotNull, isNull, ne, not, sql } from "drizzle-orm"
-import { index, integer, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core"
+import { and, asc, desc, eq, exists, inArray, isNotNull, ne, notExists } from "drizzle-orm"
+import { index, integer, sqliteTable, text } from "drizzle-orm/sqlite-core"
 
 import { createConsoleKeyPair } from "@vite-hub/internal/console-signature"
 import { authSqliteSchema } from "vite-hub/auth/schema"
 
-import { consoleApiKeys, consoleDeviceCodes } from "./api-keys.ts"
+import { consoleApiKeyProjects, consoleApiKeys, consoleDeviceCodes } from "./api-keys.ts"
 import { consoleArchivedTeams } from "./archived-teams.ts"
-import { consoleInvitationApps } from "./invitation-apps.ts"
-import { consoleMemberApps, memberReaches, removeMemberApp } from "./member-apps.ts"
+import { consoleInvitationApps, consoleInvitationProjects } from "./invitation-apps.ts"
+import { consoleMemberApps, consoleMemberProjects, memberReaches } from "./member-apps.ts"
+import { consoleProjects, projectNotInTrash } from "./project-table.ts"
 import { openProjectKey, sealProjectKey } from "./token-box.ts"
 
 import type { ConsoleSigningKey } from "@vite-hub/internal/console-signature"
@@ -15,30 +16,6 @@ import type { RuntimeDrizzleDatabase } from "@vite-hub/database"
 
 import type { AnyRelations } from "drizzle-orm"
 import type { SQLiteAsyncDatabase } from "drizzle-orm/sqlite-core"
-
-/**
- * One row for each linked project. A project belongs to one team, the Better Auth organization in `team_id`. Each link
- * has its own Ed25519 key pair: `key_sealed` is the private key, encrypted with `VITEHUB_CONSOLE_SECRET`, and
- * `public_key` is the value that the project keeps, so the Console can show it again. A row with `archived_at` is in
- * Trash: no read returns it and no call reaches it until someone restores it, and it still holds its URL in the team.
- */
-export const consoleProjects = sqliteTable("console_projects", {
-  id: text("id").primaryKey(),
-  teamId: text("team_id").notNull().references(() => authSqliteSchema.organization.id, { onDelete: "cascade" }),
-  url: text("url").notNull(),
-  label: text("label"),
-  keySealed: text("key_sealed").notNull(),
-  publicKey: text("public_key").notNull(),
-  createdBy: text("created_by").notNull(),
-  createdAt: integer("created_at").notNull(),
-  archivedAt: integer("archived_at"),
-  archivedBy: text("archived_by"),
-}, table => [
-  index("console_projects_team_idx").on(table.teamId),
-  uniqueIndex("console_projects_team_url_uidx").on(table.teamId, table.url),
-  index("console_projects_public_key_idx").on(table.publicKey),
-  index("console_projects_url_idx").on(table.url),
-])
 
 /**
  * The MCP connections of a person. They belong to the person, not to a project. `sealed` is the whole connection, with
@@ -63,11 +40,12 @@ export const consoleMcpClients = sqliteTable("console_mcp_clients", {
 })
 
 /** The tables of the Console, for `defineDatabase({ schema })`. `deviceCode` is the key that Better Auth looks up. */
-export const consoleSchema = { consoleProjects, consoleApiKeys, deviceCode: consoleDeviceCodes, consoleMcpConnections, consoleMcpClients, consoleMemberApps, consoleInvitationApps, consoleArchivedTeams }
+export const consoleSchema = { consoleProjects, consoleApiKeys, consoleApiKeyProjects, deviceCode: consoleDeviceCodes, consoleMcpConnections, consoleMcpClients, consoleMemberApps, consoleMemberProjects, consoleInvitationApps, consoleInvitationProjects, consoleArchivedTeams }
 
 /** A Drizzle SQLite Database: libSQL, D1, or the Database of a ViteHub app. */
 export type ConsoleDatabase = SQLiteAsyncDatabase<"async", unknown, AnyRelations>
-type BatchConsoleDatabase = ConsoleDatabase & Pick<RuntimeDrizzleDatabase<Record<string, never>>, "batch">
+/** A Console database that runs several statements in one transaction. */
+export type BatchConsoleDatabase = ConsoleDatabase & Pick<RuntimeDrizzleDatabase<Record<string, never>>, "batch">
 
 interface ConsoleProjectDetails {
   id: string
@@ -103,9 +81,6 @@ function linkedProject(row: typeof consoleProjects.$inferSelect): LinkedConsoleP
 function projectDetails({ id, teamId, url, label, createdBy, createdAt }: typeof consoleProjects.$inferSelect): ConsoleProjectDetails {
   return { id, teamId, url, label, createdBy, createdAt }
 }
-
-/** True for a project that is not in Trash. */
-export const projectNotInTrash = isNull(consoleProjects.archivedAt)
 
 /** The linked projects of a team, the oldest first. Listing needs no secret: it never opens a private key. */
 export async function listConsoleProjects(db: ConsoleDatabase, teamId: string): Promise<ConsoleProject[]> {
@@ -150,7 +125,10 @@ export interface ConsoleProjectStore {
   archived(): Promise<ArchivedConsoleProject[]>
   /** Take a project out of Trash. */
   restore(id: string): Promise<ConsoleProject | undefined>
-  /** Delete a project in Trash for good, with its key pair and hosted comments. */
+  /**
+   * Delete a project in Trash for good, with its key pair, its hosted comments, and its links. A member, an invitation,
+   * or an API key whose last link goes away stays, and reaches no project.
+   */
   purge(id: string): Promise<boolean>
 }
 
@@ -234,7 +212,6 @@ export function createConsoleProjectStore(database: ConsoleDatabase | (() => Con
     },
     async purge(id) {
       const removed = await db().delete(consoleProjects).where(inTrash(id)).returning({ id: consoleProjects.id })
-      if (removed.length) await removeMemberApp(db(), teamId, id)
       return removed.length > 0
     },
   }
@@ -248,28 +225,26 @@ export interface ConsoleProjectMove {
 }
 
 /**
- * Move a project to another team. It keeps its id, key pair, and hosted comments. The API keys of the old team lose the
- * project from `project_ids`, and a key left with no project is deleted, because an empty list means every project. The
- * app lists of the old team's members lose the project too, and a list left empty stays, so its member reaches no app.
- * Returns `"exists"` when the new team linked the same URL, `"in-trash"` when that link is in its Trash, and `undefined`
- * when the old team has no such project.
+ * Move a project to another team. It keeps its id, key pair, and hosted comments. The members, invitations, and API keys
+ * of the old team lose their link to it. A key whose only link was the project is deleted, and a member or an invitation
+ * without a link stays and reaches no app. Returns `"exists"` when the new team linked the same URL, `"in-trash"` when
+ * that link is in its Trash, and `undefined` when the old team has no such project.
  */
 export async function moveConsoleProject(db: BatchConsoleDatabase, id: string, fromTeamId: string, toTeamId: string): Promise<ConsoleProjectMove | "exists" | "in-trash" | undefined> {
   const [found] = await db.select().from(consoleProjects).where(and(eq(consoleProjects.teamId, fromTeamId), eq(consoleProjects.id, id), projectNotInTrash)).limit(1)
   if (!found) return undefined
   const [taken] = await db.select({ archivedAt: consoleProjects.archivedAt }).from(consoleProjects).where(and(eq(consoleProjects.teamId, toTeamId), eq(consoleProjects.url, found.url))).limit(1)
   if (taken) return taken.archivedAt === null ? "exists" : "in-trash"
-  const [moved] = await db.update(consoleProjects).set({ teamId: toTeamId }).where(and(eq(consoleProjects.teamId, fromTeamId), eq(consoleProjects.id, id))).returning()
-  if (!moved) return undefined
-  const scoped = and(eq(consoleApiKeys.teamId, fromTeamId), isNotNull(consoleApiKeys.projectIds))
-  const listed = sql`exists (select 1 from json_each(${consoleApiKeys.projectIds}) where value = ${id})`
-  const hasOther = sql`exists (select 1 from json_each(${consoleApiKeys.projectIds}) where value <> ${id})`
-  const [revoked] = await db.batch([
-    db.delete(consoleApiKeys).where(and(scoped, listed, not(hasOther))).returning({ id: consoleApiKeys.id }),
-    db.update(consoleApiKeys)
-      .set({ projectIds: sql`(select json_group_array(value) from json_each(${consoleApiKeys.projectIds}) where value <> ${id})` })
-      .where(and(scoped, listed, hasOther)),
+  const inOldTeam = and(eq(consoleProjects.teamId, fromTeamId), eq(consoleProjects.id, id))
+  const stillThere = exists(db.select({ id: consoleProjects.id }).from(consoleProjects).where(inOldTeam))
+  const named = db.select({ id: consoleApiKeyProjects.keyId }).from(consoleApiKeyProjects).where(eq(consoleApiKeyProjects.projectId, id))
+  const other = db.select({ id: consoleApiKeyProjects.keyId }).from(consoleApiKeyProjects).where(and(eq(consoleApiKeyProjects.keyId, consoleApiKeys.id), ne(consoleApiKeyProjects.projectId, id)))
+  const [revoked, , , , [moved]] = await db.batch([
+    db.delete(consoleApiKeys).where(and(eq(consoleApiKeys.teamId, fromTeamId), eq(consoleApiKeys.allProjects, false), inArray(consoleApiKeys.id, named), notExists(other), stillThere)).returning({ id: consoleApiKeys.id }),
+    db.delete(consoleApiKeyProjects).where(and(eq(consoleApiKeyProjects.projectId, id), stillThere)),
+    db.delete(consoleMemberProjects).where(and(eq(consoleMemberProjects.projectId, id), stillThere)),
+    db.delete(consoleInvitationProjects).where(and(eq(consoleInvitationProjects.projectId, id), stillThere)),
+    db.update(consoleProjects).set({ teamId: toTeamId }).where(inOldTeam).returning(),
   ])
-  await removeMemberApp(db, fromTeamId, id)
-  return { project: toProject(moved), revokedKeys: revoked.length }
+  return moved && { project: toProject(moved), revokedKeys: revoked.length }
 }

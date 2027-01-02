@@ -5,7 +5,7 @@ import { useDatabase } from "vite-hub/database"
 
 import { githubInvitationEmail, isGitHubInvitationEmail, isPasskeyEmail } from "../../src/accounts.ts"
 import { teamNotInTrash } from "../../src/archived-teams.ts"
-import { acceptConsoleInvitation, consoleInvitationApps, writeInvitationApps } from "../../src/invitation-apps.ts"
+import { acceptConsoleInvitation, consoleInvitationApps, invitationAppColumns, writeInvitationApps } from "../../src/invitation-apps.ts"
 import { invitationLogin } from "../../src/invitation-privacy.ts"
 import { consoleMemberApps, isPlainMember, memberAppColumns, memberPolicyFor, setMemberApps } from "../../src/member-apps.ts"
 import { listConsoleProjects } from "../../src/projects.ts"
@@ -74,7 +74,6 @@ function memberEntry(row: { id: string, userId: string, role: string, createdAt:
 }
 
 const memberColumns = { createdAt: member.createdAt, email: user.email, id: member.id, image: user.image, name: user.name, ...memberAppColumns, role: member.role, userId: member.userId }
-const invitationAppColumns = { projectIds: consoleInvitationApps.projectIds, projectSections: consoleInvitationApps.projectSections, writeEveryApp: consoleInvitationApps.writeEveryApp }
 
 function memberRows() {
   return db().select(memberColumns).from(member).innerJoin(user, eq(user.id, member.userId))
@@ -269,7 +268,7 @@ export const membersHandlers: ConsoleOperationGroup<"invitations" | "members"> =
       const renew = database.update(invitation).set({ expiresAt }).where(and(eq(invitation.id, pending.id), eq(invitation.status, "pending"))).returning({ id: invitation.id })
       const [renewedRows] = grant === undefined && input.projectSections === undefined
         ? [await renew]
-        : await database.batch([renew, writeInvitationApps(database, pending.id, next, input.projectSections ?? current.projectSections)])
+        : await database.batch([renew, ...writeInvitationApps(database, pending.id, next, input.projectSections ?? current.projectSections)])
       if (!renewedRows.length) throw problem(409, "CONSOLE_INVITATION_NOT_PENDING", "This invitation is no longer pending.")
       const renewed = await findInvitation(caller.teamId, pending.id, origin)
       return { created: false, invitation: renewed, next: `${invitee} already had a pending invitation. Send them ${renewed.link}. ${signInHint(invitee, email)} The Console sends no email.` }
@@ -282,7 +281,7 @@ export const membersHandlers: ConsoleOperationGroup<"invitations" | "members"> =
     const row = { createdAt: new Date(), email, expiresAt, id: invitationId, inviterId: caller.user.id, organizationId: caller.teamId, role: input.role, status: "pending" }
     const database = db()
     const insert = database.insert(invitation).values(row)
-    if (next !== "read") await database.batch([insert, writeInvitationApps(database, invitationId, next, input.projectSections)])
+    if (next !== "read") await database.batch([insert, ...writeInvitationApps(database, invitationId, next, input.projectSections)])
     else await insert
     const created = await findInvitation(caller.teamId, invitationId, origin)
     return { created: true, invitation: created, next: `Send ${invitee} the link ${created.link}. ${signInHint(invitee, email)} The Console sends no email.` }
