@@ -20,3 +20,24 @@ it("ignores inherited authorization params", async () => {
   const result = await runtime.authorize({ actor: "user:owner", name: "mail", redirectUri: "http://127.0.0.1/callback" })
   expect(new URL(result.url).searchParams.has("injected")).toBe(false)
 })
+
+it.each([
+  { scopes: [], sent: null },
+  { scopes: ["notes:read", "notes:write"], sent: "notes:read notes:write" },
+])("asks for the scopes $scopes", async ({ scopes, sent }) => {
+  const definition = defineConnection({
+    provider: {
+      account: () => undefined,
+      apis: {},
+      authorizationEndpoint: "https://auth.example.com/authorize",
+      clientId: "client-id",
+      id: "example",
+      tokenEndpoint: "https://auth.example.com/token",
+    },
+    scopes,
+  })
+  const { store } = openSqliteStore()
+  const runtime = createConnectionsRuntime({ definitions: { mail: definition }, fetch, store })
+  const result = await runtime.authorize({ actor: "user:owner", name: "mail", redirectUri: "http://127.0.0.1/callback" })
+  expect(new URL(result.url).searchParams.get("scope")).toBe(sent)
+})

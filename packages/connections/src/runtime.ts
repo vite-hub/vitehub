@@ -1086,7 +1086,7 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
         ...provider.authorizationParams,
         client_id: clientId,
         code_challenge: await codeChallenge(verifier), code_challenge_method: "S256",
-        redirect_uri: redirect.toString(), response_type: "code", scope: scopes.join(" "), state,
+        redirect_uri: redirect.toString(), response_type: "code", state, ...(scopes.length ? { scope: scopes.join(" ") } : {}),
       })) url.searchParams.set(parameter, value)
       if (isChatGPTProvider(loaded.provider) && nonce && host) {
         url.searchParams.set("nonce", nonce)
