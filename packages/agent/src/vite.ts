@@ -17,7 +17,7 @@ import { resolveDurabilityModule } from "@vite-hub/internal/durability"
 import { sqliteUrlInput } from "@vite-hub/runtime/durability"
 import { encodeProviderOutputAliases, resolveViteHubBundleDefines } from "@vite-hub/internal/build/bundle-options"
 import { scanModuleText } from "@vite-hub/internal/build/scan-module"
-import { agentModuleBindings, setAgentProjectAliases, flatAgentSourceSnapshotDir, resolveColocatedAgentWorkspaceRoot, resolveDiscoveredAgentSourceRoot, snapshotFlatAgentSources } from "@vite-hub/internal/build/colocated-agent-files"
+import { setAgentProjectAliases, flatAgentSourceSnapshotDir, resolveColocatedAgentWorkspaceRoot, resolveDiscoveredAgentSourceRoot, snapshotFlatAgentSources } from "@vite-hub/internal/build/colocated-agent-files"
 import { providerOutputAliasSources, rebasePublishedProviderSourceLinks, removeProviderOutputArtifactDir, retainProviderOutputAliases, retainProviderOutputSources, rewriteRetainedProviderSourcePaths } from "@vite-hub/internal/build/provider-output-sources"
 import { copyNodeRuntimePackages } from "@vite-hub/internal/build/vercel-runtime-packages"
 import { hostFromNitroPreset } from "@vite-hub/internal/deployment"
@@ -56,7 +56,7 @@ import {
 import { discoverAgentChannelHandlers, discoverBuiltInChannelUses } from "./channel-env-discovery.ts"
 import { agentStateAuthTokenEnvNames, normalizeAgentOptions } from "./config.ts"
 import { agentDeploymentEnv } from "./deployment-env.ts"
-import { agentImportBindings, type AgentImportBindings, createAgentImportResolver, discoverProjectAgentDefinitions } from "./project-agent-definitions.ts"
+import { agentImportBindings, type AgentImportBindings, createAgentImportResolver, excludedAgentDeclarations, discoverProjectAgentDefinitions } from "./project-agent-definitions.ts"
 import { agentsMayDeclareWebhookPaths, assertAgentDefaultExport, discoverAgentDefinitions, discoverAgentEvalFiles, discoverAgentOptionsStarts, discoverOpenChannelAuthority, discoverProcessHostAgentNames, isFolderAgentDefinition, runnerAgentOptions } from "./discovery.ts"
 import { generatedAgentNameTypes, renderAgentNameTypes } from "./internal/agent-name-types.ts"
 import { removeAgentEvaliteConfig, resolveAgentEvalOptions, writeAgentEvaliteConfig } from "./internal/evalite-config.ts"
@@ -1409,14 +1409,7 @@ async function transformDiscoveredAgentDefinition(
     return agentTransformResult(output.overwrite(0, code.length, lines.join("\n") + "\n"))
   }
   if (bindings.size > 1) {
-    const module = scanModuleText(code, file)
-    for (const [binding, item] of bindings) {
-      if (item && !item.runner) continue
-      const { exported } = agentModuleBindings(module, binding)
-      if (!exported || exported.type === "Identifier") continue
-      output.overwrite(exported.start, exported.end, item ? `vitehubRunnerAgent(${JSON.stringify(runnerAgentOptions(item))})` : "undefined")
-    }
-    if ([...bindings.values()].some(item => item?.runner) && output.hasChanged()) output.prepend(`import { defineAgent as vitehubRunnerAgent } from ${JSON.stringify(agentRuntimeModule("index"))}\n`)
+    for (const { start, end } of excludedAgentDeclarations(code, file, bindings)) output.remove(start, end)
   }
   if (runnerOnly || !definition || definition.runner || definition.handler.replaceAll("\\", "/") !== file.replaceAll("\\", "/")) return agentTransformResult(output)
   const skills = readColocatedAgentSkills(definition.handler)

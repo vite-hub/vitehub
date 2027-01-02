@@ -87,7 +87,7 @@ export function runnerPlugins(options: ViteHubOptions, plugins: readonly PluginO
 
 export function agentPlacementPlugin(): Plugin & ViteHubProviderImportContributor {
   let prepareSources: ((sources: { resolve: (path: string) => string }) => Promise<void> | undefined) | undefined
-  let checkImport: ((file: string) => void) | undefined
+  let checkImport: ((file: string) => string | undefined) | undefined
   return {
     name: "vite-hub/agent-placement",
     enforce: "pre",
@@ -100,8 +100,7 @@ export function agentPlacementPlugin(): Plugin & ViteHubProviderImportContributo
     },
     vitehub: { providerOutput: { prepareSources: sources => prepareSources?.(sources) } },
     load(id) {
-      checkImport?.(id.split(/[?#]/, 1)[0]!.replace(/\\/g, "/"))
-      return null
+      return checkImport?.(id.split(/[?#]/, 1)[0]!.replace(/\\/g, "/")) ?? null
     },
   }
 }

@@ -2,9 +2,11 @@
  * The project catalog contains only Agents selected for this build.
  * Direct imports also check excluded files so they cannot run on another host.
  */
+import { readFileSync } from "node:fs"
 import { join } from "node:path"
 
 import { agentImplementationChain } from "@vite-hub/internal/build/colocated-agent-files"
+import { scanModuleText } from "@vite-hub/internal/build/scan-module"
 import { resolveBuildRunner } from "@vite-hub/internal/deployment"
 
 import { agentDiagnostics } from "./agent-diagnostics.ts"
@@ -52,12 +54,42 @@ export function createAgentImportResolver(): (file: string, root: string, server
   }
 }
 
+/** Only independent Agent declarations can share a file across hosts. */
+export function excludedAgentDeclarations(code: string, file: string, bindings: AgentImportBindings): { start: number, end: number }[] {
+  const excluded = new Set([...bindings].filter(([, item]) => !item || item.runner).map(([name]) => name))
+  if (!excluded.size) return []
+  const ranges = []
+  for (const statement of scanModuleText(code, file).program.body) {
+    if (statement.type === "EmptyStatement") continue
+    if (statement.type === "ImportDeclaration" && (statement.importKind === "type" || ["vite-hub/agent", "@vite-hub/agent"].includes(statement.source.value))) continue
+    const declaration = statement.type === "ExportNamedDeclaration" && statement.declaration
+    if (declaration && declaration.type === "VariableDeclaration" && declaration.declarations.length === 1) {
+      const variable = declaration.declarations[0]!
+      if (variable.id.type === "Identifier" && bindings.has(variable.id.name)) {
+        if (excluded.delete(variable.id.name)) ranges.push({ start: statement.start, end: statement.end })
+        continue
+      }
+    }
+    if (statement.type === "ExportDefaultDeclaration" && bindings.has("default")) {
+      if (excluded.delete("default")) ranges.push({ start: statement.start, end: statement.end })
+      continue
+    }
+    throw agentDiagnostics.AGENT_RUNNER_SHARED_MODULE({ file })
+  }
+  if (excluded.size) throw agentDiagnostics.AGENT_RUNNER_SHARED_MODULE({ file })
+  return ranges
+}
+
 /** Check direct imports even when a Schedule runs without the Agent plugin. */
-export function createRunnerAgentImportCheck(root: string, serverDirs: string[] = [join(root, "server")]): (file: string) => void {
+export function createRunnerAgentImportCheck(root: string, serverDirs: string[] = [join(root, "server")]): (file: string) => string | undefined {
   const lookup = createAgentImportResolver()
   return (file) => {
     const bindings = lookup(file, root, serverDirs)
-    if (bindings && [...bindings.values()].every(definition => definition?.runner)) throw agentDiagnostics.AGENT_RUNNER_MISMATCH({ file, runner: undefined })
+    if (!bindings || ![...bindings.values()].some(item => !item || item.runner)) return
+    if ([...bindings.values()].every(item => !item || item.runner)) throw agentDiagnostics.AGENT_RUNNER_MISMATCH({ file, runner: resolveBuildRunner() })
+    let code = readFileSync(file, "utf8")
+    for (const { start, end } of excludedAgentDeclarations(code, file, bindings).reverse()) code = code.slice(0, start) + code.slice(end)
+    return code
   }
 }
 

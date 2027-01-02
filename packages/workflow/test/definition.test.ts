@@ -66,6 +66,8 @@ describe("workflow definitions", () => {
     await writeFile(join(rootDir, "src", "named.agent.ts"), 'export { daily as default } from "./named"')
     await writeFile(join(rootDir, "src", "named.ts"), 'export const daily = defineAgent({ runner: "home" }); export default defineAgent({ driver })')
     await writeFile(join(rootDir, "src", "factory.agent.ts"), 'const make = defineAgent; const dailyAgent = make({ runner: "home", driver }); export default dailyAgent')
+    await writeFile(join(rootDir, "src", "public.agent.ts"), 'import { defineAgent as make } from "vite-hub/agent"; const dailyAgent = make({ runner: "home" }); export default dailyAgent')
+    await writeFile(join(rootDir, "src", "namespace.agent.ts"), 'import * as api from "vite-hub/agent"; const dailyAgent = api.defineAgent({ runner: "home" }); export default dailyAgent')
     setAgentProjectAliases(rootDir, { "@": join(rootDir, "src") })
     await writeFile(join(rootDir, "src", "project.agent.ts"), 'import selectedAgent from "@/daily"; export default selectedAgent')
     await writeFile(join(rootDir, "src", "conditional.agent.ts"), 'const selectedAgent = flag ? defineAgent({ runner: "home" }) : defineAgent({ runner: "home" }); export default selectedAgent')

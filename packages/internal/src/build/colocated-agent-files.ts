@@ -65,10 +65,26 @@ function agentTarget(file: string, specifier: string) {
   }
 }
 
-/** Resolve a local default re-export for Agent and Workflow discovery. */
-export function resolveAgentReExport(file: string, source: string, name = "default"): { file: string, name: string } | undefined {
+type AgentTarget = { file: string, name: string }
+
+/** Return one target per conditional leaf, in source order. Local or unresolved leaves have no target. */
+export function agentExportTargets(file: string, source: string, name = "default"): (AgentTarget | undefined)[] {
   const module = scanModuleText(source, file)
-  const { exported } = agentModuleBindings(module, name)
+  const { exported, resolveBinding } = agentModuleBindings(module, name)
+  const seen = new Set<Expression>()
+  function targets(value: Expression | undefined): (AgentTarget | undefined)[] {
+    const node = resolveBinding(value && unwrapExpression(value))
+    if (node?.type !== "ConditionalExpression") return [agentExportTarget(file, module, name, node)]
+    if (seen.has(node)) return [undefined]
+    seen.add(node)
+    const result = [...targets(node.consequent), ...targets(node.alternate)]
+    seen.delete(node)
+    return result
+  }
+  return targets(exported)
+}
+
+function agentExportTarget(file: string, module: ReturnType<typeof scanModuleText>, name: string, exported: Expression | undefined): AgentTarget | undefined {
   let specifier: string | undefined
   let imported = "default"
   for (const statement of module.program.body) {
@@ -99,13 +115,16 @@ export function resolveAgentReExport(file: string, source: string, name = "defau
   return undefined
 }
 
-export function agentImplementationChain(file: string) {
-  const chain = new Map<string, string>()
-  let target: { file: string, name: string } | undefined = { file, name: "default" }
-  while (target && !chain.has(target.file)) {
-    chain.set(target.file, target.name)
-    target = resolveAgentReExport(target.file, readSourceText(target.file), target.name)
+export function agentImplementationChain(file: string): [string, string][] {
+  const chain: [string, string][] = []
+  function visit(path: string, name: string) {
+    if (chain.some(([entry, binding]) => entry === path && binding === name)) return
+    chain.push([path, name])
+    for (const target of agentExportTargets(path, readSourceText(path), name)) {
+      if (target) visit(target.file, target.name)
+    }
   }
+  visit(file, "default")
   return chain
 }
 

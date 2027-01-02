@@ -1077,6 +1077,10 @@ const agentDiagnosticHandles = /*#__PURE__*/ defineDiagnostics({
       why: ({ file, runner }: { file: string, runner: string | undefined }) => `[vitehub] The ${runner ? `build for runner ${JSON.stringify(runner)}` : "app build"} imports an Agent assigned elsewhere in ${file}.`,
       fix: "Give the Agent and its caller the same runner, or remove the import.",
     },
+    AGENT_RUNNER_SHARED_MODULE: {
+      why: ({ file }: { file: string }) => `[vitehub] The build cannot separate Agents for different hosts in ${file}.`,
+      fix: "Put each Agent and its imports in a separate module.",
+    },
     AGENT_SKILL_DELIVERY_UNSUPPORTED: {
       why: ({ provider }: { provider: string }) => `[vitehub] ${provider} cannot load Agent-owned Skills.`,
       fix: "Use Codex or Claude Code for bundled Skills, set driver.gateway on Gemini CLI, Antigravity or Kimi Code so they read the Skills from their private Home, or install the Skills in the harness's native Skills directory instead.",

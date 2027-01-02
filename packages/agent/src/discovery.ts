@@ -13,7 +13,7 @@ import {
 import { argumentExpression, exportNames, findProperty, moduleTokens, objectProperties, scanModuleText, scanSourceFile, staticValue, unwrapExpression, walk } from "@vite-hub/internal/build/scan-module"
 import { createModuleSuffixDefinitionSource } from "@vite-hub/internal/build/suffix-definitions"
 import { deriveFromSource, readSourceText } from "@vite-hub/internal/source-files"
-import { agentImplementationChain, agentModuleBindings, flatAgentProjectSourceRoot } from "@vite-hub/internal/build/colocated-agent-files"
+import { agentExportTargets, agentModuleBindings, flatAgentProjectSourceRoot } from "@vite-hub/internal/build/colocated-agent-files"
 import { isRunnerName, resolveBuildRunner } from "@vite-hub/internal/deployment"
 
 import type { CallExpression, Expression, Node, ObjectExpression, Program, ScannedModule } from "@vite-hub/internal/build/scan-module"
@@ -423,15 +423,26 @@ function isWorkspaceAgentDefinition(source: string, file: string): boolean {
 }
 
 function agentLiteral(definition: DiscoveredAgentDefinition, name: string): { value: unknown } | undefined {
-  const [file, binding] = [...agentImplementationChain(definition.handler)].at(-1)!
-  const source = readSourceText(file)
-  if (!source.includes(name)) return
-  const agentModule = readAgentModule(source, file)
-  const calls = defaultAgentCalls(agentModule, binding) ?? (binding === "default" ? agentModule.calls : [])
-  const values = calls.map((call) => {
-    const options = call && agentOptions(call)
-    if (options && findProperty(options.node, name)) return { value: literalOption(options.node, name, options.scope) }
-  })
+  const seen = new Set<string>()
+  function read(file: string, binding: string): ({ value: unknown } | undefined)[] {
+    const key = JSON.stringify([file, binding])
+    if (seen.has(key)) return [undefined]
+    seen.add(key)
+    const source = readSourceText(file)
+    const targets = agentExportTargets(file, source, binding)
+    const values = targets.map(target => target && read(target.file, target.name))
+    seen.delete(key)
+    if (values.every(value => value !== undefined)) return values.flat()
+    const agentModule = readAgentModule(source, file)
+    const calls = defaultAgentCalls(agentModule, binding) ?? (binding === "default" ? agentModule.calls : [])
+    return calls.flatMap((call, index) => {
+      if (values[index]) return values[index]
+      const options = call && agentOptions(call)
+      if (options && findProperty(options.node, name)) return [{ value: literalOption(options.node, name, options.scope) }]
+      return [undefined]
+    })
+  }
+  const values = read(definition.handler, "default")
   const declared = values.find(value => value !== undefined)
   if (name === "runner" && declared && values.some(value => value?.value !== declared.value)) {
     throw agentDiagnostics.AGENT_RUNNER_INVALID({ agent: definition.name, file: definition.handler })

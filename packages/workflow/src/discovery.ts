@@ -2,7 +2,7 @@ import { readdirSync, statSync } from "node:fs"
 import { relative } from "node:path"
 
 import { normalize, resolve } from "pathe"
-import { agentModuleBindings, flatAgentProjectSourceRoot, resolveAgentReExport } from "@vite-hub/internal/build/colocated-agent-files"
+import { agentModuleBindings, flatAgentProjectSourceRoot, agentExportTargets } from "@vite-hub/internal/build/colocated-agent-files"
 
 import {
   createDirectoryDefinitionSource,
@@ -95,9 +95,12 @@ function agentOptionsObject(source: string, file: string, name: string) {
       if (left && right && findProperty(left, "runner") && findProperty(right, "runner")) return left
       return
     }
-    if (call?.type !== "CallExpression" || call.callee.type !== "Identifier") return
+    if (call?.type !== "CallExpression") return
     const factory = resolveBinding(call.callee)
-    if (factory?.type !== "Identifier" || !agentFactoryNames(source).includes(factory.name)) return
+    if (factory?.type === "Identifier") {
+      if (!agentFactoryNames(source).includes(factory.name)) return
+    }
+    else if (factory?.type !== "MemberExpression" || factory.computed || factory.property.type !== "Identifier" || factory.property.name !== "defineAgent") return
     const options = resolveBinding(argumentExpression(call.arguments[0]))
     return options?.type === "ObjectExpression" ? options : undefined
   }
@@ -106,7 +109,7 @@ function agentOptionsObject(source: string, file: string, name: string) {
 
 function agentFactoryNames(source: string): string[] {
   const names = new Set(["defineAgent"])
-  for (const match of source.matchAll(/\bimport\s*\{([^}]+)\}\s*from\s*["']@vite-hub\/agent["']/g)) {
+  for (const match of source.matchAll(/\bimport\s*\{([^}]+)\}\s*from\s*["']@?vite-hub\/agent["']/g)) {
     for (const specifier of match[1]!.split(",")) {
       const alias = /^\s*defineAgent\s+as\s+([A-Za-z_$][\w$]*)\s*$/.exec(specifier)?.[1]
       if (alias) names.add(alias)
@@ -169,8 +172,9 @@ function extractAgentRuntime(file: string, seen = new Set<string>(), name = "def
   const masked = maskSourceLiterals(source, file)
   const options = agentOptionsObject(source, file, name)
   if (!options) {
-    const target = resolveAgentReExport(file, source, name)
-    if (target) return extractAgentRuntime(target.file, seen, target.name)
+    const targets = agentExportTargets(file, source, name)
+    if (targets.length === 1 && targets[0]) return extractAgentRuntime(targets[0].file, seen, targets[0].name)
+    if (targets.some(target => target && !extractAgentRuntime(target.file, new Set(seen), target.name))) return undefined
     if (hasExportedDefineAgent(source, masked)) return {}
     return /\bexport\s+default\s+[A-Za-z_$][\w$]*Agent\b/.test(masked) ? {} : undefined
   }
@@ -346,10 +350,10 @@ function scanFolderAgentEntries(scanDirs: string[]): FolderAgentScanEntry[] {
     const localTargets: Array<{ normalized: string, target: string }> = []
     for (const file of files) {
       const source = readSourceText(file)
-      const target = resolveAgentReExport(file, source)?.file
-      const relativeTarget = target && normalize(relative(resolve(file, ".."), target))
-      if (target && relativeTarget && relativeTarget !== ".." && !relativeTarget.startsWith("../")) {
-        localTargets.push({ normalized: normalize(target), target })
+      for (const target of agentExportTargets(file, source)) {
+        if (!target) continue
+        const relativeTarget = normalize(relative(resolve(file, ".."), target.file))
+        if (relativeTarget !== ".." && !relativeTarget.startsWith("../")) localTargets.push({ normalized: normalize(target.file), target: target.file })
       }
     }
     return { agentsDir, files, localTargets }

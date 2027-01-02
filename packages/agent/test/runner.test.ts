@@ -10,7 +10,7 @@ import { agentsMayDeclareWebhookPaths, discoverAgentDefinitions, runnerAgentOpti
 import { defineAgent, runAgent } from "../src/index.ts"
 import { setHostRunnerExport } from "../src/internal/observability-host.ts"
 import { installRunnerExport } from "../src/observability/host.ts"
-import { discoverAgentDefinitionEntries, hubAgent, prepareRunnerAgentSources } from "../src/vite.ts"
+import { createRunnerAgentImportCheck, discoverAgentDefinitionEntries, hubAgent, prepareRunnerAgentSources } from "../src/vite.ts"
 import { discoverStandaloneChannels } from "../src/vite/standalone-channels.ts"
 import { createAgentInspectionMetadata } from "../src/workspace-agent.ts"
 import { tempDir } from "./support/temp-dir-g.ts"
@@ -69,6 +69,33 @@ describe("Agent discovery with a runner", () => {
     const selected = await transform(code, file, { root })
     expect(selected?.code).toContain('defineAgent({ runner: "home" })')
     expect(selected?.code).not.toContain('runner: "office"')
+  })
+
+  it("removes the remote export without the Agent plugin and rejects shared dependencies", async () => {
+    const code = 'export const local = defineAgent({ driver }); export const remote = defineAgent({ runner: "home" })'
+    const { root } = await project({
+      "server/agents/local.ts": 'export { local as default } from "../../shared"',
+      "server/agents/remote.ts": 'export { remote as default } from "../../shared"',
+      "shared.ts": code,
+    })
+    const file = join(root, "shared.ts").replaceAll("\\", "/")
+    const check = createRunnerAgentImportCheck(root)
+    expect(check(file)).toContain("export const local")
+    expect(check(file)).not.toContain("remote")
+    await writeFile(file, 'import "node:os"; ' + code)
+    expect(() => check(file)).toThrow("cannot separate Agents")
+    vi.stubEnv("VITEHUB_RUNNER", "home")
+    expect(() => check(file)).toThrow("cannot separate Agents")
+  })
+
+  it.each(["home", "office", undefined])("checks imported conditional branches with %s", async (other) => {
+    const discover = await project({
+      "server/agents/learner.ts": 'import first from "../../first"; import second from "../../second"; export default flag ? first : second',
+      "first.ts": learner,
+      "second.ts": other ? learner.replace('"home"', JSON.stringify(other)) : support,
+    })
+    if (other === "home") expect(discover()[0]?.runner).toBe("home")
+    else expect(discover).toThrow("one literal runner")
   })
 
   it.each([
