@@ -50,7 +50,9 @@ describe.each(Object.entries(changes))("the app's writes with %s", (name, { arra
   it("saves them once when the call repeats", async () => {
     const opened = await ready()
     await change(opened, line(name))
+    const after = await opened.read()
     await change(opened, line(name))
+    expect(await opened.read()).toEqual(after)
     expect(await opened.lines()).toEqual([name])
   })
 
@@ -111,4 +113,24 @@ it("saves them through a tenant store, and not for the thread of another tenant"
   await mine.setStatus("thread", "resolved", ada, 4, undefined, undefined, line("resolve"))
   await mine.deleteThread("thread", undefined, line("remove"))
   expect((await database.select().from(history)).map(row => row.kind)).toEqual(["edit", "resolve", "remove"])
+})
+
+it("keeps the first resolver when the version matches and the status is unchanged", async () => {
+  const { comments, lines, threadId } = await open()
+  const [, resolved] = await comments.resolve(threadId, { by: ada, writes: line("resolve") })
+  const [error, repeated] = await comments.resolve(threadId, { by: grace, ifUpdatedAt: resolved!.updatedAt, writes: line("resolve") })
+  expect(error).toBeUndefined()
+  expect(repeated).toEqual(resolved)
+  expect(await lines()).toEqual(["resolve"])
+})
+
+it("rejects app writes before a driver without write groups can save a partial change", async () => {
+  const { database, lines, read, replyId, threadId } = await open()
+  const before = await read()
+  const store = createCommentsStore(new Proxy(database, {
+    get: (target, key, receiver) => key === "batch" || key === "transaction" ? undefined : Reflect.get(target, key, receiver),
+  }))
+  await expect(store.deleteMessage(threadId, replyId, Date.now(), line("remove"))).rejects.toThrow("require batch() or transaction()")
+  expect(await read()).toEqual(before)
+  expect(await lines()).toEqual([])
 })
