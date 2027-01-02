@@ -112,6 +112,31 @@ pnpm vitehub database generate --hints '[{"type":"rename","kind":"column","from"
 
 `--hints` takes Drizzle Kit's hints array, and `--hints-file <file>` reads it from a file. SQLite ids also start with `public`. ViteHub never picks an answer.
 
+### Link a new table
+
+In a new table, a column such as `customer_id` beside a `customers` table needs a foreign key. Without one, `generate` writes no migration and exits with code 1:
+
+```txt
+[DATABASE_GENERATE_FOREIGN_KEY_MISSING] New tables of the database "default" have columns that are named like a link to another table and have no foreign key. `vitehub database generate` wrote no migration.
+  - server/databases/default/index.ts:12 feedback.customer_id, which looks like a link to customers
+```
+
+Add `.references(() => customers.id)` to the column. If a row must outlive its parent, or the id comes from another service, write the reason in a comment on the column or on the line above it:
+
+```ts [server/databases/default/index.ts]
+import { sqliteTable, text } from 'drizzle-orm/sqlite-core'
+
+export const customers = sqliteTable('customers', { id: text('id').primaryKey() })
+
+export const feedback = sqliteTable('feedback', {
+  id: text('id').primaryKey(),
+  // No foreign key: feedback stays after its customer is deleted.
+  customerId: text('customer_id').notNull(),
+})
+```
+
+`generate` does not check tables of earlier migrations, tables that packages add, or an id whose name matches no table, such as `stripe_price_id`.
+
 ### Tables that ViteHub owns
 
 ViteHub packages name their tables `vitehub_<name>`, and some create them with their own SQL, such as the threads of [Comments](/docs/comments/server-api). When the migration history has a `vitehub_` table that your Definitions do not declare, `generate` keeps it out of the diff: it writes no `DROP` or `ALTER` for it, and does not offer it as the old name of a rename. The migration history still records the table. To remove such a table, use `generate --custom --schema-snapshot`, then write the `DROP TABLE` in the migration. `--schema-snapshot` records the current Definitions without automatic table protection, so keep every table you intend to retain in those Definitions for this command.

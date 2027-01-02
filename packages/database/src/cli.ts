@@ -75,6 +75,9 @@ function writeGenerateUsage(context: ViteHubCliContext): void {
     "Without a terminal, or with CI set, it never asks. A question that has no hint fails",
     "with DATABASE_GENERATE_AMBIGUOUS_CHANGE and exit code 2.",
     "",
+    "In a new table, a column such as customer_id beside a customers table needs a",
+    "foreign key, or a comment on the column: // No foreign key: <reason>",
+    "",
     "  -h, --help         Show this help.",
     "",
   ].join("\n"))
@@ -723,6 +726,9 @@ async function runDrizzleKit(
       : undefined
     const result = protectedResult ?? await runDrizzleKitWithConfig(feature, args, context, kit)
     if (result !== 0) return result
+    if (feature === "generate" && migrationsDir && config && run.database && !args.includes("--custom")) {
+      if (!await checkNewTableForeignKeys(config, run.database, context, { alias: getAlias?.(), bin: drizzleKitBin, foldersBefore, migrationsDir })) return 1
+    }
     if (feature === "generate" && migrationsDir) {
       const { orderGeneratedMigrations } = await import("./internal/contributed-migrations.ts")
       orderGeneratedMigrations(migrationsDir, foldersBefore)
@@ -745,6 +751,34 @@ async function runDrizzleKit(
     }
   }
   return 0
+}
+
+async function checkNewTableForeignKeys(
+  config: ResolvedDBViteConfig,
+  database: ResolvedDrizzleDatabaseConfig,
+  context: ViteHubCliContext,
+  { alias, bin, foldersBefore, migrationsDir }: { alias?: Record<string, string>, bin: string, foldersBefore: readonly string[], migrationsDir: string },
+): Promise<boolean> {
+  const folder = (await listMigrationFolders(migrationsDir)).find(name => !foldersBefore.includes(name))
+  if (!folder) return true
+  const dir = join(migrationsDir, folder)
+  const { tablesCreatedBySql } = await import("./internal/migration-sql.ts")
+  const newTables = tablesCreatedBySql(await readFile(join(dir, "migration.sql"), "utf8"), database.dialect)
+  if (!newTables.length) return true
+  const { findMissingForeignKeys } = await import("./internal/missing-foreign-keys.ts")
+  const missing = findMissingForeignKeys({
+    alias,
+    ddl: await readMigrationDdl(bin, migrationsDir, join(dir, "snapshot.json")),
+    newTables,
+    schemaFiles: config.definitions.filter(definition => definition.name === database.name).flatMap(definition => definition.schemaSources.map(source => source.handler)),
+  })
+  if (!missing.length) return true
+  await rm(dir, { recursive: true })
+  writeDiagnostic(context, databaseErrorDiagnostics.DATABASE_GENERATE_FOREIGN_KEY_MISSING({
+    columns: missing.map(({ column, file, line, table, target }) => `${relative(config.rootDir, file)}:${line} ${table}.${column}, which looks like a link to ${target}`),
+    database: database.name,
+  }))
+  return false
 }
 
 async function addContributedMigrations(config: ResolvedDBViteConfig | undefined, database: ResolvedDrizzleDatabaseConfig, migrationsDir: string, context: ViteHubCliContext, foldersBefore: readonly string[]): Promise<void> {
@@ -1185,6 +1219,11 @@ async function reconstructPostgresSnapshot(bin: string, out: string, id: string)
   return reconstruct(Object.fromEntries(files), id)
 }
 
+async function readMigrationDdl(bin: string, migrationsDir: string, file: string): Promise<readonly SnapshotEntity[]> {
+  const snapshot = await readGenerationSnapshot(file)
+  return snapshot.type === "diff" ? (await reconstructPostgresSnapshot(bin, migrationsDir, snapshot.id)).ddl : snapshotDdl(snapshot)
+}
+
 async function checkPostgresContributedTableBaseline(context: ViteHubCliContext, bin: string, database: string, migrationsDir: string, tables: string[]): Promise<boolean> {
   const declared = new Set(tables)
   const found = new Set<string>()
@@ -1203,9 +1242,7 @@ async function checkPostgresContributedTableBaseline(context: ViteHubCliContext,
       }
     }
     if (found.size && latestSnapshot) {
-      const snapshot = await readGenerationSnapshot(latestSnapshot)
-      const ddl = snapshot.type === "diff" ? (await reconstructPostgresSnapshot(bin, migrationsDir, snapshot.id)).ddl : snapshotDdl(snapshot)
-      for (const entity of ddl) {
+      for (const entity of await readMigrationDdl(bin, migrationsDir, latestSnapshot)) {
         if (entity.entityType === "tables" && entity.name && (!entity.schema || entity.schema === "public")) found.delete(entity.name)
       }
     }
@@ -1590,7 +1627,7 @@ export function createDbCliContributor(
       usage,
     })
   }
-  addFeature(options?.generate !== false, "generate", "Generate database migrations from Database Definitions.", generateUsage, writeGenerateUsage, (args, context) => runDrizzleKit("generate", args, context, getConfig))
+  addFeature(options?.generate !== false, "generate", "Generate database migrations from Database Definitions.", generateUsage, writeGenerateUsage, (args, context) => runDrizzleKit("generate", args, context, getConfig, undefined, getAlias))
   addFeature(options?.migrate !== false, "migrate", "Apply database migrations. Refuses migrations that lose data.", "vitehub database migrate [--local | --remote] [--dry-run] [--allow-data-loss]", writeMigrateUsage, (args, context) => runDrizzleKit("migrate", args, context, getConfig, undefined, getAlias))
   addFeature(options?.up !== false, "up", "Convert migrations folders of Drizzle Kit 0.x to the Drizzle Kit 1.0 layout.", upUsage, writeUpUsage, (args, context) => runUp(args, context, getConfig))
   addFeature(options?.export !== false, "export", "Export databases to SQL dump files.", exportUsage, writeExportUsage, (args, context) => runExport(args, context, getConfig))

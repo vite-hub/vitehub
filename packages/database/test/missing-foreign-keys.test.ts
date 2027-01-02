@@ -1,0 +1,152 @@
+import { readdir, readFile } from "node:fs/promises"
+import { join } from "node:path"
+import { spawn } from "node:child_process"
+
+import { describe, expect, it, vi } from "vitest"
+
+import { createDbCliContributor } from "../src/cli.ts"
+import { resolveDBViteConfig } from "../src/config.ts"
+import { writeGeneratedDatabaseArtifacts } from "../src/internal/generated.ts"
+import { tempDir, testDir, writeProjectFile } from "./support/temp.ts"
+
+import type { CollectedDatabaseContribution } from "../src/contributions.ts"
+import type { DatabaseDialect } from "../src/types.ts"
+
+const dialects: DatabaseDialect[] = ["sqlite", "postgresql"]
+
+const spawnQuietly = (command: string, args: string[], options: { cwd?: string, env?: NodeJS.ProcessEnv }) =>
+  new Promise<{ exitCode: number | null }>((resolve, reject) => {
+    spawn(command, args, { cwd: options.cwd, env: options.env, stdio: "ignore" }).on("error", reject).on("close", exitCode => resolve({ exitCode }))
+  })
+
+async function createProject(dialect: DatabaseDialect, { alias, tables }: { alias?: Record<string, string>, tables?: CollectedDatabaseContribution[] } = {}) {
+  const rootDir = await tempDir(".missing-foreign-keys-", testDir)
+  const table = dialect === "sqlite" ? "sqliteTable" : "pgTable"
+  const head = `import { ${table} as table, text, primaryKey } from 'drizzle-orm/${dialect === "sqlite" ? "sqlite" : "pg"}-core'`
+  const migrations = join(rootDir, "server/databases/default/migrations")
+  return {
+    write: (file: string, lines: string[]) => writeProjectFile(join(rootDir, file), [head, ...lines, ""].join("\n")),
+    define: (lines: string[], schema: string) => writeProjectFile(join(rootDir, "server/databases/default/index.ts"), [
+      "import { defineDatabase } from '@vite-hub/database'",
+      head,
+      ...lines,
+      `export default defineDatabase({ dialect: '${dialect}', schema: { ${schema} } })`,
+      "",
+    ].join("\n")),
+    folders: async () => (await readdir(migrations, { withFileTypes: true }).catch(() => [])).filter(entry => entry.isDirectory()).map(entry => entry.name),
+    migrations,
+    generate: async (...args: string[]) => {
+      const config = resolveDBViteConfig(undefined, rootDir, { contributions: { tables } })!
+      await writeGeneratedDatabaseArtifacts(config, { alias })
+      const stderr = { write: vi.fn() }
+      const command = createDbCliContributor(undefined, () => config, () => alias)!.namespaces[0]!.features.find(feature => feature.name === "generate")!
+      const exitCode = await command.run(args, { env: process.env, rootDir, spawn: spawnQuietly, stderr, stdout: { write: vi.fn() } } as never)
+      return { exitCode, stderr: stderr.write.mock.calls.join("") }
+    },
+  }
+}
+
+const customers = "const customers = table('customers', { id: text('id').primaryKey() })"
+
+describe("links without a foreign key in new tables", { timeout: 60_000 }, () => {
+  it.each(dialects)("refuses an unexplained link, then accepts it with a reason on %s", async (dialect) => {
+    const project = await createProject(dialect)
+    const define = (comment: string) => project.define([
+      customers,
+      "const feedback = table('feedback', {",
+      "  id: text('id').primaryKey(),",
+      `  customerId: text('customer_id').notNull(),${comment}`,
+      "})",
+    ], "customers, feedback")
+    await define("")
+    const result = await project.generate()
+    expect(result.exitCode).toBe(1)
+    expect(result.stderr).toContain("DATABASE_GENERATE_FOREIGN_KEY_MISSING")
+    expect(result.stderr).toContain("server/databases/default/index.ts:6 feedback.customer_id, which looks like a link to customers")
+    expect(await project.folders()).toEqual([])
+    await define(" // No foreign key: feedback outlives its customer.")
+    await expect(project.generate()).resolves.toEqual({ exitCode: 0, stderr: "" })
+    expect(await project.folders()).toHaveLength(1)
+  })
+
+  it("accepts foreign keys, primary keys, external ids, and reasons in comments", async () => {
+    const project = await createProject("sqlite")
+    await project.define([
+      customers,
+      "const orders = table('orders', { customerId: text('customer_id').references(() => customers.id) })",
+      "const profiles = table('profiles', { customerId: text('customer_id').primaryKey() })",
+      "const members = table('members', {",
+      "  customerId: text('customer_id').references(() => customers.id),",
+      "  role: text('role'),",
+      "}, t => [primaryKey({ columns: [t.customerId, t.role] })])",
+      "const prices = table('prices', { stripePriceId: text('stripe_price_id'), ownerId: text('owner_id') })",
+      "const audits = table('audits', {",
+      "  // No foreign key: an audit outlives",
+      "  // its customer.",
+      "  customerId: text('customer_id'),",
+      "  /** No foreign key because the order can come from another shop. */",
+      "  orderId: text('order_id'),",
+      "})",
+    ], "customers, orders, profiles, members, prices, audits")
+    await expect(project.generate()).resolves.toEqual({ exitCode: 0, stderr: "" })
+    expect(await project.folders()).toHaveLength(1)
+  })
+
+  it("refuses a comment that gives no reason for that column", async () => {
+    const project = await createProject("sqlite")
+    await project.define([
+      customers,
+      "const orders = table('orders', {",
+      "  // The customer who paid.",
+      "  customerId: text('customer_id'),",
+      "})",
+      "const notes = table('notes', {",
+      "  // No foreign key",
+      "  customerId: text('customer_id'),",
+      "})",
+      "const members = table('members', {",
+      "  customerId: text('customer_id'), // No foreign key: a member outlives its customer.",
+      "  orderId: text('order_id'),",
+      "}, t => [primaryKey({ columns: [t.customerId, t.orderId] })])",
+    ], "customers, orders, notes, members")
+    const { stderr } = await project.generate()
+    expect(stderr.match(/\w+\.\w+(?=, which looks like)/g)?.sort()).toEqual(["members.order_id", "notes.customer_id", "orders.customer_id"])
+  })
+
+  it.each(dialects)("leaves tables of an earlier migration alone on %s", async (dialect) => {
+    const project = await createProject(dialect)
+    const feedback = (columns: string) => `const feedback = table('feedback', { id: text('id').primaryKey(), customerId: text('customer_id'), ${columns} })`
+    await project.define([feedback("")], "feedback")
+    await expect(project.generate()).resolves.toMatchObject({ exitCode: 0 })
+    await project.define([customers, feedback("topic: text('topic').unique()")], "customers, feedback")
+    await expect(project.generate()).resolves.toEqual({ exitCode: 0, stderr: "" })
+    const orders = "const orders = table('orders', { customerId: text('customer_id') })"
+    await project.define([customers, feedback("topic: text('topic').unique()"), orders], "customers, feedback, orders")
+    const result = await project.generate()
+    expect(result.stderr).toContain("orders.customer_id, which looks like a link to customers")
+    expect(result.stderr).not.toContain("feedback.customer_id")
+    expect(await project.folders()).toHaveLength(2)
+  })
+
+  it("reads tables that the Definition imports by path or alias", async () => {
+    const alias: Record<string, string> = {}
+    const project = await createProject("sqlite", { alias })
+    alias["~~"] = join(project.migrations, "../../../..")
+    await project.write("server/schema/customers.ts", [`export ${customers}`])
+    await project.write("server/schema/index.ts", ["export * from './customers'", "export const feedback = table('feedback', { customerId: text('customer_id') })"])
+    await writeProjectFile(join(alias["~~"], "server/databases/default/index.ts"), "import { defineDatabase } from '@vite-hub/database'\nimport * as schema from '~~/server/schema'\nexport default defineDatabase({ schema })\n")
+    const result = await project.generate()
+    expect(result.stderr).toContain("server/schema/index.ts:3 feedback.customer_id")
+  })
+
+  it.each([
+    ["the Definition imports", "import { workspaceHistorySchema } from '@vite-hub/workspace/blob-database'", "parents, ...workspaceHistorySchema", []],
+    ["a package contributes", "", "parents", [{ name: "workspace", definition: { export: "workspaceHistorySchema", module: "@vite-hub/workspace/blob-database" }, plugin: "@vite-hub/workspace/vite" }]],
+  ])("does not ask about ViteHub tables that %s", async (_, line, schema, tables) => {
+    const project = await createProject("sqlite", { tables })
+    await project.define([line, "const parents = table('parents', { id: text('id').primaryKey() })"], schema)
+    await expect(project.generate()).resolves.toEqual({ exitCode: 0, stderr: "" })
+    const [folder] = await project.folders()
+    expect(await readFile(join(project.migrations, folder!, "migration.sql"), "utf8")).toContain("`parent_id` text")
+  })
+})

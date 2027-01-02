@@ -50,6 +50,7 @@ async function createProject(name = "default") {
   const contributor = createDbCliContributor(undefined, () => ({
     databaseNames: [name],
     databases: { [name]: database },
+    definitions: [],
     generatedDrizzleConfigFile: join(rootDir, "drizzle.config.ts"),
     rootDir,
   }) as unknown as ResolvedDBViteConfig)!

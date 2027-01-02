@@ -1,0 +1,127 @@
+/**
+ * Finds the columns of new tables that are named like a link to another table of the same database, such as
+ * `customer_id` beside `customers`, and have no foreign key and no reason for that in the schema source.
+ *
+ * It reports only tables that the source files of the app declare. A table that a package declares, or a column that the
+ * app spreads from another object, has no line in the app where its author could write a reason. It does not report an id
+ * whose name matches no table, such as `stripe_price_id` or `owner_id`.
+ */
+import { createRequire } from "node:module"
+
+import { isAbsolute, normalize, resolve } from "pathe"
+
+import { argumentExpression, objectProperties, scanSourceFile, staticString, walk } from "@vite-hub/internal/build/scan-module"
+import { resolveSourceImport } from "./source-dependencies.ts"
+
+import type { Argument, Expression, ObjectExpression, ScannedModule } from "@vite-hub/internal/build/scan-module"
+import type { SnapshotEntity } from "./owned-tables.ts"
+
+export interface MissingForeignKey {
+  column: string
+  file: string
+  line: number
+  table: string
+  target: string
+}
+
+interface SchemaColumn {
+  explained: boolean
+  file: string
+  line: number
+}
+
+const reason = /\bno foreign key\b[^\w\n]+\w/i
+
+function singular(word: string): string {
+  if (word.endsWith("ies")) return `${word.slice(0, -3)}y`
+  if (/(?:[sxz]|ch|sh)es$/.test(word)) return word.slice(0, -2)
+  return /[^s]s$/.test(word) ? word.slice(0, -1) : word
+}
+
+function nameKey(name: string): string {
+  return `_${(name.match(/[A-Z]?[a-z0-9]+|[A-Z]+/g) ?? []).map(word => singular(word.toLowerCase())).join("_")}`
+}
+
+function findLinkedTable(column: string, tables: readonly string[]): string | undefined {
+  const link = column.match(/^(.+?)(?:_id|Id)$/)?.[1]
+  if (!link) return
+  const matches = tables.filter(table => nameKey(table).endsWith(nameKey(link)))
+  return matches.find(table => nameKey(table) === nameKey(link)) ?? matches[0]
+}
+
+function collectModules(file: string, alias: Record<string, string>, modules: Map<string, ScannedModule>): void {
+  if (modules.has(file) || file.includes("/node_modules/") || !/\.[cm]?[jt]sx?$/.test(file)) return
+  const module = scanSourceFile(file)
+  modules.set(file, module)
+  for (const statement of module.program.body) {
+    if (statement.type !== "ImportDeclaration" && statement.type !== "ExportNamedDeclaration" && statement.type !== "ExportAllDeclaration") continue
+    const specifier = statement.source?.value
+    if (!specifier) continue
+    const prefix = Object.keys(alias).find(name => specifier.startsWith(name.endsWith("/") ? name : `${name}/`))
+    const path = prefix ? alias[prefix] + specifier.slice(prefix.length) : specifier
+    if (!path.startsWith(".") && !isAbsolute(path)) continue
+    const imported = resolveSourceImport(path, file, createRequire(file))
+    if (imported) collectModules(normalize(imported), alias, modules)
+  }
+}
+
+function columnsObject(argument: Argument | undefined): ObjectExpression | undefined {
+  const value = argumentExpression(argument)
+  const columns = value?.type === "ArrowFunctionExpression" && value.body.type !== "BlockStatement" ? argumentExpression(value.body) : value
+  return columns?.type === "ObjectExpression" ? columns : undefined
+}
+
+function columnName(value: Expression | undefined): string | undefined {
+  let call = value
+  while (call?.type === "CallExpression" && call.callee.type === "MemberExpression" && call.callee.object.type === "CallExpression") call = call.callee.object
+  return call?.type === "CallExpression" ? staticString(argumentExpression(call.arguments[0])) : undefined
+}
+
+function readSchemaColumns(modules: Iterable<ScannedModule>): Map<string, SchemaColumn> {
+  const columns = new Map<string, SchemaColumn>()
+  for (const { file, program, source } of modules) {
+    walk(program, (node) => {
+      if (node.type !== "CallExpression") return
+      const table = staticString(argumentExpression(node.arguments[0]))
+      const object = table === undefined ? undefined : columnsObject(node.arguments[1])
+      if (!object) return
+      let previousEnd = object.start
+      for (const property of objectProperties(object)) {
+        const { end, start } = property.node
+        const between = source.slice(previousEnd, start)
+        const lineEnd = source.indexOf("\n", end)
+        const text = between.slice(Math.max(between.indexOf("\n"), 0)) + source.slice(start, lineEnd < 0 ? undefined : lineEnd)
+        previousEnd = end
+        const name = columnName(property.value) ?? property.key
+        if (name) columns.set(JSON.stringify([table, nameKey(name)]), { explained: reason.test(text), file, line: source.slice(0, start).split("\n").length })
+      }
+    })
+  }
+  return columns
+}
+
+/** Lists the unexplained links of `newTables`. `ddl` is the full snapshot, and `schemaFiles` are the Definition files. */
+export function findMissingForeignKeys({ alias = {}, ddl, newTables, schemaFiles }: {
+  alias?: Record<string, string>
+  ddl: readonly SnapshotEntity[]
+  newTables: readonly string[]
+  schemaFiles: readonly string[]
+}): MissingForeignKey[] {
+  const tables = ddl.flatMap(entity => entity.entityType === "tables" && entity.name ? [entity.name] : [])
+  const answered = new Set(ddl
+    .filter(entity => entity.entityType === "fks" || (entity.entityType === "pks" && entity.columns?.length === 1))
+    .flatMap(entity => (entity.columns ?? []).map(column => JSON.stringify([entity.table, column]))))
+  const links = ddl.flatMap(({ entityType, name, table }) => {
+    if (entityType !== "columns" || !name || !table || !newTables.includes(table) || answered.has(JSON.stringify([table, name]))) return []
+    const target = findLinkedTable(name, [table, ...tables])
+    return target && target !== table ? [{ column: name, table, target }] : []
+  })
+  if (!links.length) return []
+  const modules = new Map<string, ScannedModule>()
+  for (const file of schemaFiles) collectModules(normalize(resolve(file)), alias, modules)
+  const columns = readSchemaColumns(modules.values())
+  return links.flatMap((link) => {
+    const column = columns.get(JSON.stringify([link.table, nameKey(link.column)]))
+    return column && !column.explained ? [{ ...link, file: column.file, line: column.line }] : []
+  })
+}
