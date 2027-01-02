@@ -79,16 +79,36 @@ export default defineEventHandler(async (event) => {
 | `reply(threadId, { body, author, actor?, mentions?, attachments?, requestId? }, { allowResolved? })` | The new message. Replying to a resolved thread fails with `COMMENTS_RESOLVED` unless `allowResolved` is `true`. The thread stays in the Resolved list until someone reopens it. With `requestId`, a retry by the same author in the same thread returns the first message and runs no hooks. Another author with that key gets `COMMENTS_INVALID_INPUT`. | `COMMENTS_NOT_INSTALLED`, `COMMENTS_NOT_FOUND`, `COMMENTS_INVALID_INPUT`, `COMMENTS_RESOLVED` |
 | `findThread({ subject?, page?, requestId })` | The thread that a `create` with this `requestId` stored in the scope of the subject, or `null`. It does not compare authors: `create` does. | `COMMENTS_NOT_INSTALLED`, `COMMENTS_INVALID_INPUT` |
 | `findReply(threadId, requestId)` | The message that a `reply` with this `requestId` stored in the thread, or `null`. | `COMMENTS_NOT_INSTALLED`, `COMMENTS_NOT_FOUND`, `COMMENTS_INVALID_INPUT` |
-| `resolve(threadId, { by, actor?, ifUpdatedAt? })` | The thread, with `status: 'resolved'`, `resolvedBy`, `resolvedAt`, and `resolvedActor` when you pass the Agent that resolves it for `by`. Threads show "Resolved by Claude (Ana)". Pass `thread.updatedAt` as `ifUpdatedAt` to close the thread only if it has not changed. The `comments.resolve` operation records the person only. | `COMMENTS_NOT_INSTALLED`, `COMMENTS_NOT_FOUND`, `COMMENTS_THREAD_CHANGED` |
-| `reopen(threadId)` | The thread, with `status: 'open'`. | `COMMENTS_NOT_INSTALLED`, `COMMENTS_NOT_FOUND` |
-| `remove(threadId)` | Nothing. Deletes the thread and its messages. | `COMMENTS_NOT_INSTALLED`, `COMMENTS_NOT_FOUND` |
-| `removeMessage(messageId)` | Nothing. Deleting the first message deletes the thread. | `COMMENTS_NOT_INSTALLED`, `COMMENTS_NOT_FOUND` |
-| `edit(messageId, { body, mentions? })` | The message with new text and `editedAt`. | `COMMENTS_NOT_INSTALLED`, `COMMENTS_NOT_FOUND`, `COMMENTS_INVALID_INPUT` |
+| `resolve(threadId, { by, actor?, ifUpdatedAt?, writes? })` | The thread, with `status: 'resolved'`, `resolvedBy`, `resolvedAt`, and `resolvedActor` when you pass the Agent that resolves it for `by`. Threads show "Resolved by Claude (Ana)". Pass `thread.updatedAt` as `ifUpdatedAt` to close the thread only if it has not changed. The `comments.resolve` operation records the person only. | `COMMENTS_NOT_INSTALLED`, `COMMENTS_NOT_FOUND`, `COMMENTS_THREAD_CHANGED` |
+| `reopen(threadId, { by, actor?, writes? }?)` | The thread, with `status: 'open'`. | `COMMENTS_NOT_INSTALLED`, `COMMENTS_NOT_FOUND` |
+| `remove(threadId, { by, actor?, writes? }?)` | Nothing. Deletes the thread and its messages. | `COMMENTS_NOT_INSTALLED`, `COMMENTS_NOT_FOUND` |
+| `removeMessage(messageId, { by, actor?, writes? }?)` | Nothing. Deleting the first message deletes the thread. | `COMMENTS_NOT_INSTALLED`, `COMMENTS_NOT_FOUND` |
+| `edit(messageId, { body, mentions? }, { by, actor?, writes? }?)` | The message with new text and `editedAt`. | `COMMENTS_NOT_INSTALLED`, `COMMENTS_NOT_FOUND`, `COMMENTS_INVALID_INPUT` |
 | `removeScope(scope)` | `{ removed }`, the number of threads deleted with their messages. | `COMMENTS_NOT_INSTALLED` |
 | `people({ query, user, thread?, subject?, limit? })` | Up to 20 people whose name contains `query` and whom `user` may mention there. | `COMMENTS_NOT_INSTALLED` |
 | `can({ user, action, thread?, subject? }, gate?)` | `true` when `authorize` allows the action. Without `authorize`, [the default policy](/docs/comments/configure#decide-who-can-comment) decides; `gate` says what your server already checked: `{ development, console }`. | None |
 | `sync(threadId)` | Nothing. With `forge`, syncs the thread's pull request comments now, and retries failed posts. | None |
 | `flush()` | Nothing. Waits for pending pull request syncs, `onMention` calls, and the work that `onComment` gave to `waitUntil`. | None |
+
+### Save your own rows with a change
+
+An app often keeps its own row for a comment change, such as a history line with the name of the person. A row that you write after the method returns is lost when that write fails, and saved twice when a request repeats. Give your statements as `writes` to `edit`, `resolve`, `reopen`, `remove`, or `removeMessage`. They save in the same write as the change.
+
+```ts [server/api/threads/[id].delete.ts] fragment
+const [error] = await comments.remove(threadId, {
+  by: user,
+  writes: (changed, database) => {
+    if (database.execute) throw new Error("Expected SQLite")
+    return [database.insert(history).select(sql`select ${user.id}, ${'thread.deleted'} where ${changed}`)]
+  },
+})
+if (error) throw error
+```
+
+- `changed` is true in the Database only when this call changes the comment: `edit` gives new text or mentions, `resolve` changes the status or acknowledges new replies, `reopen` changes the status, and `remove` or `removeMessage` finds what it deletes. Use it in the `where` of each statement. A retry saves nothing while the requested state still holds. If someone reopens a thread, a retry of the original resolve request resolves it again. To prevent duplicate history rows across such changes, give each request a unique key and enforce it in your table.
+- Build the statements on `database` and return them without `await`. Check `database.execute` for Postgres. SQLite exposes only `insert`, `update`, `delete`, and `select` because `run` can execute before the batch starts.
+- When one statement fails, the comment does not change and the method rejects.
+- SQLite needs `batch()`, as on D1 and libSQL. Postgres supports `batch()` or transactions.
 
 A route of your own can do work for a comment before it calls `create` or `reply`, such as storing pasted images. Look up the retry key first to skip that work if the first comment has already been saved. A lookup does not reserve the key: overlapping calls can both get `null`. If the work must happen only once, make it idempotent separately.
 

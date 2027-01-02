@@ -65,23 +65,26 @@ export function tenantCommentsStore(store: CommentsStore, options: TenantComment
     async addMessage(threadId, input, addOptions) {
       return shown(await store.addMessage(threadId, input, { ...addOptions, scope: tenant }))
     },
-    async editMessage(threadId, messageId, input) {
+    async editMessage(threadId, messageId, input, writes, outcome) {
       await own(threadId)
-      return shown(await store.editMessage(threadId, messageId, input))
+      return shown(await store.editMessage(threadId, messageId, input, writes, outcome))
     },
-    async deleteMessage(threadId, messageId, now) {
+    async deleteMessage(threadId, messageId, now, writes, outcome) {
       await own(threadId)
-      return shown(await store.deleteMessage(threadId, messageId, now))
+      return shown(await store.deleteMessage(threadId, messageId, now, writes, outcome))
     },
-    async deleteThread(threadId, ownerId) {
+    async deleteThread(threadId, ownerId, writes, outcome) {
       const thread = await store.getById(threadId)
-      if (!thread) return true
+      if (!thread) {
+        if (outcome && writes) outcome.changed = false
+        return true
+      }
       if (!owned(thread)) return false
-      return store.deleteThread(threadId, ownerId)
+      return store.deleteThread(threadId, ownerId, writes, outcome)
     },
-    async setStatus(threadId, status, by, now, actor, ifUpdatedAt) {
+    async setStatus(threadId, status, by, now, actor, ifUpdatedAt, writes, outcome) {
       await own(threadId)
-      return shown(await store.setStatus(threadId, status, by, now, actor, ifUpdatedAt))
+      return shown(await store.setStatus(threadId, status, by, now, actor, ifUpdatedAt, writes, outcome))
     },
     async deleteScope(scope) {
       return scope === tenantScope ? store.deleteScope(tenant) : []

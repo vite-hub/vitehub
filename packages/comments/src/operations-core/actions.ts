@@ -7,7 +7,11 @@ import { defineActions } from "whoacted"
 
 import { personOf } from "../identity.ts"
 
+import type { SQL } from "drizzle-orm"
+import type { BatchItem } from "drizzle-orm/batch"
+import type { PgAsyncDatabase, PgQueryResultHKT } from "drizzle-orm/pg-core"
 import type { Action, Agent } from "whoacted"
+import type { CommentsDatabase } from "./store.ts"
 import type { CommentActor, CommentUser } from "./types.ts"
 
 const actions = defineActions({
@@ -32,6 +36,22 @@ export interface CommentWriter {
   /** Private origin of this write. Never copied to a message or the public actor. */
   session?: Agent["session"]
 }
+
+type Builders = "insert" | "update" | "delete" | "select"
+type WriteDatabase =
+  | (Pick<CommentsDatabase, Builders> & { execute?: never })
+  | Pick<PgAsyncDatabase<PgQueryResultHKT>, Builders | "execute">
+
+/**
+ * Statements of your app that save in the same write as a comment change. `changed` is true in the Database only when
+ * this call changes the comment, so filter your statements with it. A retry can change the comment again after another edit or status change.
+ * Use a unique request key in your table to prevent duplicate rows in that case.
+ * Build the statements on `database` and return them without `await`.
+ */
+export type CommentWrites = (changed: SQL, database: WriteDatabase) => (BatchItem<"sqlite" | "pg"> & PromiseLike<unknown>)[]
+
+/** The writer of a change to stored comments, with the statements of your app that belong to it. */
+export type CommentChange = CommentWriter & { writes?: CommentWrites }
 
 interface Change {
   threadId: string

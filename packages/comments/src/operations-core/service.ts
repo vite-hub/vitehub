@@ -5,7 +5,7 @@ import { logFailure } from "@vite-hub/internal/runtime/request-log"
 import type { ConsoleCallerUser } from "@vite-hub/internal/console-signature"
 import type { SharedRateLimit } from "@vite-hub/internal/runtime/client-rate-limit"
 
-import { reportAction, type CommentActionEvent, type CommentWriter } from "./actions.ts"
+import { reportAction, type CommentActionEvent, type CommentWriter, type CommentWrites } from "./actions.ts"
 import { builtinCommentSubjects, commentRolesAllow, commentsRoleAllows, defaultPolicy, deniedForMissingPolicy } from "./define.ts"
 import { commentsErrorDiagnostics } from "./errors.ts"
 import { isPagePath } from "./path.ts"
@@ -493,12 +493,14 @@ export async function replyToThread(runtime: CommentsRuntime, thread: CommentThr
 }
 
 /** Changes the text of a message. The caller checked access and authorship. */
-export async function editMessage(runtime: CommentsRuntime, thread: CommentThread, messageId: string, input: { body: string, mentions?: readonly string[], mentionNames?: Record<string, string> }, options: WriteOptions & { user: CommentsUser | null }): Promise<CommentThread> {
+export async function editMessage(runtime: CommentsRuntime, thread: CommentThread, messageId: string, input: { body: string, mentions?: readonly string[], mentionNames?: Record<string, string> }, options: WriteOptions & { user: CommentsUser | null, writes?: CommentWrites }): Promise<CommentThread> {
   const target = thread.messages.find(entry => entry.id === messageId)
   if (!target) throw fail(commentsErrorDiagnostics.COMMENTS_R0003({ messageId }), 404)
   const body = cleanBody(runtime, { attachments: target.attachments, body: input.body, subject: thread.subject, ...(thread.metadata ? { metadata: thread.metadata } : {}) })
   const { people: mentioned, ...recipients } = await checkMentions(runtime, { console: options.console, body, ids: input.mentions, mentionNames: input.mentionNames, previous: target, thread, user: options.user, ...(options.gate ? { gate: options.gate } : {}) })
-  const next = await runtime.store.editMessage(thread.id, target.id, { body, ...recipients, now: Date.now() })
+  const outcome = { changed: true }
+  const next = await runtime.store.editMessage(thread.id, target.id, { body, ...recipients, now: Date.now() }, options.writes, outcome)
+  if (!outcome.changed) return next
   const fresh = mentioned.filter(person => !target.mentions.includes(person.id))
   await announce(runtime, next, next.messages.find(entry => entry.id === target.id), mentioned, fresh, { comment: false, ...(options.waitUntil ? { waitUntil: options.waitUntil } : {}) })
   await threadChanged(runtime, next, "message.edited", options.writer, target.id)
