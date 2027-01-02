@@ -7,7 +7,7 @@ import { describe, expect, it, onTestFinished } from "vitest"
 import { listD1Migrations } from "../src/internal/d1-migrations.ts"
 import { readStartMigrations } from "../src/internal/migrate-on-start.ts"
 import { migrateSplitSqlite, readMigrationPlan } from "../src/internal/migration-plan.ts"
-import { isEmptySqlite } from "../src/internal/sqlite-ledger.ts"
+import { emptySqliteGuard, isEmptySqlite } from "../src/internal/sqlite-ledger.ts"
 import { migrateOnStart, readMigrationStatus } from "../src/runtime/migrate-on-start.ts"
 import { tempDir, writeMigrations } from "./support/temp.ts"
 
@@ -180,6 +180,15 @@ it.each([true, false])("stops startup when the second catalog read fails (D1 ove
     if (sql.includes("json_group_array(name)") && ++reads === 2) throw new Error("not authorized")
   }
   await expect(migrateOnStart([startDatabase(project, d1)], { log: () => {} })).rejects.toMatchObject({ code: "DATABASE_MIGRATION_CHECK_FAILED" })
+})
+
+it.each([true, false])("protects rows written after the last catalog read (D1 over HTTP: %s)", async (d1) => {
+  const { client } = await createProject([], "")
+  const guard = await emptySqliteGuard(async sql => (await client.execute(sql)).rows, [], d1, d1 ? "d1_migrations" : undefined)
+  if (d1) await client.execute(createLedger)
+  await client.executeMultiple(`${createNotes} INSERT INTO notes VALUES (1, 'keep');`)
+  await expect(client.migrate([guard!, "DROP TABLE IF EXISTS notes"])).rejects.toThrow("integer overflow")
+  expect((await client.execute("SELECT tags FROM notes")).rows[0]?.[0]).toBe("keep")
 })
 
 it.each([null, "", false])("rejects an invalid D1 ledger count of %j", async (count) => {

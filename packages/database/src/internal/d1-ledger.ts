@@ -129,6 +129,7 @@ export async function applyD1MigrationFiles(
   batches: ReadonlyArray<ReadonlyArray<{ name: string, sql: () => string, tag: string }>>,
   onApplied: (name: string) => void,
   onAdopted: (migration: AdoptedMigration) => void,
+  guard?: string,
 ): Promise<void> {
   const table = quoteIdentifier(ledger.table)
   const shared = ledger.table === hubMigrationsTable
@@ -152,7 +153,8 @@ export async function applyD1MigrationFiles(
     const pending = batch.filter(file => !ledger.applied.has(file.name))
     if (!pending.length) continue
     try {
-      await query(pending.map(file => `${normalizeSqlLineEndings(file.sql())}\n;\n${insert(file)}`).join("\n"), undefined, "write")
+      const prefix = guard && batch === batches[0] ? `${guard};\n` : ""
+      await query(prefix + pending.map(file => `${normalizeSqlLineEndings(file.sql())}\n;\n${insert(file)}`).join("\n"), undefined, "write")
     }
     catch (error) {
       const listed = new Set((await query(`SELECT name FROM ${table}`)).map(row => String(readRowValue(row, "name", 0))))

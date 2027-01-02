@@ -210,11 +210,12 @@ export async function applyD1Migrations(
   onApplied: (name: string) => void,
   onAdopted: (migration: AdoptedMigration) => void,
   batchThrough?: string,
+  guard?: string,
 ): Promise<void> {
   const files = recordD1MigrationNames(migrationsDir).map(file => ({ name: file.name, sql: () => readFileSync(file.source, "utf8"), tag: file.tag }))
   const end = files.findIndex(file => file.tag === batchThrough) + 1
   const batches = files.slice(end).map(file => [file])
   if (end) batches.unshift(files.slice(0, end))
-  await applyD1MigrationFiles(query, ledger, batches, onApplied, onAdopted)
+  await applyD1MigrationFiles(query, ledger, batches, onApplied, onAdopted, guard)
 }
 

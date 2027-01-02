@@ -18,26 +18,40 @@ export function recordedLedgerTables(table?: string): string[] {
  * database that does not answer is not empty.
  */
 export async function isEmptySqlite(query: (sql: string) => Promise<ArrayLike<unknown>>, migrationsTables: ReadonlyArray<string | undefined>, d1 = false): Promise<boolean> {
+  return Boolean(await emptySqliteGuard(query, migrationsTables, d1))
+}
+
+/** The first statement of the write batch. SQLite raises integer overflow only if a table, view or ledger row appeared after the check. */
+export async function emptySqliteGuard(query: (sql: string) => Promise<ArrayLike<unknown>>, migrationsTables: ReadonlyArray<string | undefined>, d1 = false, d1Table?: string): Promise<string | undefined> {
   const ledgers = new Set<unknown>([sqliteMigrationsTable, hubMigrationIdentitiesTable, ...nameLedgerTables, ...migrationsTables])
   try {
     const catalog = "SELECT json_group_array(name) AS names FROM sqlite_master WHERE type IN ('table', 'view') AND name NOT GLOB 'sqlite_*'"
     const [found] = Array.from(await query(d1 ? catalog : `${catalog} HAVING NOT EXISTS (SELECT 1 FROM pragma_database_list WHERE name <> 'main')`))
     const names: unknown = JSON.parse(String(readRowValue(found, "names", 0)))
-    if (!Array.isArray(names)) return false
+    if (!Array.isArray(names)) return undefined
+    const tables = new Set<string>()
     for (const name of names) {
-      if (typeof name !== "string") return false
+      if (typeof name !== "string") return undefined
       if (!ledgers.has(name)) {
         if (d1 && name.startsWith("_cf_")) continue
-        return false
+        return undefined
       }
+      tables.add(name)
       const [recorded] = Array.from(await query(`SELECT count(*) AS count FROM ${quoteIdentifier(name)}`))
       const count = readRowValue(recorded, "count", 0)
-      if (count !== 0 && count !== "0" && count !== 0n) return false
+      if (count !== 0 && count !== "0" && count !== 0n) return undefined
     }
-    return true
+    if (d1Table) {
+      tables.add(d1Table)
+      if (d1Table === hubMigrationsTable) tables.add(hubMigrationIdentitiesTable)
+    }
+    const excluded = [...tables].map(table => `'${table.replaceAll("'", "''")}'`).join(", ")
+    const objects = `SELECT 1 FROM sqlite_master WHERE type IN ('table', 'view') AND name NOT GLOB 'sqlite_*'${d1 ? " AND name NOT GLOB '_cf_*'" : ""}${excluded ? ` AND name NOT IN (${excluded})` : ""}`
+    const checks = [objects, ...[...tables].map(table => `SELECT 1 FROM ${quoteIdentifier(table)}`)]
+    return `WITH vitehub_occupied AS (${checks.join(" UNION ALL ")}) SELECT abs(-9223372036854775808) WHERE EXISTS (SELECT 1 FROM vitehub_occupied)`
   }
   catch {
-    return false
+    return undefined
   }
 }
 

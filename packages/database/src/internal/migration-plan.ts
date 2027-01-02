@@ -19,7 +19,7 @@ import { migrationSqlFile, readMigrations, readPendingMigration } from "./migrat
 import { hubMigrationIdentitiesTable, hubMigrationsTable, ledgerUpgradeProblem, ledgerUpgradeStatements, matchLedger, matchRenamedRows, toLedgerRow } from "./migration-ledger.ts"
 import { addStatementBreakpoints, migrationParts, quoteIdentifier, withoutNewTableDataLoss } from "./migration-sql.ts"
 import { postgresLedgerTable } from "./postgres-ledger.ts"
-import { isEmptySqlite, matchSqliteRecordedHistory, recordedLedgerTables, sqliteMigrationsTable, withoutEmptyDatabaseDataLoss } from "./sqlite-ledger.ts"
+import { emptySqliteGuard, isEmptySqlite, matchSqliteRecordedHistory, recordedLedgerTables, sqliteMigrationsTable, withoutEmptyDatabaseDataLoss } from "./sqlite-ledger.ts"
 
 import type { Client as LibsqlClient } from "@libsql/client"
 import type postgres from "postgres"
@@ -522,12 +522,14 @@ export async function migrateSplitSqlite(
     const pending = scripts.filter(script => !match.applied.has(script.tag) && !match.adopted.has(script.tag))
     if (!requiresEmpty && !pending.some(script => script.needsSplit)) return
     if (!await check()) return 1
-    if (requiresEmpty && (pending.length !== scripts.length || !await isEmptySqlite(async sql => (await client.execute(sql)).rows, [database.cloudflare?.migrationsTable]))) {
+    const guard = requiresEmpty ? await emptySqliteGuard(async sql => (await client.execute(sql)).rows, [database.cloudflare?.migrationsTable]) : undefined
+    if (requiresEmpty && (pending.length !== scripts.length || !guard)) {
       throw databaseErrorDiagnostics.DATABASE_MIGRATION_CHECK_FAILED({ database: database.name, problem: "Could not confirm that the database is still empty. Run the migration check again." })
     }
 
     const appliedAt = new Date().toISOString()
     await client.migrate([
+      ...guard ? [guard] : [],
       ...!ledgers.drizzle ? [createSqliteMigrationsTable] : ledgers.drizzle.named ? [] : ledgerUpgradeStatements(sqliteMigrationsTable, match.match),
       ...pending.flatMap(script => [
         ...migrationParts(script.sql, "sqlite"),
@@ -555,10 +557,11 @@ export async function migrateD1Http(
   try {
     const query = createD1Query(target, problem => databaseErrorDiagnostics.DATABASE_D1_MIGRATION_FAILED({ database: database.name, problem }), options.fetch)
     const ledger = await readD1Ledger(query, database, readMigrations(database.migrationsDir, database.name, { flat: true }))
-    if (batchThrough && (ledger.applied.size || !await isEmptySqlite(query, [ledger.table], true))) {
+    const guard = batchThrough ? await emptySqliteGuard(query, [ledger.table], true, ledger.table) : undefined
+    if (batchThrough && (ledger.applied.size || !guard)) {
       return "Could not confirm that the D1 database is still empty. Run the migration check again."
     }
-    await applyD1Migrations(query, ledger, database.migrationsDir, onApplied, migration => onAdopted({ from: migration.from, name: migration.tag }), batchThrough)
+    await applyD1Migrations(query, ledger, database.migrationsDir, onApplied, migration => onAdopted({ from: migration.from, name: migration.tag }), batchThrough, guard)
   }
   catch (error) {
     return error
