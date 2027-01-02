@@ -292,6 +292,7 @@ describe("Console migrations", () => {
     await migrate(db, { migrationsFolder: consoleMigrationsFolder })
     expect([await count("account"), await count("member"), await count("passkey")]).toEqual([1, 1, 1])
     await expect(client.execute(insert.account("a2", "u2"))).rejects.toThrow("UNIQUE constraint failed: account.provider_id, account.account_id")
+    expect((await client.execute("select name from pragma_index_list('member')")).rows.map(row => row.name)).not.toContain("member_userId_organizationId_idx")
     await expect(client.execute(insert.member("m2", "u1"))).rejects.toThrow("UNIQUE constraint failed: member.user_id, member.organization_id")
     await expect(client.execute(insert.passkey("p2", "u2"))).rejects.toThrow("UNIQUE constraint failed: passkey.credential_id")
     expect((await client.execute("select name from pragma_index_list('organization') where \"unique\" = 1 and origin <> 'pk'")).rows.map(row => row.name)).toEqual(["organization_slug_uidx"])

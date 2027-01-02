@@ -4561,24 +4561,6 @@
       "entityType": "indexes"
     },
     {
-      "table": "member",
-      "name": "member_userId_organizationId_idx",
-      "columns": [
-        {
-          "value": "user_id",
-          "isExpression": false
-        },
-        {
-          "value": "organization_id",
-          "isExpression": false
-        }
-      ],
-      "isUnique": false,
-      "where": null,
-      "origin": "manual",
-      "entityType": "indexes"
-    },
-    {
       "table": "oauth_access_token",
       "name": "oauthAccessToken_clientId_idx",
       "columns": [
