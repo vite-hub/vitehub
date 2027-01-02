@@ -976,6 +976,7 @@ describe("ViteHub Nuxt integration", () => {
     const runtime = nuxt.options.plugins.filter(plugin => String(typeof plugin === "string" ? plugin : plugin.src).endsWith("/ui/dist/runtime/nuxt-plugin.js"))
     expect(runtime).toHaveLength(1)
     expect(nuxt.options.build.transpile).not.toContain("@vite-hub/ui")
+    expect(nuxt.options.nitro.alias).toEqual({ "katex/dist/katex.min.css": "mocked-exports/empty" })
     expect(nuxt.options.build.transpile.filter(entry => typeof entry === "string" && entry.endsWith("/ui/dist/runtime"))).toHaveLength(1)
     const components: Array<{ pascalName: string, filePath: string, export?: string }> = []
     for (const hook of componentsExtendHooks) await hook(components)

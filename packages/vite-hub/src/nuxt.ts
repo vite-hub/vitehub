@@ -812,6 +812,8 @@ async function installViteHubUIRuntime(nuxt: NuxtLike): Promise<void> {
   nuxt.hook("modules:done", () => {
     addViteHubUIStyles(nuxt, ui !== undefined)
     if (!ui) return
+    const nitro: { alias?: Record<string, string> } = (nuxt.options.nitro ??= {})
+    nitro.alias = { "katex/dist/katex.min.css": "mocked-exports/empty", ...nitro.alias }
     ui.addViteHubUIRuntime({
       hook: (name, callback) => Reflect.apply(hook, nuxt, [name, callback]),
       options: { build: { transpile: ((nuxt.options.build ??= {}).transpile ??= []) }, plugins: (nuxt.options.plugins ??= []), vite: (nuxt.options.vite ??= {}) },
