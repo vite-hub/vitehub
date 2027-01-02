@@ -20,8 +20,8 @@ export async function isEmptySqlite(query: (sql: string) => Promise<ArrayLike<un
   const ledgers = new Set<unknown>([sqliteMigrationsTable, hubMigrationIdentitiesTable, ...nameLedgerTables, ...migrationsTables])
   try {
     const [found] = Array.from(await query("SELECT json_group_array(name) AS names FROM sqlite_master WHERE type IN ('table', 'view') AND name NOT GLOB 'sqlite_*' AND name NOT GLOB '_cf_*'"))
-    const names: string[] = JSON.parse(String(readRowValue(found, "names", 0)))
-    if (!names.every(name => ledgers.has(name))) return false
+    const names: unknown = JSON.parse(String(readRowValue(found, "names", 0)))
+    if (!Array.isArray(names) || !names.every(name => ledgers.has(name))) return false
     for (const name of names) {
       const [recorded] = Array.from(await query(`SELECT count(*) AS count FROM ${quoteIdentifier(name)}`))
       if (Number(readRowValue(recorded, "count", 0)) !== 0) return false
