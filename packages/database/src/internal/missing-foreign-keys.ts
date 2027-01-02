@@ -33,21 +33,19 @@ interface SchemaColumn {
 
 const reason = /\bno foreign key\b[^\w\n]+\w/i
 
-function singular(word: string): string {
-  if (word.endsWith("ies")) return `${word.slice(0, -3)}y`
-  if (/(?:[sxz]|ch|sh)es$/.test(word)) return word.slice(0, -2)
-  return /[^s]s$/.test(word) ? word.slice(0, -1) : word
-}
-
 function nameKey(name: string): string {
-  return `_${(name.match(/[A-Z]?[a-z0-9]+|[A-Z]+/g) ?? []).map(word => singular(word.toLowerCase())).join("_")}`
+  return `_${(name.match(/[A-Z]?[a-z0-9]+|[A-Z]+/g) ?? []).map(word => word.toLowerCase()).join("_")}`
 }
 
 function findLinkedTable(column: string, tables: readonly string[]): string | undefined {
   const link = column.match(/^(.+?)(?:_id|Id)$/)?.[1]
   if (!link) return
-  const matches = tables.filter(table => nameKey(table).endsWith(nameKey(link)))
-  return matches.find(table => nameKey(table) === nameKey(link)) ?? matches[0]
+  const key = nameKey(link)
+  const forms = [key, `${key}s`]
+  if (/(?:[sxz]|ch|sh)$/.test(key)) forms.push(`${key}es`)
+  if (/[^aeiou]y$/.test(key)) forms.push(`${key.slice(0, -1)}ies`)
+  return tables.find(table => forms.includes(nameKey(table)))
+    ?? tables.find(table => forms.some(form => nameKey(table).endsWith(form)))
 }
 
 function collectModules(file: string, alias: Record<string, string>, matchPaths: ReturnType<typeof createPathsMatcher>, modules: Map<string, ScannedModule>): void {

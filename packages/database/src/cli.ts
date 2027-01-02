@@ -745,7 +745,13 @@ async function runDrizzleKit(
       if (feature === "generate" && migrationsDir && run.database) {
         generated.push({ database: run.database, migrationsDir, foldersBefore })
         if (config && !args.includes("--custom")) {
-          const folder = (await listMigrationFolders(migrationsDir)).find(name => !foldersBefore.includes(name))
+          const candidates = (await listMigrationFolders(migrationsDir)).filter(name => !foldersBefore.includes(name)
+            && existsSync(join(migrationsDir, name, "migration.sql")) && existsSync(join(migrationsDir, name, "snapshot.json")))
+          if (candidates.length > 1) {
+            writeDiagnostic(context, databaseErrorDiagnostics.DATABASE_GENERATE_SNAPSHOT_FAILED({ problem: `Several migrations appeared in ${migrationsDir} during generation. Check them before continuing.` }))
+            return 1
+          }
+          const [folder] = candidates
           if (!folder) continue
           const dir = join(migrationsDir, folder)
           pendingFolders.push(dir)

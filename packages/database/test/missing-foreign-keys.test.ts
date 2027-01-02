@@ -129,6 +129,18 @@ describe("links without a foreign key in new tables", { timeout: 60_000 }, () =>
     expect(await project.folders()).toHaveLength(2)
   })
 
+  it("checks links to plural table names whose singular ends in se", async () => {
+    const project = await createProject("sqlite")
+    await project.define([
+      "const courses = table('courses', { id: text('id').primaryKey() })",
+      "const purchases = table('purchases', { id: text('id').primaryKey() })",
+      "const notes = table('notes', { courseId: text('course_id'), purchaseId: text('purchase_id') })",
+    ], "courses, purchases, notes")
+    const result = await project.generate()
+    expect(result.stderr).toContain("notes.course_id")
+    expect(result.stderr).toContain("notes.purchase_id")
+  })
+
   it("checks each column separately through an exact schema alias", async () => {
     const alias: Record<string, string> = {}
     const project = await createProject("sqlite", { alias })
