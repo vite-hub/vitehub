@@ -1336,9 +1336,9 @@ function inlineChannelNames(program: unknown, code: string, file: string): strin
   return [...names]
 }
 
-function inlineAgentChannelNames(definitions: ReadonlyArray<{ handler: string }>, channelFiles: ReadonlyArray<{ name: string }>): string[] {
+function inlineAgentChannelNames(definitions: ReadonlyArray<{ handler: string, runner?: string }>, channelFiles: ReadonlyArray<{ name: string }>): string[] {
   const files = new Set(channelFiles.map(channel => channel.name))
-  return [...new Set(definitions.flatMap((definition) => {
+  return [...new Set(definitions.filter(definition => !definition.runner).flatMap((definition) => {
     const code = readSourceText(definition.handler)
     return inlineChannelNames(scanModuleText(code, definition.handler).program, code, definition.handler)
   }))].filter(name => !files.has(name))

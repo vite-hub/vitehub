@@ -9,7 +9,7 @@
  * `runnerPlugins()` removes the plugins that `vitehub()` always adds for the app, fails a build that has no Definition for
  * the runner or that uses data of the app, and sends the runs to the app when the app has `observability.otlp.ingest` and
  * a `publicUrl`. Just before Nitro builds, it removes everything that Nitro found in the app, from `nitro()`,
- * `nitro.config.ts`, or the server folders. Only the modules of Nitro and ViteHub stay.
+ * `nitro.config.ts`, or the server folders, with its storage and assets. Only the modules of Nitro and ViteHub stay.
  */
 import { readFileSync } from "node:fs"
 import { findPackageJSON } from "node:module"
@@ -18,10 +18,10 @@ import { fileURLToPath, pathToFileURL } from "node:url"
 
 import { viteHubPageToolsBase } from "@vite-hub/internal/build/page-tools"
 import { resolveViteHubProjectRoot, VITEHUB_PROJECT_ROOT, VITEHUB_SERVER_DIRS } from "@vite-hub/internal/build/vite"
-import { hostFromNitroPreset } from "@vite-hub/internal/deployment"
 import { featureConfigKeys } from "@vite-hub/internal/features"
 import { isViteHubPackageName } from "@vite-hub/internal/workspace-inventory"
 
+import { isStandaloneNodePreset } from "./compile-cache.ts"
 import { viteHubErrorDiagnostics } from "./error-diagnostics.ts"
 import { generatedNitroPlugin } from "./generated-nitro-plugin.ts"
 import { resolveDefinitionFeatures } from "./internal/definition-features.ts"
@@ -118,19 +118,24 @@ function runnerBuildPlugin(runner: string): Plugin {
 
 function removeAppServer(nitro: Nitro): void {
   const { options } = nitro
-  if (!options.dev && hostFromNitroPreset(options.preset) !== "node") throw viteHubErrorDiagnostics.VITE_HUB_RUNNER_PRESET({ preset: options.preset })
+  if (!options.dev && !isStandaloneNodePreset(options.preset)) throw viteHubErrorDiagnostics.VITE_HUB_RUNNER_PRESET({ preset: options.preset })
   const errorHandlers = [options.errorHandler ?? []].flat()
   Object.assign(options, {
+    devStorage: {},
     errorHandler: errorHandlers.filter(isFrameworkModule),
     handlers: options.handlers.filter(({ handler }) => isFrameworkModule(handler)),
+    kv: {},
     plugins: options.plugins.filter(isFrameworkModule),
     prerender: { ...options.prerender, crawlLinks: false, routes: [] },
     publicAssets: [],
     renderer: undefined,
     routeRules: {},
     routes: {},
+    scanDirs: [],
     scheduledTasks: {},
+    serverAssets: [],
     serverEntry: false,
+    storage: {},
     tasks: {},
   } satisfies Partial<typeof options>)
   for (const name of Object.keys(options.services)) delete options.services[name]

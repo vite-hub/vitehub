@@ -420,7 +420,7 @@ export const viteHubErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       fix: "Add a `vite.config.ts` that has only `vitehub()`, with the ViteHub options of the app, and run `vite build` for the runner.",
     },
     VITE_HUB_RUNNER_PRESET: {
-      why: ({ preset }: { preset: string }) => `[vitehub] A runner is a Node.js server, but \`nitro()\` or \`nitro.config\` sets the preset ${JSON.stringify(preset)}.`,
+      why: ({ preset }: { preset: string }) => `[vitehub] A runner is a standalone Node.js server, but \`nitro()\` or \`nitro.config\` sets the preset ${JSON.stringify(preset)}.`,
       fix: "Remove the Nitro preset, and set the host of the app with `vitehub({ host })`.",
     },
     VITE_HUB_SANDBOX_CLI_DRAIN_TIMEOUT_INVALID: {

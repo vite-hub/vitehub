@@ -77,11 +77,13 @@ export default defineConfig({
   handlers: [{ handler: "./server/configured.ts", route: "/configured" }],
   plugins: ["./server/app-plugin.ts"],
   routeRules: { "/old": { redirect: "/route-rule-leak" } },
+  storage: { orders: { base: "./storage-leak", driver: "fs-lite" } },
 })
 `,
       "server/api/orders.ts": handler("scanned-route-leak"),
       "server/app-error.ts": "export default () => new Response(\"app-error-leak\")\n",
       "server/app-plugin.ts": `${database}export default () => console.log("configured-plugin-leak", typeof db)\n`,
+      "server/assets/terms.txt": "server-asset-leak\n",
       "server/channels/support.ts": `${database}import { defineChannel } from "vite-hub/channels"\nimport { webhook } from "vite-hub/channels/adapters"\nexport default defineChannel({ adapter: webhook({ path: "/channel-leak", secret: false }), messages: async () => console.log(typeof db) })\n`,
       "server/comments.ts": "export default { marker: \"comments-leak\" }\n",
       "server/configured.ts": handler("configured-route-leak"),
@@ -96,10 +98,10 @@ export default defineConfig({
     expect(paths.filter(path => path.startsWith("public/"))).toEqual([])
   }, 180_000)
 
-  it("fails when nitro() sets a preset that is not Node.js", async () => {
+  it.each(["cloudflare_module", "node-cluster", "node-middleware"])("fails when nitro() sets the preset %s", async (preset) => {
     const root = await project()
     vi.stubEnv("VITEHUB_RUNNER", "home")
-    await expect(build(root, { nitroOptions: { preset: "cloudflare_module" } })).rejects.toThrow("A runner is a Node.js server")
+    await expect(build(root, { nitroOptions: { preset } })).rejects.toThrow("A runner is a standalone Node.js server")
   }, 180_000)
 
   it("leaves the module of the Agent and the Schedule out of the app", async () => {
