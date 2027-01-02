@@ -2,9 +2,9 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
-import { afterEach, describe, expect, it } from "vitest"
+import { afterEach, describe, expect, it, vi } from "vitest"
 
-import { discoverScheduleDefinitions } from "../src/discovery.ts"
+import { discoverScheduleDefinitions, discoverStartableScheduleDefinitions } from "../src/discovery.ts"
 
 const directories: string[] = []
 
@@ -152,5 +152,38 @@ describe("suffix files of a framework", () => {
     await writeFile(join(rootDir, "src", "welcome.schedule.ts"), "export default null\n", "utf8")
 
     expect(discoverScheduleDefinitions({ rootDir }).map(definition => definition.name)).toEqual(["welcome"])
+  })
+})
+
+describe("Schedule discovery with a runner", () => {
+  async function project(runner: string) {
+    const rootDir = await createTempDir("vitehub-schedule-runner-discovery-")
+    await mkdir(join(rootDir, "server", "schedules"), { recursive: true })
+    const schedule = (options: string) => `import { defineSchedule } from "vite-hub/schedule"\nexport default defineSchedule({ ${options}run: () => {} })\n`
+    await writeFile(join(rootDir, "server", "schedules", "cleanup.ts"), schedule('cron: "0 0 * * *", '))
+    await writeFile(join(rootDir, "server", "schedules", "learn.ts"), schedule(`cron: "* * * * *", runner: ${runner}, `))
+    await writeFile(join(rootDir, "server", "schedules", "remind.ts"), schedule(`runner: ${runner}, `))
+    return {
+      cron: () => discoverScheduleDefinitions({ rootDir }).map(definition => definition.name),
+      startable: () => discoverStartableScheduleDefinitions({ rootDir }).map(definition => definition.name),
+    }
+  }
+
+  afterEach(() => vi.unstubAllEnvs())
+
+  it("gives each Schedule to one build", async () => {
+    const { cron, startable } = await project('"home"')
+    expect(cron()).toEqual(["cleanup"])
+    expect(startable()).toEqual([])
+    vi.stubEnv("VITEHUB_RUNNER", "home")
+    expect(cron()).toEqual(["learn"])
+    expect(startable()).toEqual(["remind"])
+    vi.stubEnv("VITEHUB_RUNNER", "office")
+    expect(cron()).toEqual([])
+  })
+
+  it("rejects a runner that the build cannot read", async () => {
+    const { cron } = await project("process.env.RUNNER")
+    expect(cron).toThrow(expect.objectContaining({ code: "SCHEDULE_RUNNER_INVALID" }))
   })
 })

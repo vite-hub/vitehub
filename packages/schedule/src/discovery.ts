@@ -12,6 +12,7 @@ import {
 } from "@vite-hub/internal/definition-catalog"
 import { createModuleSuffixDefinitionSource } from "@vite-hub/internal/build/suffix-definitions"
 import { findCalls, findDefaultExportCall, findProperty, objectProperties, scanModuleText, staticString } from "@vite-hub/internal/build/scan-module"
+import { isRunnerName, resolveBuildRunner } from "@vite-hub/internal/deployment"
 import { readSourceText } from "@vite-hub/internal/source-files"
 
 import { describeScheduleContribution, duplicateScheduleError } from "./contributions.ts"
@@ -49,7 +50,7 @@ export function assertStaticScheduleCron(file: string): void {
   if (cron !== undefined) parseScheduleCronExpression(cron, cronLocation(file, source, property.node.start))
 }
 
-function readScheduleDiscoveryMetadata(file: string, contribution?: string): Pick<DiscoveredScheduleDefinition, "manual" | "startable"> {
+function readScheduleDiscoveryMetadata(file: string, contribution?: string): Pick<DiscoveredScheduleDefinition, "manual" | "runner" | "startable"> {
   const source = readSourceText(file)
   const module = scanModuleText(source, file)
   const definition = findDefaultExportCall(module, ["defineSchedule"])
@@ -72,9 +73,15 @@ function readScheduleDiscoveryMetadata(file: string, contribution?: string): Pic
   const cronProperty = definition.options && findProperty(definition.options, "cron")
   const cron = staticString(cronProperty?.value)
   let manual: boolean | undefined
+  let runner: string | undefined
   for (const property of definition.options ? objectProperties(definition.options) : []) {
     if (property.key === undefined || property.computed) {
       unsupported(start, "Schedule discovery cannot resolve spread, computed, or escaped option keys. Declare manual with an unescaped literal key and a literal true or false value.")
+    }
+    if (property.key === "runner") {
+      const name = staticString(property.value)
+      if (!isRunnerName(name)) throw scheduleErrorDiagnostics.SCHEDULE_RUNNER_INVALID({ file })
+      runner = name
     }
     if (property.key !== "manual") continue
     const value = property.node.type === "Property" && property.node.kind === "init" && !property.node.method && property.value?.type === "Literal" && typeof property.value.value === "boolean"
@@ -83,9 +90,10 @@ function readScheduleDiscoveryMetadata(file: string, contribution?: string): Pic
     if (value === undefined) unsupported(start, "Schedule discovery requires manual to be a literal true or false; it cannot evaluate this expression.")
     manual = value === true
   }
-  if (!cronProperty) return { manual: false, startable: true }
+  const placement = runner ? { runner } : {}
+  if (!cronProperty) return { ...placement, manual: false, startable: true }
   if (cron !== undefined) assertScheduleCronFields(cron, cronLocation(file, source, cronProperty.node.start))
-  return { manual: manual ?? true }
+  return { ...placement, manual: manual ?? true }
 }
 
 function createDiscoveredScheduleDefinition(source: DiscoveredScheduleDefinition["source"]) {
@@ -157,6 +165,11 @@ export interface ScheduleDiscoveryOptions {
 type DiscoverScheduleDefinitionsOptions =
   | ScheduleDiscoveryOptions
   | { mode: "server-schedules", scanDirs: string[] }
+
+function discoverBuildScheduleDefinitions(options: DiscoverScheduleDefinitionsOptions): DiscoveredScheduleDefinition[] {
+  const runner = resolveBuildRunner()
+  return discoverAllScheduleDefinitions(options).filter(definition => definition.runner === runner)
+}
 
 function discoverAllScheduleDefinitions(options: DiscoverScheduleDefinitionsOptions): DiscoveredScheduleDefinition[] {
   if (options.mode === "server-schedules") {
@@ -256,11 +269,11 @@ function discoveryRoot(options: DiscoverScheduleDefinitionsOptions): string | un
 
 /** Discovers the Schedule Definitions that run on a cron. `discoverStartableScheduleDefinitions()` lists the others. */
 export function discoverScheduleDefinitions(options: DiscoverScheduleDefinitionsOptions): DiscoveredScheduleDefinition[] {
-  return discoverAllScheduleDefinitions(options).filter(definition => !definition.startable)
+  return discoverBuildScheduleDefinitions(options).filter(definition => !definition.startable)
 }
 
 /** Discovers the Schedule Definitions without `cron`. Only `useSchedule(name).start()` runs them. */
 export function discoverStartableScheduleDefinitions(options: DiscoverScheduleDefinitionsOptions): DiscoveredScheduleDefinition[] {
   if ("timers" in options && options.timers === false) return []
-  return discoverAllScheduleDefinitions(options).filter(definition => definition.startable)
+  return discoverBuildScheduleDefinitions(options).filter(definition => definition.startable)
 }

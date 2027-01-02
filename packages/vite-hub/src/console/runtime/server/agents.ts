@@ -2,7 +2,7 @@ import { consoleState, markConsoleSuppliedInvocations, resolveConsoleInvocations
 import { agentInvocationsDisabledKey, agentInvocationsFallbackKey, installAgentInvocationsOverride, resolveDefaultAgentInvocations } from "@vite-hub/agent/invocations/app"
 import { installConsoleInvocations } from "./invocations.ts"
 import * as v from "valibot"
-import { markDiscoveredAgentName } from "@vite-hub/agent/server/internal"
+import { externalAgentDriver, markDiscoveredAgentName } from "@vite-hub/agent/server/internal"
 
 import type { AgentInput, AgentInvocations } from "@vite-hub/agent"
 import type { RuntimeCapabilities } from "@vite-hub/runtime"
@@ -224,7 +224,8 @@ export function getConsoleAgentDefinition(name: string, access: "invoke" | "insp
   // SAFETY: The global journal registry may be absent; installConsoleAgentDefinitions owns these metadata fields.
   const invocations = resolveConsoleInvocations() as ConsoleAgentInvocations | undefined
   if (access === "invoke" && invocations?.[consoleInvokeEnabledKey] !== true) return undefined
-  return invocations?.[consoleAgentDefinitionsKey]?.get(name)
+  const agent = invocations?.[consoleAgentDefinitionsKey]?.get(name)
+  return access === "invoke" && externalAgentDriver(agent) ? undefined : agent
 }
 
 export interface ConsoleAgentInvokerProfile {

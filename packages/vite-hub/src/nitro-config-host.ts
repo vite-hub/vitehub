@@ -1,7 +1,7 @@
-/* Resolves the host from the project Nitro config in the Vite config context. A CLI host override bypasses the file. */
+/* Resolves the host from the project Nitro config in the Vite config context. A CLI host override and a runner build bypass the file. */
 import { existsSync } from "node:fs"
 import { join, resolve } from "node:path"
-import { hostFromNitroPreset } from "@vite-hub/internal/deployment"
+import { hostFromNitroPreset, resolveBuildRunner } from "@vite-hub/internal/deployment"
 
 import { viteHubErrorDiagnostics } from "./error-diagnostics.ts"
 
@@ -19,7 +19,7 @@ export function hasNitroConfigFile(root: string): boolean {
 }
 
 export function hasCliHost(): boolean {
-  return process.env.VITEHUB_HOST_SOURCE === "cli" && Boolean(hostFromNitroPreset(process.env.VITEHUB_HOST))
+  return resolveBuildRunner() !== undefined || process.env.VITEHUB_HOST_SOURCE === "cli" && Boolean(hostFromNitroPreset(process.env.VITEHUB_HOST))
 }
 
 async function readNitroConfigPreset(root: string, { command, mode }: ConfigEnv): Promise<string | undefined> {

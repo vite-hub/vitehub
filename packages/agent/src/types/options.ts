@@ -185,6 +185,8 @@ export interface DiscoveredAgentDefinition {
   exportName?: string
   handler: string
   name: string
+  /** The machine that runs this Agent. Absent for an Agent that runs in this build. */
+  runner?: string
   source?: "server-agent" | "server-agent-workspace" | "server-agents" | "vite-suffix"
   /** Root for local Workspace Sources. Flat application files in `server/agents/` use the project root. */
   sourceRootDir?: string

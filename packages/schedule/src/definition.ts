@@ -7,7 +7,7 @@ import { assertScheduleCronFields } from "./cron.ts"
 import { scheduleErrorDiagnostics } from "./error-diagnostics.ts"
 import { resolveAttemptPolicy } from "./runtime/attempts.ts"
 
-const scheduleDefinitionKeys = new Set(["manual", "cron", "retries", "run", "schema", "timeZone", "timeout"])
+const scheduleDefinitionKeys = new Set(["manual", "cron", "retries", "run", "runner", "schema", "timeZone", "timeout"])
 
 function assertOwnDefinitionFields(input: Record<string, unknown>, keys: ReadonlySet<string>, message: string, diagnostic: (options: { message: string }) => Error): void {
   const inheritedKey = [...keys].find(key => key in input && !Object.hasOwn(input, key))

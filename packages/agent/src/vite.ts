@@ -56,7 +56,7 @@ import {
 import { discoverAgentChannelHandlers, discoverBuiltInChannelUses } from "./channel-env-discovery.ts"
 import { agentStateAuthTokenEnvNames, normalizeAgentOptions } from "./config.ts"
 import { agentDeploymentEnv } from "./deployment-env.ts"
-import { agentsMayDeclareWebhookPaths, assertAgentDefaultExport, discoverAgentDefinitions, discoverAgentEvalFiles, discoverAgentOptionsStarts, discoverOpenChannelAuthority, discoverProcessHostAgentNames, isFolderAgentDefinition } from "./discovery.ts"
+import { agentsMayDeclareWebhookPaths, assertAgentDefaultExport, discoverAgentDefinitions, discoverAgentEvalFiles, discoverAgentOptionsStarts, discoverOpenChannelAuthority, discoverProcessHostAgentNames, isFolderAgentDefinition, runnerAgentOptions } from "./discovery.ts"
 import { generatedAgentNameTypes, renderAgentNameTypes } from "./internal/agent-name-types.ts"
 import { removeAgentEvaliteConfig, resolveAgentEvalOptions, writeAgentEvaliteConfig } from "./internal/evalite-config.ts"
 import { resolveProviderRuntimePackages } from "./internal/provider-runtime-packages.ts"
@@ -1404,8 +1404,18 @@ async function transformDiscoveredAgentDefinition(
   channels: ReadonlyArray<{ handler: string, name: string }>,
   resolveModule?: NamedChannelModuleResolver,
 ): Promise<AgentTransformResult | undefined> {
-  const skills = readColocatedAgentSkills(definition.handler)
   const output = new MagicString(code)
+  if (definition.runner) {
+    const identity = discoveredAgentIdentityDecorator(definition)
+    const agent = `defineAgent(${JSON.stringify(runnerAgentOptions(definition))})`
+    return agentTransformResult(output.overwrite(0, code.length, [
+      `import { defineAgent } from ${JSON.stringify(agentRuntimeModule("index"))}`,
+      ...identity.imports,
+      `export default ${identity.decorate(agent)}`,
+      "",
+    ].join("\n")))
+  }
+  const skills = readColocatedAgentSkills(definition.handler)
   decorateDiscoveredAgentExport(output, code, parse, [
     ...declaredWorkspaceDecorators(definition),
     ...(skills ? [colocatedAgentSkillsDecorator(skills)] : []),
@@ -1855,8 +1865,8 @@ async function generateAgentDeploymentCatalog(
   const entries = await Promise.all(definitions.map(async (definition, index) => {
     const moduleName = `agent${index}`
     const { sourceRootDir, projectSourceRoot } = resolveDiscoveredAgentSourceRoot(definition)
-    const colocatedInstructions = await resolveDeploymentColocatedInstructions(definition)
-    const colocatedSkills = readColocatedAgentSkills(definition.handler)
+    const colocatedInstructions = definition.runner ? undefined : await resolveDeploymentColocatedInstructions(definition)
+    const colocatedSkills = definition.runner ? undefined : readColocatedAgentSkills(definition.handler)
     const sourceArguments = `${JSON.stringify(sourceRootDir)}, ${JSON.stringify(colocatedInstructions)}, ${JSON.stringify(colocatedSkills)}, ${projectSourceRoot}`
     const agentExpression = `withWorkspaceSourceRoot(agentWithColocatedInstructions(resolveAgentModule(${moduleName}), ${JSON.stringify(colocatedInstructions)}), ${sourceArguments})`
     return {

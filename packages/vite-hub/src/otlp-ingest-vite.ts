@@ -33,7 +33,8 @@ export interface OtlpOptions {
 }
 
 const generatedIngestHandler = "nitro/otlp/ingest.mjs"
-const defaultPath = "/_vitehub/otlp"
+/** The default `observability.otlp.ingest.path`. */
+export const defaultOtlpIngestPath = "/_vitehub/otlp"
 const signals = ["traces", "logs", "metrics"]
 
 function invalid(reason: string): never {
@@ -45,7 +46,7 @@ function positiveInteger(name: string, value: number | undefined, max: number): 
 }
 
 function resolveIngest(options: true | OtlpIngestOptions, root: string) {
-  const { authorize, path = defaultPath, ...settings } = options === true ? {} : options
+  const { authorize, path = defaultOtlpIngestPath, ...settings } = options === true ? {} : options
   if (!path.startsWith("/") || path.endsWith("/") || path.startsWith("//")) invalid("path must start with one slash and not end with one.")
   if (settings.token !== undefined && !settings.token.trim()) invalid("token must be a non-empty string.")
   positiveInteger("maxBytes", settings.maxBytes, 64 * 1024 * 1024)

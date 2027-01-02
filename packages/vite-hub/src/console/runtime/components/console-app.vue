@@ -157,6 +157,7 @@ interface ConsoleAgentProfile {
   label?: string;
 }
 const agentInvocationOptions = ref<Record<string, { profiles: ConsoleAgentProfile[] }>>({});
+const agentRunners = ref(new Map<string, string>());
 const nowMs = ref(Date.now());
 const sessionsOpen = ref(route.query.sessions === "open");
 const detailsOpen = computed({
@@ -351,6 +352,7 @@ const hasMultipleAgents = computed(() => agentNames.value.length > 1);
 const selectedAgentInvocation = computed(() =>
   resolveConsoleAgentInvocation(selectedAgentName.value, agentInvocationOptions.value),
 );
+const selectedAgentRunner = computed(() => selectedAgentName.value && agentRunners.value.get(selectedAgentName.value));
 const newChatTargetName = computed(() =>
   resolveConsoleNewChatAgent(selectedAgentName.value, agentInvocationOptions.value),
 );
@@ -760,6 +762,7 @@ async function loadAgents(): Promise<void> {
     if (agentsRequest === controller) {
       agentNames.value = catalog.agents;
       historicalAgentNames.value = catalog.historicalAgents;
+      agentRunners.value = catalog.runners;
       const invocation = record(value?.invocation);
       agentInvocationOptions.value = Object.fromEntries(
         agentNames.value.flatMap((name) => {
@@ -1445,6 +1448,12 @@ onBeforeUnmount(() => {
               description="Create `server/agents/greeting.ts` to try a local Agent without a model key."
               :prompt="consoleEmptyPrompt('agents')"
               :docs="consoleEmptyDocs('agents')"
+            />
+            <ConsoleState
+              v-else-if="!selectedInvocationId && selectedAgentRunner"
+              icon="i-lucide-server"
+              :title="`${selectedAgentName} runs on ${selectedAgentRunner}`"
+              description="This Agent runs on another machine, which sends its sessions here. Start it from a Schedule on that machine."
             />
             <div v-else-if="!selectedInvocationId" class="min-h-0 flex-1" />
             <ConsoleState

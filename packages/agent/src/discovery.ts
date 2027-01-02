@@ -14,6 +14,7 @@ import { argumentExpression, exportNames, findProperty, moduleTokens, objectProp
 import { createModuleSuffixDefinitionSource } from "@vite-hub/internal/build/suffix-definitions"
 import { deriveFromSource, readSourceText } from "@vite-hub/internal/source-files"
 import { flatAgentProjectSourceRoot } from "@vite-hub/internal/build/colocated-agent-files"
+import { isRunnerName, resolveBuildRunner } from "@vite-hub/internal/deployment"
 
 import type { CallExpression, Expression, Node, ObjectExpression, Program, ScannedModule } from "@vite-hub/internal/build/scan-module"
 
@@ -418,6 +419,35 @@ function isWorkspaceAgentDefinition(source: string, file: string): boolean {
     const options = agentOptions(call)
     return options !== undefined && declaresOwnedWorkspace(options.node, options.scope)
   })
+}
+
+function agentLiteral(definition: DiscoveredAgentDefinition, name: string): { value: unknown } | undefined {
+  const agentModule = readAgentModule(readSourceText(definition.handler), definition.handler)
+  for (const call of defaultAgentCalls(agentModule) ?? agentModule.calls) {
+    const options = agentOptions(call)
+    if (options && findProperty(options.node, name)) return { value: literalOption(options.node, name, options.scope) }
+  }
+}
+
+function selectRunnerAgents(definitions: DiscoveredAgentDefinition[]): DiscoveredAgentDefinition[] {
+  const target = resolveBuildRunner()
+  return definitions.flatMap((definition) => {
+    const declared = readSourceText(definition.handler).includes("runner") ? agentLiteral(definition, "runner") : undefined
+    if (!declared) return target ? [] : [definition]
+    const runner = declared.value
+    if (!isRunnerName(runner)) throw agentDiagnostics.AGENT_RUNNER_INVALID({ agent: definition.name, file: definition.handler })
+    if (target) return runner === target ? [definition] : []
+    return [{ handler: definition.handler, name: definition.name, runner, source: definition.source === "vite-suffix" ? "vite-suffix" : "server-agents" }]
+  })
+}
+
+/** The options of the Agent that stands in for an Agent of a runner in the app build. */
+export function runnerAgentOptions(definition: DiscoveredAgentDefinition): Record<string, unknown> {
+  const literals = ["name", "description", "version"].flatMap((name) => {
+    const value = agentLiteral(definition, name)?.value
+    return typeof value === "string" ? [[name, value]] : []
+  })
+  return { ...Object.fromEntries(literals), driver: "external", runner: definition.runner }
 }
 
 /** The start offsets of the options objects of the `defineAgent()` calls in a module. */
@@ -895,10 +925,15 @@ export async function assertAgentDefaultExport(definition: Pick<DiscoveredAgentD
   throw agentDiagnostics.AGENT_DEFINITION_EXPORT_MISSING({ file, name: definition.name })
 }
 
-export function discoverAgentDefinitions(options:
+type DiscoverAgentDefinitionsOptions =
   | { mode?: "vite-suffix", rootDir: string, scanDirs?: string[] }
   | { mode: "server-agents", rootDir?: string, scanDirs: string[] }
-): DiscoveredAgentDefinition[] {
+
+export function discoverAgentDefinitions(options: DiscoverAgentDefinitionsOptions): DiscoveredAgentDefinition[] {
+  return selectRunnerAgents(discoverAllAgentDefinitions(options))
+}
+
+function discoverAllAgentDefinitions(options: DiscoverAgentDefinitionsOptions): DiscoveredAgentDefinition[] {
   if (options.mode === "server-agents") {
     const folderDefinitions = discoverFolderAgentDefinitions(options.scanDirs)
     const folderAgentDirs = new Set(folderDefinitions.map(definition => dirname(definition.handler)))

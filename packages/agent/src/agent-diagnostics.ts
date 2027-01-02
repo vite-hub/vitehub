@@ -1069,6 +1069,10 @@ const agentDiagnosticHandles = /*#__PURE__*/ defineDiagnostics({
       why: ({ label }: { label: string }) => `[vitehub] Agent ${label} requires a static route path.`,
       fix: "Use a fixed path without `:name`, `[name]`, `*`, `?`, or `#`, such as `/hooks/github`, as each key of `vitehub({ agent: { routes: { aliases } } })`.",
     },
+    AGENT_RUNNER_INVALID: {
+      why: ({ agent, file }: { agent: string, file: string }) => `[vitehub] The \`runner\` of the Agent ${JSON.stringify(agent)} in ${file} is not a literal runner name.`,
+      fix: "Write `runner` as a string literal with lowercase letters and digits, and single dashes between them, such as `runner: \"home\"`. The build reads it from source.",
+    },
     AGENT_SKILL_DELIVERY_UNSUPPORTED: {
       why: ({ provider }: { provider: string }) => `[vitehub] ${provider} cannot load Agent-owned Skills.`,
       fix: "Use Codex or Claude Code for bundled Skills, set driver.gateway on Gemini CLI, Antigravity or Kimi Code so they read the Skills from their private Home, or install the Skills in the harness's native Skills directory instead.",

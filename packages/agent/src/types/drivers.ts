@@ -321,6 +321,8 @@ export interface ExternalAgentOptions {
   driver: "external"
   invocations?: AgentInvocationsSetting
   name?: string
+  /** The machine that runs this Agent. The app build sets it on the Agent that stands in for an Agent with `runner`. */
+  runner?: string
   /** An external Agent has no runtime. */
   runtime?: false
   version?: string

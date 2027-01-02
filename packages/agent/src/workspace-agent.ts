@@ -597,7 +597,7 @@ function staticDriverMetadata<
     }
   }
   if (driver.kind === "ask") return { executionAuthority: noExecutionAuthority, kind: "ask" }
-  if (driver.kind === "external") return { executionAuthority: noExecutionAuthority, kind: "external" }
+  if (driver.kind === "external") return { executionAuthority: noExecutionAuthority, kind: "external", ...(driver.runner ? { runner: driver.runner } : {}) }
   return { executionAuthority: unknownExecutionAuthority, kind: "run" }
 }
 
@@ -640,7 +640,7 @@ async function resolvedDriverMetadata<
     }
   }
   if (driver.kind === "ask") return { executionAuthority: noExecutionAuthority, kind: "ask" }
-  if (driver.kind === "external") return { executionAuthority: noExecutionAuthority, kind: "external" }
+  if (driver.kind === "external") return { executionAuthority: noExecutionAuthority, kind: "external", ...(driver.runner ? { runner: driver.runner } : {}) }
   return { executionAuthority: unknownExecutionAuthority, kind: "run" }
 }
 

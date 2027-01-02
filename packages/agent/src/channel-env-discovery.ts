@@ -883,7 +883,7 @@ function agentHandlers(options: { rootDir: string, serverDirs?: string[] }): Set
   return new Set([
     ...discoverAgentDefinitions({ mode: "vite-suffix", rootDir: options.rootDir }),
     ...discoverAgentDefinitions({ mode: "server-agents", scanDirs: options.serverDirs ?? [resolve(options.rootDir, "server")] }),
-  ].map(definition => definition.handler))
+  ].flatMap(definition => definition.runner ? [] : definition.handler))
 }
 
 /**

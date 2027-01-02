@@ -3,7 +3,7 @@ import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
 
-import { afterEach, expect, it } from "vitest"
+import { afterEach, expect, it, onTestFinished, vi } from "vitest"
 
 import viteHubNuxtModule from "../src/nuxt.ts"
 
@@ -210,4 +210,12 @@ it("leaves the serve-only Console out of the workflow registry of a Nuxt build",
   const registry = await readFile(join(rootDir, ".vitehub/workflow/registry-runtime.mjs"), "utf8")
   expect(registry).toContain("setAgentChannelDeliveryWorkflowStateResolver")
   expect(registry).not.toContain("vite-hub/console/server")
+})
+
+it("fails a build for a runner, because Nuxt always builds the app", async () => {
+  vi.stubEnv("VITEHUB_RUNNER", "home")
+  onTestFinished(() => {
+    vi.unstubAllEnvs()
+  })
+  await expect(viteHubNuxtModule({ agent: true, host: "node" }, undefined)).rejects.toMatchObject({ code: "VITE_HUB_RUNNER_NUXT" })
 })

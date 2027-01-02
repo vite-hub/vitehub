@@ -289,6 +289,8 @@ MemoryMax=2G
 Set `TimeoutStopSec` in a drop-in when you set `VITEHUB_SHUTDOWN_DRAIN_MS` in
 `.env`, because the build cannot read that file.
 
+A runner build (`VITEHUB_RUNNER=<name>`) writes `.output/<name>-<runner>.service` with `HOST=127.0.0.1` by default, for any app host. See [Run an Agent on your own machine](/docs/hosts/runners).
+
 ## Run the server with Docker
 
 A production build on the `node` host also writes `.output/Dockerfile`. It is a

@@ -167,6 +167,8 @@ In production, the route answers `404` until the server has a token: `VITEHUB_OT
 
 A body can be 4 MiB and a gzip body can expand to 16 MiB; `maxBytes` and `maxSpans` lower them. `content` keeps content categories, as above. Protobuf gets `415` with the fix to set the JSON protocol.
 
+When `publicUrl` is also set in `vitehub()`, a runner build sends its Agent runs to this route automatically using `VITEHUB_OTLP_INGEST_TOKEN`. See [Run an Agent on your own machine](/docs/hosts/runners#see-its-runs-in-the-console).
+
 ### Send traces from Claude Code and the AI SDK
 
 Any tool that reads the standard `OTEL_EXPORTER_OTLP_*` variables can send traces. Claude Code needs span tracing turned on:

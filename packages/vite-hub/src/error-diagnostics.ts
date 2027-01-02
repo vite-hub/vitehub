@@ -221,6 +221,18 @@ export const viteHubErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       why: ({ value }: { value: string }) => `\`publicUrl\` must be an http or https origin without a path, but it is ${value}.`,
       fix: "Set `vitehub({ publicUrl })` to an origin such as `https://shop.example.com`, with no path, query, or user name.",
     },
+    VITE_HUB_RUNNER_EMPTY: {
+      why: ({ runner }: { runner: string }) => `[vitehub] VITEHUB_RUNNER=${runner}, but no Agent and no Schedule of this project has \`runner: ${JSON.stringify(runner)}\`.`,
+      fix: "Set `VITEHUB_RUNNER` to the `runner` of an Agent or a Schedule, or remove the variable to build the app.",
+    },
+    VITE_HUB_RUNNER_FEATURE_OFF: {
+      why: ({ feature, importer, runner }: { feature: string, importer: string, runner: string }) => `[vitehub] ${importer} uses ${feature} of the app, but the build for the runner ${JSON.stringify(runner)} has no ${feature}.`,
+      fix: "Read and write the data of the app through its API or its MCP server, or move the code to an Agent or a Schedule without `runner`.",
+    },
+    VITE_HUB_RUNNER_NUXT: {
+      why: ({ runner }: { runner: string }) => `[vitehub] VITEHUB_RUNNER=${runner} builds only Agents and Schedules, and a Nuxt build always includes the app.`,
+      fix: "Add a `vite.config.ts` that has only `vitehub()`, with the ViteHub options of the app, and run `vite build` for the runner.",
+    },
     VITE_HUB_R0120: withFix("Remove `dataDir` from `vitehub()`, or set `host: \"node\"`. Other hosts keep data in remote stores."),
     VITE_HUB_R0121: withFix("Set `dataDir` in `vitehub()` to a directory path, such as `dataDir: \"/var/lib/shop\"`, or remove it."),
     VITE_HUB_R0124: withFix("Remove `database: false` from `vitehub()`, or set `connections: false`."),

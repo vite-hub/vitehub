@@ -885,6 +885,22 @@ describe("Agent invocation console", () => {
     })
   })
 
+  it("names the runner of an Agent and has no chat for it", async () => {
+    const invocations = defineAgentInvocations({ store: createMemoryAgentInvocationStore() })
+    installConsoleInvocations("/project", invocations)
+    installConsoleAgentDefinitions([
+      { definition: defineAgent({ driver: "external", runner: "home" }), fallbackName: "learner" },
+      { definition: defineAgent({ driver: { run: () => "ok" } }), fallbackName: "support" },
+    ], { invoke: true, projectRoot: "/project" })
+
+    await expect(listConsoleAgents()).resolves.toEqual({
+      agents: ["learner", "support"],
+      invocation: { support: { profiles: [] } },
+      invocationAgents: [],
+      runners: { learner: "home" },
+    })
+  })
+
   it("serves Agent names without paging through invocation summaries", async () => {
     const store = createMemoryAgentInvocationStore()
     await store.create({
