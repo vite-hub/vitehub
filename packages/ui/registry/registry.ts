@@ -74,7 +74,7 @@ export const ports: readonly Port[] = ["react", "svelte"];
 const vueOnly = /(?:^|[/@-])vue(?:$|[/-])|\.vue$|^@vite-hub\/ui\/headless$/;
 const sharedTypes = new Set(["registry:base", "registry:theme", "registry:file"]);
 
-const companionFiles: Record<string, string[]> = {
+const companionFiles = new Map<string, string[]>(Object.entries({
   "filter-search": ["src/headless/choices-input.ts", "src/internal/choices-input-core.ts", "src/error-diagnostics.ts"],
   "drop-field": ["src/motion/create-drop-field.ts"],
   "hold-to-delete": ["src/motion/hold-to-delete.ts"],
@@ -100,11 +100,13 @@ const companionFiles: Record<string, string[]> = {
   "tool-list": ["../internal/src/payload-text.ts"],
   "trace-run": ["../internal/src/payload-text.ts"],
   "tags-input": ["../kit/src/primitives/tags-input.ts"],
-};
+}));
+
+const portCompanionFiles = new Map([["code-block", ["src/internal/highlight-core.ts"]]]);
 
 const installedImports: Record<string, string> = {
   "src/internal/announce.ts": "../core/announce.ts",
-  ...Object.fromEntries((companionFiles.motion ?? []).map((file) => [file, `../motion/${posix.basename(file)}`])),
+  ...Object.fromEntries((companionFiles.get("motion") ?? []).map((file) => [file, `../motion/${posix.basename(file)}`])),
 };
 
 const comarkUIPeers = ["comark", "markshape"];
@@ -163,7 +165,7 @@ export function dependenciesOf(item: string, contents: string[], versions: Recor
     }
     else if (name === selfName) packages.add(selfRange);
     else {
-      const range = name === "comark-ui" ? versions["comark-ui"] : name.startsWith("@comark/") ? versions.comark : undefined;
+      const range = name === "comark-ui" ? versions["comark-ui"] : name.startsWith("@comark/") ? versions.comark : name === "shiki" || name.startsWith("@shikijs/") ? versions.shiki : undefined;
       packages.add(range ? `${name}@${range}` : name);
       if (name === "comark-ui") for (const peer of comarkUIPeers) packages.add(`${peer}@${versions[peer]}`);
     }
@@ -223,7 +225,7 @@ export function registryItems({ list, read }: RegistrySource, framework: Framewo
     const directory = `registry/${item.name}/`;
     const ported = port ? list(`${directory}${port}/`).sort().map((name) => `${directory}${port}/${name}`) : [];
     if (port && !ported.length && !sharedTypes.has(item.type)) continue;
-    const companions = companionFiles[item.name] ?? [];
+    const companions = [...(companionFiles.get(item.name) ?? []), ...(port ? portCompanionFiles.get(item.name) ?? [] : [])];
     const rootFiles = item.files ? [] : [...list(directory).sort().map((name) => `${directory}${name}`), ...companions];
     const forVue = (source: string) => source.endsWith(".vue") || importsOf(read(source)).some((specifier) => vueOnly.test(specifier));
     const vueCompanions = companions.filter(forVue);

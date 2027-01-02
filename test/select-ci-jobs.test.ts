@@ -37,6 +37,7 @@ describe("CI job selection", () => {
     ["packages/ui/registry/button/svelte/Button.svelte", ["registry=compare", "ui-frameworks"]],
     ["packages/ui/frameworks/parity.mjs", ["ui-frameworks"]],
     ["packages/ui/src/internal/message-scroller-core.ts", ["registry=compare", "ui-frameworks"]],
+    ["packages/ui/src/internal/highlight-core.ts", ["registry=compare", "ui-frameworks"]],
     ["packages/ui/src/headless/message-scroller.ts", ["registry=compare", "ui-frameworks"]],
     ["packages/comments/src/client-files.ts", ["ui-frameworks"]],
     ["packages/kit/src/styles/tokens.css", ["console-pixels", "registry=compare", "ui-frameworks", "ui-sdk"]],

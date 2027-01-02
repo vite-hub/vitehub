@@ -484,6 +484,7 @@ The builder reads `registry/registry.json`. An item without `files` publishes ev
 - A relative import of a file in `src/` needs an entry in `companionFiles` in `registry/registry.ts`, which ships that file with the item. The `motion` item ships the motion engine this way, and every other item uses that copy. So `motion`, `copy-button`, and the other items built on it install without `@vite-hub/ui`. Import an engine file from `src/motion/` in those items, not `@vite-hub/ui/motion`.
 - `registry.json` carries no file content. Each `<item>.json` does.
 - `comark`, `@comark/*` and `markshape` use the peer ranges of the installed `comark-ui`, because npm stops with `ERESOLVE` when it picks a newer release.
+- In the React and Svelte ports, `code-block` ships `src/internal/highlight-core.ts` through `portCompanionFiles` in `registry/registry.ts`, so it does not import `@vite-hub/ui`. Its `shiki` and `@shikijs/core` ranges come from `package.json`.
 
 | Item | Type | What `shadcn-vue add` writes |
 | --- | --- | --- |

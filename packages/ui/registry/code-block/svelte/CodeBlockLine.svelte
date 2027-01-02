@@ -1,5 +1,5 @@
 <script lang="ts">
-  import type { HighlightedLine } from "@vite-hub/ui/highlight/core";
+  import type { HighlightedLine } from "../../../src/internal/highlight-core.ts";
   import type { HTMLAttributes } from "svelte/elements";
   import type { SvelteProps } from "../../core/svelte/props.ts";
   import type { CodeBlockLineProps, CodeBlockLineSlots } from "../types.ts";
