@@ -43,8 +43,9 @@ type WriteDatabase =
 
 /**
  * Statements of your app that save in the same write as a comment change. `changed` is true in the Database only when
- * this call changes the comment, so filter your statements with it: a retry or a second request then saves nothing
- * twice. Build them on `database` and return them without `await`, so that they join the change.
+ * this call changes the comment, so filter your statements with it. A retry can change the comment again after another edit or status change.
+ * Use a unique request key in your table to prevent duplicate rows in that case.
+ * Build the statements on `database` and return them without `await`.
  */
 export type CommentWrites = (changed: SQL, database: WriteDatabase) => PromiseLike<unknown>[]
 
