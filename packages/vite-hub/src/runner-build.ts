@@ -8,37 +8,45 @@
  *
  * `runnerPlugins()` removes the plugins that `vitehub()` always adds for the app, fails a build that has no Definition for
  * the runner or that uses data of the app, and sends the runs to the app when the app has `observability.otlp.ingest` and
- * a `publicUrl`.
+ * a `publicUrl`. Just before Nitro builds, it removes everything that Nitro found in the app, from `nitro()`,
+ * `nitro.config.ts`, or the server folders. Only the modules of Nitro and ViteHub stay.
  */
-import { resolve } from "node:path"
-import { fileURLToPath } from "node:url"
+import { readFileSync } from "node:fs"
+import { findPackageJSON } from "node:module"
+import { dirname, isAbsolute, resolve } from "node:path"
+import { fileURLToPath, pathToFileURL } from "node:url"
 
+import { viteHubPageToolsBase } from "@vite-hub/internal/build/page-tools"
 import { resolveViteHubProjectRoot, VITEHUB_PROJECT_ROOT, VITEHUB_SERVER_DIRS } from "@vite-hub/internal/build/vite"
+import { hostFromNitroPreset } from "@vite-hub/internal/deployment"
 import { featureConfigKeys } from "@vite-hub/internal/features"
+import { isViteHubPackageName } from "@vite-hub/internal/workspace-inventory"
 
 import { viteHubErrorDiagnostics } from "./error-diagnostics.ts"
 import { generatedNitroPlugin } from "./generated-nitro-plugin.ts"
 import { resolveDefinitionFeatures } from "./internal/definition-features.ts"
-import { frameworkProviderImportAliases, isGeneratedImporter, optInImports } from "./internal/framework-dependencies.ts"
+import { frameworkProviderImportAliases, isGeneratedImporter } from "./internal/framework-dependencies.ts"
 import { ownerModules } from "./internal/owner-modules.ts"
 import { defaultOtlpIngestPath } from "./otlp-ingest-vite.ts"
 import { normalizePublicUrl } from "./public-url.ts"
 
 import type { ViteHubOptions } from "./plugins.ts"
+import type { Nitro } from "nitro/types"
 import type { Plugin, PluginOption } from "vite"
 
 const appPlugins = new Set([
   ...["cms", "comments", "content", "flags", "forms", "payments", "quotas", "search", "sync", "webhooks"].map(owner => `@vite-hub/${owner}/vite`),
   "@vite-hub/content",
+  "vite-hub/comments-off",
   "vite-hub/env-start-check",
+  "vite-hub/optional-owner-entries",
   "vite-hub/skills",
+  "vite-hub/task",
 ])
 
-const databaseImports = ["vite-hub/database", "@vite-hub/database"]
-const appDataImports = new Map<string, "Blob" | "Database" | "KV">([
-  ...[...optInImports].map(([id, { name }]) => [id, name] as const),
-  ...databaseImports.flatMap(id => [id, frameworkProviderImportAliases[id] ?? id]).map(id => [id, "Database"] as const),
-])
+const appDataImports = new Map(([["blob", "Blob"], ["database", "Database"], ["kv", "KV"]] as const).flatMap(([owner, feature]) =>
+  [`vite-hub/${owner}`, `@vite-hub/${owner}`].flatMap(id => [id, frameworkProviderImportAliases[id] ?? id]).map(id => [id, feature] as const),
+))
 
 /** The options of the app, reduced to what the Agents and Schedules of a runner need. */
 export function runnerOptions(options: ViteHubOptions, project: { projectRoot: string, viteRoot: string }): ViteHubOptions {
@@ -79,20 +87,7 @@ function runnerBuildPlugin(runner: string): Plugin {
       order: "pre",
       handler(config) {
         config.publicDir = false
-        config.nitro = {
-          ...config.nitro,
-          handlers: [],
-          plugins: [],
-          prerender: undefined,
-          preset: undefined,
-          renderer: false,
-          routes: {},
-          scanDirs: [],
-          scheduledTasks: {},
-          serverDir: false,
-          serverEntry: false,
-          tasks: {},
-        }
+        config.nitro = { ...config.nitro, preset: undefined }
       },
     },
     configEnvironment(name, config) {
@@ -101,7 +96,7 @@ function runnerBuildPlugin(runner: string): Plugin {
     nitro: {
       name: "vite-hub/runner-build",
       setup(nitro) {
-        nitro.options.publicAssets = []
+        nitro.hooks.hook("build:before", () => removeAppServer(nitro))
       },
     },
     configResolved(config) {
@@ -111,26 +106,53 @@ function runnerBuildPlugin(runner: string): Plugin {
       const serverDirs = shared[VITEHUB_SERVER_DIRS]
       const found = ownerModules.agentVite?.discoverAgentDefinitionEntries(rootDir, serverDirs).length
         || ownerModules.scheduleVite?.discoverScheduleDefinitions({ rootDir, serverDirs }).length
-        || ownerModules.scheduleVite?.discoverStartableScheduleDefinitions({ rootDir, serverDirs }).length
       if (!found) throw viteHubErrorDiagnostics.VITE_HUB_RUNNER_EMPTY({ runner })
     },
     resolveId(source, importer) {
       const feature = appDataImports.get(source)
-      if (!feature || !importer || isGeneratedImporter(importer)) return
+      if (!feature || !importer || !isAbsolute(importer) || isFrameworkModule(importer)) return
       throw viteHubErrorDiagnostics.VITE_HUB_RUNNER_FEATURE_OFF({ feature, importer, runner })
     },
   }
+}
+
+function removeAppServer(nitro: Nitro): void {
+  const { options } = nitro
+  if (!options.dev && hostFromNitroPreset(options.preset) !== "node") throw viteHubErrorDiagnostics.VITE_HUB_RUNNER_PRESET({ preset: options.preset })
+  const errorHandlers = [options.errorHandler ?? []].flat()
+  Object.assign(options, {
+    errorHandler: errorHandlers.filter(isFrameworkModule),
+    handlers: options.handlers.filter(({ handler }) => isFrameworkModule(handler)),
+    plugins: options.plugins.filter(isFrameworkModule),
+    prerender: { ...options.prerender, crawlLinks: false, routes: [] },
+    publicAssets: [],
+    renderer: undefined,
+    routeRules: {},
+    routes: {},
+    scheduledTasks: {},
+    serverEntry: false,
+    tasks: {},
+  } satisfies Partial<typeof options>)
+  for (const name of Object.keys(options.services)) delete options.services[name]
+  nitro.scannedHandlers = []
+  nitro.routing.sync()
+}
+
+function isFrameworkModule(id: string): boolean {
+  if (isGeneratedImporter(id) || /^(?:@vite-hub|vite-hub)\//.test(id)) return true
+  const manifest = isAbsolute(id) ? findPackageJSON(pathToFileURL(`${dirname(id)}/`)) : undefined
+  const name = manifest && JSON.parse(readFileSync(manifest, "utf8")).name
+  return name === "nitro" || isViteHubPackageName(name)
 }
 
 function runnerExportPlugin({ observability, publicUrl }: ViteHubOptions): Plugin[] {
   const ingest = typeof observability === "object" && observability.otlp?.ingest
   if (!ingest || typeof publicUrl !== "string") return []
   const { content, path = defaultOtlpIngestPath } = ingest === true ? {} : ingest
-  const settings = { content, endpoint: normalizePublicUrl(publicUrl) + path }
-  return [generatedNitroPlugin("vite-hub/runner-export", "runner-export.mjs", () => [
+  return [generatedNitroPlugin("vite-hub/runner-export", "runner-export.mjs", ({ config }) => [
     `import { installRunnerExport } from ${JSON.stringify(fileURLToPath(import.meta.resolve("@vite-hub/agent/observability/host")))}`,
     "",
-    `export default () => installRunnerExport(${JSON.stringify(settings)})`,
+    `export default () => installRunnerExport(${JSON.stringify({ content, endpoint: normalizePublicUrl(publicUrl) + viteHubPageToolsBase(config).base + path })})`,
     "",
   ].join("\n"), { position: "start" })]
 }

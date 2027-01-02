@@ -1,4 +1,5 @@
 import { discoverChannelDefinitions, discoverInboundChannels } from "@vite-hub/channels/vite"
+import { resolveBuildRunner } from "@vite-hub/internal/deployment"
 
 import { agentDiagnostics } from "../agent-diagnostics.ts"
 
@@ -18,8 +19,9 @@ export function discoverAgentChannelModules(serverDirs: string[]): Array<{ handl
   return discoverChannelDefinitions({ mode: "server-channels", scanDirs: serverDirs }).map(({ handler, name }) => ({ handler, name }))
 }
 
-/** The Channel modules of `discoverInboundChannels()`, each with the Agent that hosts it. */
+/** The Channel modules of `discoverInboundChannels()`, each with the Agent that hosts it. The app keeps them, so a runner has none. */
 export function discoverStandaloneChannels(rootDir: string, serverDirs?: string[]): StandaloneChannel[] {
+  if (resolveBuildRunner()) return []
   return discoverInboundChannels(rootDir, serverDirs).map(channel => ({ ...channel, agent: `channel-${channel.name}` }))
 }
 

@@ -164,7 +164,7 @@ function renderConsoleAppModule(
   const sections = consoleAppModuleSections({ access, catalog, sections: configuredSections, site })
   const documentEditors = describeConsoleDocumentEditors(sections, catalog.documents ?? {})
   const runtimeCapabilities = renderConsoleRuntimeCapabilities(runtimeCapabilityImports)
-  const agentSkills = agents.map(agent => requireOptionalOwner(ownerModules.agentVite, "agent").readColocatedAgentSkills(agent.handler))
+  const agentSkills = agents.map(agent => agent.runner ? undefined : requireOptionalOwner(ownerModules.agentVite, "agent").readColocatedAgentSkills(agent.handler))
   const agentsEnabled = sections.includes("agents")
   const blobEnabled = sections.includes("blob")
   const databaseEnabled = sections.includes("databases")

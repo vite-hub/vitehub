@@ -5,10 +5,12 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { normalizeCapabilities } from "../src/capability-runtime.ts"
 import { otlp } from "../src/capabilities/otlp.ts"
-import { discoverAgentDefinitions, runnerAgentOptions } from "../src/discovery.ts"
+import { agentsMayDeclareWebhookPaths, discoverAgentDefinitions, runnerAgentOptions } from "../src/discovery.ts"
 import { defineAgent, runAgent } from "../src/index.ts"
 import { setHostRunnerExport } from "../src/internal/observability-host.ts"
 import { installRunnerExport } from "../src/observability/host.ts"
+import { discoverAgentDefinitionEntries } from "../src/vite.ts"
+import { discoverStandaloneChannels } from "../src/vite/standalone-channels.ts"
 import { createAgentInspectionMetadata } from "../src/workspace-agent.ts"
 import { tempDir } from "./support/temp-dir-g.ts"
 
@@ -26,7 +28,7 @@ async function project(files: Record<string, string>) {
     await mkdir(dirname(join(root, path)), { recursive: true })
     await writeFile(join(root, path), source)
   }
-  return () => discoverAgentDefinitions({ mode: "server-agents", scanDirs: [join(root, "server")] })
+  return Object.assign(() => discoverAgentDefinitions({ mode: "server-agents", scanDirs: [join(root, "server")] }), { root })
 }
 
 afterEach(() => {
@@ -50,6 +52,25 @@ describe("Agent discovery with a runner", () => {
     expect(discover()[0]).not.toHaveProperty("runner")
   })
 
+  it("does not read what the Driver and the Channels of a runner Agent need", async () => {
+    const webhook = learner.replace("driver:", "channels: { inbox: { adapter: { webhookPath: '/inbox' } } }, driver:")
+    const discover = await project({ "server/agents/learner.ts": webhook })
+    expect(agentsMayDeclareWebhookPaths(discover())).toBe(false)
+    expect(discoverAgentDefinitionEntries(discover.root)).toEqual([expect.objectContaining({ name: "learner", runner: "home" })])
+    vi.stubEnv("VITEHUB_RUNNER", "home")
+    expect(agentsMayDeclareWebhookPaths(discover())).toBe(true)
+  })
+
+  it("leaves the Channels of the app out of a runner", async () => {
+    const { root } = await project({ ...files, "server/channels/support.ts": `import { defineChannel } from "vite-hub/channels"
+import { webhook } from "vite-hub/channels/adapters"
+export default defineChannel({ adapter: webhook({ path: "/support", secret: false }) })
+` })
+    expect(discoverStandaloneChannels(root)).toHaveLength(1)
+    vi.stubEnv("VITEHUB_RUNNER", "home")
+    expect(discoverStandaloneChannels(root)).toEqual([])
+  })
+
   it.each(["process.env.RUNNER", "\"Home Server\"", "\"\""])("rejects runner: %s", async (runner) => {
     const discover = await project({ "server/agents/learner.ts": learner.replace("\"home\"", runner) })
     expect(discover).toThrow(expect.objectContaining({ code: "AGENT_RUNNER_INVALID" }))
@@ -57,7 +78,8 @@ describe("Agent discovery with a runner", () => {
 })
 
 it("fails runAgent() in the app with the name of the runner", async () => {
-  const agent = defineAgent({ driver: "external", name: "learner", runner: "home" })
+  const standIn = { driver: "external", name: "learner", runner: "home" } as const
+  const agent = defineAgent(standIn)
   expect(createAgentInspectionMetadata(agent).config?.driver).toMatchObject({ kind: "external", runner: "home" })
   const [error] = await runAgent(agent, { prompt: "Learn." })
   expect(error).toMatchObject({ code: "AGENT_RUN_FAILED", cause: { code: "AGENT_RUNNER_RUN", message: expect.stringContaining("\"home\"") } })

@@ -91,7 +91,8 @@ function readScheduleDiscoveryMetadata(file: string, contribution?: string): Pic
     manual = value === true
   }
   const placement = runner ? { runner } : {}
-  if (!cronProperty) return { ...placement, manual: false, startable: true }
+  if (runner && !cronProperty) throw scheduleErrorDiagnostics.SCHEDULE_RUNNER_NEEDS_CRON({ file })
+  if (!cronProperty) return { manual: false, startable: true }
   if (cron !== undefined) assertScheduleCronFields(cron, cronLocation(file, source, cronProperty.node.start))
   return { ...placement, manual: manual ?? true }
 }

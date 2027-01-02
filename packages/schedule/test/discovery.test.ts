@@ -162,10 +162,11 @@ describe("Schedule discovery with a runner", () => {
     const schedule = (options: string) => `import { defineSchedule } from "vite-hub/schedule"\nexport default defineSchedule({ ${options}run: () => {} })\n`
     await writeFile(join(rootDir, "server", "schedules", "cleanup.ts"), schedule('cron: "0 0 * * *", '))
     await writeFile(join(rootDir, "server", "schedules", "learn.ts"), schedule(`cron: "* * * * *", runner: ${runner}, `))
-    await writeFile(join(rootDir, "server", "schedules", "remind.ts"), schedule(`runner: ${runner}, `))
+    await writeFile(join(rootDir, "server", "schedules", "remind.ts"), schedule(""))
     return {
       cron: () => discoverScheduleDefinitions({ rootDir }).map(definition => definition.name),
       startable: () => discoverStartableScheduleDefinitions({ rootDir }).map(definition => definition.name),
+      withoutCron: () => writeFile(join(rootDir, "server", "schedules", "remind.ts"), schedule(`runner: ${runner}, `)),
     }
   }
 
@@ -174,10 +175,10 @@ describe("Schedule discovery with a runner", () => {
   it("gives each Schedule to one build", async () => {
     const { cron, startable } = await project('"home"')
     expect(cron()).toEqual(["cleanup"])
-    expect(startable()).toEqual([])
+    expect(startable()).toEqual(["remind"])
     vi.stubEnv("VITEHUB_RUNNER", "home")
     expect(cron()).toEqual(["learn"])
-    expect(startable()).toEqual(["remind"])
+    expect(startable()).toEqual([])
     vi.stubEnv("VITEHUB_RUNNER", "office")
     expect(cron()).toEqual([])
   })
@@ -185,5 +186,11 @@ describe("Schedule discovery with a runner", () => {
   it("rejects a runner that the build cannot read", async () => {
     const { cron } = await project("process.env.RUNNER")
     expect(cron).toThrow(expect.objectContaining({ code: "SCHEDULE_RUNNER_INVALID" }))
+  })
+
+  it("rejects a runner Schedule that nothing can start", async () => {
+    const { startable, withoutCron } = await project('"home"')
+    await withoutCron()
+    expect(startable).toThrow(expect.objectContaining({ code: "SCHEDULE_RUNNER_NEEDS_CRON" }))
   })
 })

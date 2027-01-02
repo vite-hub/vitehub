@@ -218,7 +218,7 @@ export async function discoverProcessHostAgentNames(definitions: readonly Discov
     return fromExport(file, "default")
   }
   const names: string[] = []
-  for (const definition of definitions) if (await usesPreset(definition.handler)) names.push(definition.name)
+  for (const definition of definitions) if (!definition.runner && await usesPreset(definition.handler)) names.push(definition.name)
   return names.sort()
 }
 
@@ -651,7 +651,7 @@ function agentFileMayDeclareWebhookPaths(source: string, file: string): boolean 
  * `declared-webhook-route` middleware is only omitted when every Agent is provably free of custom webhook paths.
  */
 export function agentsMayDeclareWebhookPaths(definitions: readonly DiscoveredAgentDefinition[]): boolean {
-  return definitions.some(definition => agentFileMayDeclareWebhookPaths(readSourceText(definition.handler), definition.handler))
+  return definitions.some(definition => !definition.runner && agentFileMayDeclareWebhookPaths(readSourceText(definition.handler), definition.handler))
 }
 
 function resolveProperty(options: ObjectExpression, name: string, scope: Scope): Expression | undefined {

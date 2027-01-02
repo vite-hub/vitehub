@@ -8,6 +8,9 @@ import { vitehub } from "vite-hub"
 import { runnerOptions } from "../src/runner-build.ts"
 import { tempDir } from "./support/slice-b/temp-dir.ts"
 
+import type { NitroPluginConfig } from "nitro/vite"
+import type { ViteHubOptions } from "../src/plugins.ts"
+
 const files = {
   "index.html": "<script type=\"module\" src=\"/src/main.ts\"></script>\n",
   "package.json": JSON.stringify({ name: "shop", private: true, type: "module" }),
@@ -40,9 +43,9 @@ async function project(changes: Record<string, string> = {}) {
 
 const appOptions = { agent: true, console: true, database: true, host: "node", name: "shop", observability: { otlp: { ingest: true } }, publicUrl: "https://shop.example.com", schedule: true } as const
 
-async function build(root: string) {
+async function build(root: string, { base, nitroOptions, options }: { base?: string, nitroOptions?: NitroPluginConfig, options?: ViteHubOptions } = {}) {
   const { nitro } = await import("nitro/vite")
-  const builder = await createBuilder({ configFile: false, logLevel: "silent", plugins: [vitehub(appOptions), nitro()], root })
+  const builder = await createBuilder({ base, configFile: false, logLevel: "silent", plugins: [vitehub({ ...appOptions, ...options }), nitro(nitroOptions)], root })
   await builder.buildApp()
   const output = join(root, ".output")
   const entries = await readdir(output, { recursive: true, withFileTypes: true })
@@ -64,6 +67,41 @@ describe("a build for a runner", () => {
     await expect(readFile(join(output, "shop-home.service"), "utf8")).resolves.toContain("HOST=127.0.0.1")
   }, 180_000)
 
+  it("leaves out what the app gives to Nitro", async () => {
+    const database = "import { db } from \"vite-hub/database\"\n"
+    const handler = (marker: string) => `import { defineHandler } from "nitro"\n${database}export default defineHandler(() => ["${marker}", typeof db])\n`
+    const root = await project({
+      "nitro.config.ts": `import { defineConfig } from "nitro"
+export default defineConfig({
+  errorHandler: "./server/app-error.ts",
+  handlers: [{ handler: "./server/configured.ts", route: "/configured" }],
+  plugins: ["./server/app-plugin.ts"],
+  routeRules: { "/old": { redirect: "/route-rule-leak" } },
+})
+`,
+      "server/api/orders.ts": handler("scanned-route-leak"),
+      "server/app-error.ts": "export default () => new Response(\"app-error-leak\")\n",
+      "server/app-plugin.ts": `${database}export default () => console.log("configured-plugin-leak", typeof db)\n`,
+      "server/channels/support.ts": `${database}import { defineChannel } from "vite-hub/channels"\nimport { webhook } from "vite-hub/channels/adapters"\nexport default defineChannel({ adapter: webhook({ path: "/channel-leak", secret: false }), messages: async () => console.log(typeof db) })\n`,
+      "server/comments.ts": "export default { marker: \"comments-leak\" }\n",
+      "server/configured.ts": handler("configured-route-leak"),
+      "server/plugins/scanned.ts": `${database}export default () => console.log("scanned-plugin-leak", typeof db)\n`,
+      "server/tasks/clean.ts": `import { defineTask } from "nitro/task"\n${database}export default defineTask({ run: () => ({ result: ["task-leak", typeof db] }) })\n`,
+      "src/entry-server.ts": `${database}export default { fetch: () => new Response("entry-server-leak" + typeof db) }\n`,
+    })
+    vi.stubEnv("VITEHUB_RUNNER", "home")
+    const { code, paths } = await build(root, { base: "/shop/", nitroOptions: { serverDir: "./server" }, options: { host: "cloudflare" } })
+    for (const marker of ["learner-module-marker", "https://shop.example.com/shop/_vitehub/otlp"]) expect(code).toContain(marker)
+    expect([...code.matchAll(/[a-z-]+-leak/g)].map(([leak]) => leak)).toEqual([])
+    expect(paths.filter(path => path.startsWith("public/"))).toEqual([])
+  }, 180_000)
+
+  it("fails when nitro() sets a preset that is not Node.js", async () => {
+    const root = await project()
+    vi.stubEnv("VITEHUB_RUNNER", "home")
+    await expect(build(root, { nitroOptions: { preset: "cloudflare_module" } })).rejects.toThrow("A runner is a Node.js server")
+  }, 180_000)
+
   it("leaves the module of the Agent and the Schedule out of the app", async () => {
     const { code, paths } = await build(await project())
     for (const marker of ["support-module-marker", "app-entry-marker"]) expect(code).toContain(marker)
@@ -78,8 +116,8 @@ describe("a build for a runner", () => {
     await expect(resolveConfig({ configFile: false, logLevel: "silent", plugins: [vitehub(appOptions)], root }, "build")).rejects.toMatchObject({ code: "VITE_HUB_RUNNER_EMPTY" })
   })
 
-  it.each([["Database", "db", "database"], ["KV", "kv", "kv"]])("fails when the Agent uses %s of the app", async (feature, name, subpath) => {
-    const root = await project({ "server/agents/learner.ts": `import { ${name} } from "vite-hub/${subpath}"\n${files["server/agents/learner.ts"]}export const data = ${name}\n` })
+  it.each([["Database", "db", "vite-hub/database"], ["KV", "kv", "vite-hub/kv"], ["KV", "kv", "@vite-hub/kv"]])("fails when the Agent uses %s of the app", async (feature, name, id) => {
+    const root = await project({ "server/agents/learner.ts": `import { ${name} } from "${id}"\n${files["server/agents/learner.ts"]}export const data = ${name}\n` })
     vi.stubEnv("VITEHUB_RUNNER", "home")
     await expect(build(root)).rejects.toThrow(`uses ${feature} of the app`)
   }, 180_000)

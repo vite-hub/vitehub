@@ -851,6 +851,7 @@ function warnOpenChannelAuthority(config: ViteHubHintsConfig, serverDirs = [join
   const definitions = discoverProjectAgentDefinitions(config.root, serverDirs)
   const channels = new Map(discoverAgentChannelModules(serverDirs).map(({ name, handler }) => [name, handler]))
   for (const definition of definitions) {
+    if (definition.runner) continue
     const capabilities = discoverOpenChannelAuthority(readSourceText(definition.handler), definition.handler, channels)
     if (capabilities.length) reportViteHubHint(config, agentDiagnostics.AGENT_CHANNELS_REFUSE_ALL_AUTHORS({
       agent: definition.name,
@@ -1345,6 +1346,7 @@ function inlineAgentChannelNames(definitions: ReadonlyArray<{ handler: string }>
 
 function listedAgentChannelNames(definitions: DiscoveredAgentDefinition[]): Set<string> {
   return new Set(definitions.flatMap((definition) => {
+    if (definition.runner) return []
     const code = readSourceText(definition.handler)
     return listedChannelNames(scanModuleText(code, definition.handler).program, code, definition.handler)
   }))
@@ -3797,6 +3799,7 @@ export function hubAgent(options?: AgentOptions): AgentVitePlugin {
           : []
         const parse = await parseTypeScript()
         const definitionSources = await Promise.all(definitions.map(async (definition) => {
+          if (definition.runner) return { definition, instructions: undefined, paths: [definition.handler] }
           const instructionDependencies = new Set<string>()
           const instructions = await readColocatedAgentInstructions(definition.handler, { dependencies: instructionDependencies })
           const skillsRoot = resolveColocatedAgentSkillsRoot(definition.handler)
@@ -3924,7 +3927,7 @@ export function hubAgent(options?: AgentOptions): AgentVitePlugin {
 export function discoverAgentDefinitionEntries(
   root: string,
   serverDirs?: string[],
-): Array<{ handler: string, name: string }> {
+): Array<{ handler: string, name: string, runner?: string }> {
   const resolvedServerDirs = serverDirs ?? [join(root, "server")]
   const entries = [
     ...discoverAgentDefinitions({ mode: "vite-suffix", rootDir: root }),
@@ -3938,6 +3941,7 @@ export function discoverAgentDefinitionEntries(
   return [...new Map(entries.map(definition => [definition.handler, {
     handler: definition.handler,
     name: definition.name,
+    ...(definition.runner ? { runner: definition.runner } : {}),
   }])).values()].sort((left, right) => left.name.localeCompare(right.name) || left.handler.localeCompare(right.handler))
 }
 

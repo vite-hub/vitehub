@@ -41,7 +41,7 @@ export interface ScheduleDefinitionInput<TPayload = unknown, TResult = unknown, 
   run: ScheduleRunFunction<TPayload, TResult>
   /**
    * The name of the machine that runs this Schedule, such as `"home"`. Write it as a string literal. The app build
-   * leaves the Schedule out, and `VITEHUB_RUNNER=home vite build` includes it.
+   * leaves the Schedule out, and `VITEHUB_RUNNER=home vite build` includes it. The Schedule must have `cron`.
    */
   runner?: string
   /**

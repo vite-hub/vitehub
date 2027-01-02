@@ -888,8 +888,9 @@ describe("Agent invocation console", () => {
   it("names the runner of an Agent and has no chat for it", async () => {
     const invocations = defineAgentInvocations({ store: createMemoryAgentInvocationStore() })
     installConsoleInvocations("/project", invocations)
+    const standIn = { driver: "external", runner: "home" } as const
     installConsoleAgentDefinitions([
-      { definition: defineAgent({ driver: "external", runner: "home" }), fallbackName: "learner" },
+      { definition: defineAgent(standIn), fallbackName: "learner" },
       { definition: defineAgent({ driver: { run: () => "ok" } }), fallbackName: "support" },
     ], { invoke: true, projectRoot: "/project" })
 
