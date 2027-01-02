@@ -4,6 +4,7 @@ import { boxedPrimitive } from "./internal/boxed-primitive.ts"
 import { isBuiltinObject } from "./internal/capability-data-snapshot.ts"
 import { isAggregateErrorValue, isInstance } from "./internal/intrinsic-values.ts"
 import { isUnbrandedValue } from "./internal/runtime-type.ts"
+import { OTLP_MAX_SPANS } from "./otlp/parse.ts"
 import type { OpenTelemetryLogRecordView, OpenTelemetrySpanView } from "@vite-hub/runtime"
 
 import type { AgentRuntimeConfig, AgentTelemetry, AgentTelemetryExportContext, MaybePromise } from "./types.ts"
@@ -459,6 +460,9 @@ export function otlpHttpJson<TRuntimeConfig extends AgentRuntimeConfig = AgentRu
       }), "rejectedLogRecords")
       return
     }
-    await postOtlp(otlpSignalEndpoint(options.endpoint, "traces"), headers, JSON.stringify(await otlpTracesRequest(context.spans, resource)), "rejectedSpans")
+    for (let start = 0; start < context.spans.length; start += OTLP_MAX_SPANS) {
+      const spans = context.spans.slice(start, start + OTLP_MAX_SPANS)
+      await postOtlp(otlpSignalEndpoint(options.endpoint, "traces"), headers, JSON.stringify(await otlpTracesRequest(spans, resource)), "rejectedSpans")
+    }
   }
 }
