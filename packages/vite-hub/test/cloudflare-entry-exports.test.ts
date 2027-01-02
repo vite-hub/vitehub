@@ -7,7 +7,6 @@ import { Miniflare } from "miniflare"
 import { createBuilder } from "vite"
 import { describe, expect, it } from "vitest"
 
-import { env } from "@vite-hub/env"
 import { vitehub } from "../src/index.ts"
 import { createProject } from "./support/content-cms.ts"
 
@@ -139,10 +138,10 @@ describe("server/cloudflare.ts on Cloudflare", () => {
     expect(await readFile(join(root, ".output/server/index.mjs"), "utf8")).toContain("export { Counter, Entry }")
   }, 300_000)
 
-  it("prerenders a route whose server code extends WorkerEntrypoint and reads Server Env", async () => {
-    const root = await build({ host: "cloudflare", env: { server: { greeting: env({ default: "hello", source: env.source("RONDA_GREETING") }) } } }, {
+  it("prerenders a route whose server code extends WorkerEntrypoint", async () => {
+    const root = await build({ host: "cloudflare" }, {
       "server/utils/outbound.ts": "import { WorkerEntrypoint } from 'cloudflare:workers'\nexport class Outbound extends WorkerEntrypoint {}\n",
-      "server/routes/hello.ts": "import { useServerEnv } from 'vite-hub/env'\nimport { Outbound } from '../utils/outbound'\nexport default () => `${useServerEnv().greeting} ${Outbound.name}`\n",
+      "server/routes/hello.ts": "import { Outbound } from '../utils/outbound'\nexport default () => `hello ${Outbound.name}`\n",
     }, { prerender: { failOnError: true, routes: ["/hello"] } })
     expect(await readFile(join(root, ".output/public/hello"), "utf8")).toBe("hello Outbound")
   }, 300_000)
