@@ -13,17 +13,19 @@
  * - A ViteHub version that cannot restore a reference finds text data with a size above each limit. Its Driver then
  *   fails the turn, so after a rollback the person gets the error reply, not an answer that ignores the attachment.
  *   A Driver that skips unreadable attachments of earlier messages sends the note next to the reference to the model.
- * - `readHistoryAttachments` downloads the attachments of already answered messages and leaves out each one that fails,
- *   so an expired photo cannot fail a later turn in any Driver. The attachments of this turn stay lazy and required.
+ *   An already answered message gets no note, so that version does not ask for an old attachment.
+ * - Built-in Drivers skip and report a failed attachment of an already answered message. A custom Driver has no such
+ *   rule, so `optionalHistoryAttachments` makes that `fetchData()` give no data. It stays lazy, so unread history costs
+ *   no download.
  *
- * This module does not resolve the attachments of this turn for a model, store files, or read the durable queue.
+ * This module does not download attachments for a model, store files, or read the durable queue.
  */
 import type { Adapter, Attachment } from "chat"
 
 import { agentDiagnostics } from "../agent-diagnostics.ts"
 import { historyUserMessages } from "../internal/input-attachments.ts"
 import { isRuntimeRecord } from "../internal/runtime-type.ts"
-import { type AttachmentData, type AttachmentPart, isAttachmentData, isAttachmentPart, type Message, type MessagePart } from "../messages.ts"
+import { type AttachmentData, type AttachmentPart, isAttachmentData, isAttachmentPart, type Message, type MessagePart, resolveAttachmentData } from "../messages.ts"
 import type { AgentRunInput } from "../types.ts"
 
 type AttachmentReference = Pick<Attachment, "fetchMetadata" | "mimeType" | "name" | "size" | "type">
@@ -60,10 +62,10 @@ export function chatAttachmentFetchData(attachment: Attachment): AttachmentPart[
   return fetchData
 }
 
-function mapAttachments<CALL_OPTIONS>(input: AgentRunInput<CALL_OPTIONS>, map: (part: AttachmentPart) => MessagePart[]): AgentRunInput<CALL_OPTIONS> {
+function mapAttachments<CALL_OPTIONS>(input: AgentRunInput<CALL_OPTIONS>, map: (part: AttachmentPart, message: Message) => MessagePart[]): AgentRunInput<CALL_OPTIONS> {
   const mapMessage = (message: Message): Message => ({
     ...message,
-    parts: message.parts.flatMap(part => isAttachmentPart(part) ? map(part) : noteKey in part ? [] : [part]),
+    parts: message.parts.flatMap(part => isAttachmentPart(part) ? map(part, message) : noteKey in part ? [] : [part]),
   })
   return {
     ...input,
@@ -73,10 +75,11 @@ function mapAttachments<CALL_OPTIONS>(input: AgentRunInput<CALL_OPTIONS>, map: (
   }
 }
 
-export function referenceChatAttachments(input: AgentRunInput, adapter: RehydratingAdapter): AgentRunInput {
+export function referenceChatAttachments(input: AgentRunInput, adapter: RehydratingAdapter, messageId?: string): AgentRunInput {
   const rehydrate = adapter.rehydrateAttachment?.bind(adapter)
   if (!rehydrate) return input
-  return mapAttachments(input, (part) => {
+  const history = new Set(historyUserMessages(input.messages ?? [], messageId))
+  return mapAttachments(input, (part, message) => {
     const reference = part.fetchData && references.get(part.fetchData)
     if (!reference) return [part]
     try {
@@ -85,7 +88,8 @@ export function referenceChatAttachments(input: AgentRunInput, adapter: Rehydrat
       return [part]
     }
     const { data: _data, fetchData: _fetchData, fetchMetadata: _fetchMetadata, url: _url, ...rest } = part
-    return [{ ...rest, ...unrestoredAttachment, [referenceKey]: reference }, unrestoredNote]
+    const stored = { ...rest, ...unrestoredAttachment, [referenceKey]: reference }
+    return history.has(message) ? [stored] : [stored, unrestoredNote]
   })
 }
 
@@ -94,6 +98,15 @@ export function restoreChatAttachments<CALL_OPTIONS>(
   resolveAdapter: () => Promise<RehydratingAdapter | undefined>,
 ): AgentRunInput<CALL_OPTIONS> {
   let adapter: Promise<RehydratingAdapter | undefined> | undefined
+  const currentAdapter = async () => {
+    let resolved: RehydratingAdapter | undefined
+    try {
+      resolved = await (adapter ??= resolveAdapter())
+      return resolved
+    } finally {
+      if (!resolved) adapter = undefined
+    }
+  }
   return mapAttachments(input, (part) => {
     const { [referenceKey]: reference, data: _data, size: _size, ...rest }: AttachmentPart & { [referenceKey]?: unknown } = part
     if (!isRuntimeRecord(reference)) return [part]
@@ -101,32 +114,24 @@ export function restoreChatAttachments<CALL_OPTIONS>(
       ...rest,
       ...(typeof reference.size === "number" ? { size: reference.size } : {}),
       fetchData: checkedFetchData(async () => {
-        adapter ??= resolveAdapter().catch((error) => {
-          adapter = undefined
-          throw error
-        })
         // SAFETY: referenceChatAttachments wrote this record from the Attachment of the same Chat adapter.
-        return await (await adapter)?.rehydrateAttachment?.(reference as unknown as Attachment).fetchData?.()
+        return await (await currentAdapter())?.rehydrateAttachment?.(reference as unknown as Attachment).fetchData?.()
       }),
     }]
   })
 }
 
-export async function readHistoryAttachments<CALL_OPTIONS>(input: AgentRunInput<CALL_OPTIONS>, messageId?: string): Promise<AgentRunInput<CALL_OPTIONS>> {
+export function optionalHistoryAttachments<CALL_OPTIONS>(input: AgentRunInput<CALL_OPTIONS>, messageId?: string): AgentRunInput<CALL_OPTIONS> {
   if (!input.messages) return input
   const history = new Set(historyUserMessages(input.messages, messageId))
-  const read = async ({ fetchData, ...part }: AttachmentPart): Promise<MessagePart[]> => {
-    if (!fetchData) return [part]
-    try {
-      return [{ ...part, data: await fetchData() }]
-    } catch {
-      return []
-    }
+  const optional = (part: MessagePart): MessagePart => {
+    if (!isAttachmentPart(part) || !part.fetchData) return part
+    // SAFETY: resolveAttachmentData() reads an undefined result as an attachment without data.
+    const fetchData = async () => await resolveAttachmentData(part).catch(() => undefined) as AttachmentData
+    return { ...part, fetchData }
   }
   return {
     ...input,
-    messages: await Promise.all(input.messages.map(async message => history.has(message)
-      ? { ...message, parts: (await Promise.all(message.parts.map(part => isAttachmentPart(part) ? read(part) : [part]))).flat() }
-      : message)),
+    messages: input.messages.map(message => history.has(message) ? { ...message, parts: message.parts.map(optional) } : message),
   }
 }

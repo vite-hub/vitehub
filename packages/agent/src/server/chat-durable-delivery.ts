@@ -149,7 +149,7 @@ export async function runDurableChatDelivery(params: RunDurableChatDeliveryParam
   let workflowRunContext = runContext
   let workflowSettlementError: DurableSteerQueueMessage["settlementError"]
   let workflowSettlementStatus: DurableSteerQueueMessage["settlementStatus"]
-  if (steerKey) workflowInput = await portableAgentWorkflowInput(referenceChatAttachments(workflowInput, thread.adapter), run?.messageId)
+  if (steerKey) workflowInput = await portableAgentWorkflowInput(referenceChatAttachments(workflowInput, thread.adapter, run?.messageId), run?.messageId)
   const currentErrorDelivery: DurableSteerErrorDelivery = {
     capabilities: workflowCapabilities,
     input: workflowInput,

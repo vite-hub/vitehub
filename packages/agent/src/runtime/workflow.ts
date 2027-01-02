@@ -449,7 +449,7 @@ async function executeWorkflowTurn<TRuntimeConfig extends AgentRuntimeConfig, CA
     if (channelDelivery) await channelDelivery.event({ type: "invocation.started", runId }).catch(() => undefined)
     // SAFETY: the Workflow payload preserves the originating Agent call options while crossing the portable runtime boundary.
     let restoredWorkflowInput = workflowInput as AgentRunInput<CALL_OPTIONS>
-    if (channelOwnership?.restoreInput) restoredWorkflowInput = await channelOwnership.restoreInput(restoredWorkflowInput)
+    if (channelOwnership?.restoreInput) restoredWorkflowInput = channelOwnership.restoreInput(restoredWorkflowInput)
     if (payload.parsedMessageMeta !== undefined) {
       restoredWorkflowInput = restoreParsedAgentMessageMeta(agent, restoredWorkflowInput, runtimeContext.run, payload.parsedMessageMeta)
     }

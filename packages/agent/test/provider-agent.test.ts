@@ -4937,6 +4937,38 @@ cli_auth_credentials_store = "keyring"
     }))
   })
 
+  it("tells the model which message lost an unnamed image over the size limit", async () => {
+    const threadId = "thread-attachment-over-limit-unnamed"
+    const started = runtime(threadId, [{ type: "terminal", outcome: "completed" }])
+    const image = (bytes: number) => ({ fetchData: async () => new Uint8Array(bytes), mediaType: "image/jpeg", type: "image" })
+    await createProviderAgentAdapter({ execution: { attachments: { maxBytes: 3 } }, provider: "codex" }).generate(context(threadId, {
+      messages: [
+        { id: "telegram:456:71", metadata: { pendingChatAttachment: true }, parts: [image(4)], role: "user" },
+        { id: "telegram:456:72", metadata: { pendingChatAttachment: true }, parts: [image(4)], role: "user" },
+        { id: "current", parts: [{ text: "compare them", type: "text" }], role: "user" },
+      ],
+      runtime: { ...context(threadId).runtime, run: { messageId: "current", runId: `run-${threadId}`, threadId } },
+    }) as never)
+    expect(started.start).toHaveBeenCalledWith(expect.objectContaining({
+      text: expect.stringMatching(/"image\/jpeg" of message 71 was skipped[\s\S]*"image\/jpeg" of message 72 was skipped/),
+    }))
+  })
+
+  it("does not download an extra image of this turn when no bytes remain", async () => {
+    const threadId = "thread-attachment-no-bytes-remain"
+    const started = runtime(threadId, [{ type: "terminal", outcome: "completed" }])
+    const fetchData = vi.fn(async () => { throw new Error("photo unavailable") })
+    await createProviderAgentAdapter({ execution: { attachments: { maxBytes: 3 } }, provider: "codex" }).generate(context(threadId, {
+      messages: [
+        { id: "earlier", metadata: { pendingChatAttachment: true }, parts: [{ fetchData, mediaType: "image/png", name: "extra.png", type: "image" }], role: "user" },
+        { id: "current", parts: [{ data: new Uint8Array(3), mediaType: "image/png", type: "image" }], role: "user" },
+      ],
+      runtime: { ...context(threadId).runtime, run: { messageId: "current", runId: `run-${threadId}`, threadId } },
+    }) as never)
+    expect(fetchData).not.toHaveBeenCalled()
+    expect(started.start).toHaveBeenCalledWith(expect.objectContaining({ text: expect.stringContaining("extra.png") }))
+  })
+
   it("requires application-owned resolution for provider attachment URLs", async () => {
     const threadId = "thread-attachment-url"
     runtime(threadId, [])

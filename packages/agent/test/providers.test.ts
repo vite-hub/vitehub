@@ -20,6 +20,7 @@ import { collectViteHubProviderOutputEntries, collectViteHubResourceSummaries } 
 import { mergeConfig, resolveConfig, build as viteBuild } from "vite"
 import type { VercelFunctionRuntimePackagesRequest } from "@vite-hub/internal/build/vercel-runtime-packages"
 import type { Alias, ConfigEnv, UserConfig } from "vite"
+import { MockLanguageModelV3 } from "ai/test"
 import { describe, expect, it, onTestFinished, vi } from "vitest"
 
 import { blob, inputCommands, mcp, title, transcribe, access } from "../src/capabilities.ts"
@@ -57,7 +58,7 @@ import { createAgentInvocationContextStore } from "../src/invocation-context.ts"
 import { portableAgentWorkflowRunId } from "../src/invocation/workflow-binding.ts"
 import { resolveInputAgentInvoker } from "../src/invoker.ts"
 import { mergeDurableSteerInput } from "../src/server/durable-steer.ts"
-import { resolveModelAttachments } from "../src/internal/ai-sdk-attachments.ts"
+import * as aiSdkAttachments from "../src/internal/ai-sdk-attachments.ts"
 import { restoreChatAttachments } from "../src/server/chat-attachment-references.ts"
 import { getMessageText, isAttachmentPart, resolveAttachmentData } from "../src/messages.ts"
 import { runAgentWorkflowDefinition } from "../src/runtime/workflow.ts"
@@ -14387,6 +14388,12 @@ describe("server helpers", () => {
   describe("photos of a steered durable turn", () => {
     const photoBytes = 171 * 1024
     const photo = (id: number) => Buffer.alloc(photoBytes, id % 251)
+    const textGeneration = (text: string) => ({
+      content: [{ text, type: "text" as const }],
+      finishReason: { raw: "stop", unified: "stop" as const },
+      usage: { inputTokens: { cacheRead: 0, cacheWrite: 0, noCache: 1, total: 1 }, outputTokens: { reasoning: 0, text: 1, total: 1 } },
+      warnings: [],
+    })
     const photoRequest = (messageId: number) => telegramUpdateRequest(messageId, {
       message: { photo: [{ file_id: `photo-${messageId}`, file_size: photoBytes }] },
       text: null,
@@ -14395,6 +14402,7 @@ describe("server helpers", () => {
     async function photoTurns(options: {
       beforeReply?: () => Promise<void>
       debounceMs?: number
+      driver?: Parameters<typeof defineAgent>[0]["driver"]
       errorFallbackText?: string
       fileId?: (id: string) => string
       history?: boolean
@@ -14448,13 +14456,14 @@ describe("server helpers", () => {
       const agent = telegramAgent(
         adapter,
         async ({ messages }) => {
-          if (options.model) messages = await resolveModelAttachments(messages, undefined, messages.at(-1)?.id)
+          if (options.model) messages = await aiSdkAttachments.resolveModelAttachments(messages, undefined, messages.at(-1)?.id)
           const turn: Record<string, Buffer> = {}
           texts.push(...messages.map(getMessageText))
           for (const message of messages) {
             for (const part of message.parts) {
               if (!isAttachmentPart(part)) continue
               const data = await resolveAttachmentData(part)
+              if (data === undefined) continue
               turn[`${message.id}/${part.id}`] = typeof data === "string" ? Buffer.from(data.split(",")[1]!, "base64") : Buffer.from(data as Uint8Array)
             }
           }
@@ -14463,6 +14472,7 @@ describe("server helpers", () => {
           return "internal output"
         },
         { concurrency: "steer", debounceMs: options.debounceMs, delivery: "manual", errorFallbackText: options.errorFallbackText, state, triggerHistory: options.history ? { maxMessages: 10, source: "thread", maxImages: options.maxImages ?? 0 } : "none" },
+        options.driver ? { driver: options.driver } : {},
       )
       const handler = createChannelWebhookRouteHandler(agent as never)
       const env = caloriesEnv(createBatch)
@@ -14509,7 +14519,7 @@ describe("server helpers", () => {
 
     it("requires an earlier photo in a debounced Chat batch", async () => {
       const fetchData = async () => { throw new Error("photo unavailable") }
-      await expect(resolveModelAttachments([
+      await expect(aiSdkAttachments.resolveModelAttachments([
         { id: "early", parts: [{ fetchData, mediaType: "image/jpeg", type: "image" }], role: "user" },
         { id: "latest", metadata: { chat: { skippedCount: 1 } }, parts: [{ text: "Describe it", type: "text" }], role: "user" },
       ], undefined, "latest")).rejects.toThrow("photo unavailable")
@@ -14527,8 +14537,9 @@ describe("server helpers", () => {
       expect(turns.download.mock.calls.some(([id]) => id === "photo-91352")).toBe(true)
     })
 
-    it("requires each photo of a debounced burst for the model", async () => {
-      const turns = await photoTurns({ debounceMs: 50, history: true, model: true })
+    it("asks for the photos again when one of a debounced burst is lost with a model Driver", async () => {
+      const model = new MockLanguageModelV3({ doGenerate: async () => textGeneration("Done.") })
+      const turns = await photoTurns({ debounceMs: 50, driver: { model }, history: true })
       await Promise.all([turns.receive(91_361), turns.receive(91_362)])
       await vi.waitFor(() => expect(turns.payloads).toHaveLength(1))
       expect(turns.payloads[0]!.input!.messages!.filter(message => message.parts.some(isAttachmentPart))).toHaveLength(2)
@@ -14537,14 +14548,19 @@ describe("server helpers", () => {
         return photo(91_362)
       })
       await expect(turns.run(turns.payloads[0], "burst")).rejects.toThrow("Chat attachment fetchData() failed.")
+      expect(model.doGenerateCalls).toEqual([])
+      expect(turns.adapter.postMessage).toHaveBeenCalledWith("telegram:456", { markdown: "Sorry, I couldn't download the attachment. Please send it again." })
     })
 
-    it("resolves the Chat adapter again for the next photo after it failed once", async () => {
+    it.each([
+      { name: "failed", first: async () => { throw new Error("token endpoint is unavailable") }, message: "Chat attachment fetchData() failed." },
+      { name: "found none", first: async () => undefined, message: "did not return supported attachment data" },
+    ])("resolves the Chat adapter again for the next photo after it $name once", async ({ first, message }) => {
       const turns = await photoTurns()
       await turns.receive(91_365)
-      const resolveAdapter = vi.fn(async () => turns.adapter as Adapter).mockRejectedValueOnce(new Error("token endpoint is unavailable"))
+      const resolveAdapter = vi.fn(async (): Promise<Adapter | undefined> => turns.adapter as Adapter).mockImplementationOnce(first)
       const part = restoreChatAttachments(turns.payloads[0]!.input!, resolveAdapter).messages![0]!.parts.find(isAttachmentPart)!
-      await expect(resolveAttachmentData(part)).rejects.toThrow("Chat attachment fetchData() failed.")
+      await expect(resolveAttachmentData(part)).rejects.toThrow(message)
       expect(await resolveAttachmentData(part)).toEqual(photo(91_365))
       await resolveAttachmentData(part)
       expect(resolveAdapter).toHaveBeenCalledTimes(2)
@@ -14555,7 +14571,8 @@ describe("server helpers", () => {
       await turns.receive(91_371)
       await turns.run(turns.payloads[0], "first")
       await turns.receive(91_372)
-      expect(turns.payloads[1]!.input!.messages!.filter(message => message.parts.some(isAttachmentPart)).map(message => message.id)).toEqual(["91371", "91372"])
+      const stored = turns.payloads[1]!.input!.messages!.filter(message => message.parts.some(isAttachmentPart))
+      expect(stored.map(message => [message.id, getMessageText(message).includes("could not be read")])).toEqual([["91371", false], ["91372", true]])
       turns.download.mockImplementation(async (id) => {
         if (id === "photo-91371") throw new Error("photo expired")
         return photo(91_372)
@@ -14564,12 +14581,49 @@ describe("server helpers", () => {
       expect(Object.keys(turns.seen[1]!)).toEqual(["91372/attachment-1"])
     })
 
+    it.each(["custom", "model"] as const)("downloads a history photo only when the %s Driver reads it", async (kind) => {
+      const model = new MockLanguageModelV3({ doGenerate: async () => textGeneration("Done.") })
+      const read: string[] = []
+      const turns = await photoTurns({
+        driver: kind === "model" ? { execution: { attachments: { maxBytes: photoBytes } }, model } : { run: async ({ messages }) => {
+          for (const part of messages.at(-1)!.parts) if (isAttachmentPart(part)) read.push(String((await resolveAttachmentData(part))!.constructor.name))
+          return "internal output"
+        } },
+        history: true,
+        maxImages: 4,
+      })
+      await turns.receive(91_381)
+      await turns.run(turns.payloads[0], "first")
+      await turns.receive(91_382)
+      turns.download.mockClear()
+      await turns.run(turns.payloads[1], "second")
+      expect(turns.download.mock.calls).toEqual([["photo-91382"]])
+      expect(kind === "model" ? model.doGenerateCalls : read).toHaveLength(2)
+    })
+
+    it("keeps the download error of a history photo for a built-in Driver", async () => {
+      const model = new MockLanguageModelV3({ doGenerate: async () => textGeneration("Done.") })
+      const turns = await photoTurns({ driver: { model }, history: true, maxImages: 4 })
+      await turns.receive(91_386)
+      await turns.run(turns.payloads[0], "first")
+      await turns.receive(91_387)
+      turns.download.mockImplementation(async (id) => {
+        if (id === "photo-91386") throw new Error("photo expired")
+        return photo(91_387)
+      })
+      const restored = vi.spyOn(aiSdkAttachments, "resolveModelAttachments")
+      await turns.run(turns.payloads[1], "second")
+      const [earlier] = restored.mock.calls[0]![0].filter(message => message.parts.some(isAttachmentPart))
+      await expect(resolveAttachmentData(earlier!.parts.find(isAttachmentPart)!)).rejects.toMatchObject({ code: "AGENT_R0817" })
+      expect(JSON.stringify(model.doGenerateCalls[1]!.prompt).match(/"type":"file"/g)).toHaveLength(1)
+    })
+
     it.each([
       { name: "waited in the queue", metadata: { earlier: { pendingChatAttachment: true }, current: undefined } },
       { name: "arrived in the same burst", metadata: { earlier: undefined, current: { chat: { skippedCount: 1 } } } },
     ])("tells the model which photos over the size limit it does not get when they $name", async ({ metadata }) => {
       const image = (name: string, bytes: number) => ({ fetchData: async () => new Uint8Array(bytes), mediaType: "image/png", name, type: "image" as const })
-      const [earlier, current] = await resolveModelAttachments([
+      const [earlier, current] = await aiSdkAttachments.resolveModelAttachments([
         { id: "earlier", metadata: metadata.earlier, parts: [image("first.png", 40), image("second.png", 30), { ...image("third.png", 0), size: 90 }], role: "user" },
         { id: "current", metadata: metadata.current, parts: [image("fourth.png", 50)], role: "user" },
       ], { maxBytes: 100 }, "current")
@@ -14579,6 +14633,16 @@ describe("server helpers", () => {
         { text: expect.stringContaining("second.png"), type: "text" },
         { text: expect.stringContaining("third.png"), type: "text" },
       ])
+    })
+
+    it("does not download an extra photo of this turn when no bytes remain", async () => {
+      const fetchData = vi.fn(async () => { throw new Error("photo unavailable") })
+      const [earlier] = await aiSdkAttachments.resolveModelAttachments([
+        { id: "earlier", metadata: { pendingChatAttachment: true }, parts: [{ fetchData, mediaType: "image/png", name: "extra.png", type: "image" }], role: "user" },
+        { id: "current", parts: [{ data: new Uint8Array(100), mediaType: "image/png", type: "image" }], role: "user" },
+      ], { maxBytes: 100 }, "current")
+      expect(fetchData).not.toHaveBeenCalled()
+      expect(getMessageText(earlier!)).toContain("extra.png")
     })
 
     it("downloads the photo again when the Workflow retries an interrupted turn", async () => {
@@ -14654,12 +14718,12 @@ describe("server helpers", () => {
       const turns = await photoTurns()
       await turns.receive(91_335)
       const messages = turns.payloads[0]!.input!.messages!
-      await expect(resolveModelAttachments(messages, undefined, messages.at(-1)!.id)).rejects.toMatchObject({ code: "AGENT_R0007" })
+      await expect(aiSdkAttachments.resolveModelAttachments(messages, undefined, messages.at(-1)!.id)).rejects.toMatchObject({ code: "AGENT_R0007" })
 
       const merged = mergeDurableSteerInput({ capabilities: {}, input: { messages } }, {
         messages: [{ id: "91336", parts: [{ text: "How much was that?", type: "text" }], role: "user" }],
       }).messages!.map(({ metadata: _metadata, ...message }) => message)
-      const [earlier] = await resolveModelAttachments(merged, undefined, "91336")
+      const [earlier] = await aiSdkAttachments.resolveModelAttachments(merged, undefined, "91336")
       expect(earlier!.parts.some(isAttachmentPart)).toBe(false)
       expect(getMessageText(earlier!)).toContain("could not be read")
     })
@@ -14674,6 +14738,19 @@ describe("server helpers", () => {
       await expect(turns.run(turns.payloads[0], "lost-photo")).rejects.toThrow("Chat attachment fetchData() failed.")
       expect(turns.seen).toEqual([])
       expect(turns.adapter.postMessage).toHaveBeenCalledWith("telegram:456", { markdown: reply })
+    })
+
+    it.each([
+      { name: "fails", download: async () => { throw new Error("file is temporarily unavailable") } },
+      { name: "is empty", download: async () => undefined as never },
+    ])("asks for the photo again when its download $name with a model Driver", async ({ download }) => {
+      const model = new MockLanguageModelV3({ doGenerate: async () => textGeneration("Done.") })
+      const turns = await photoTurns({ driver: { model } })
+      turns.download.mockImplementation(download)
+      await turns.receive(91_345)
+      await expect(turns.run(turns.payloads[0], "lost-photo")).rejects.toThrow("Chat attachment fetchData()")
+      expect(model.doGenerateCalls).toEqual([])
+      expect(turns.adapter.postMessage).toHaveBeenCalledWith("telegram:456", { markdown: "Sorry, I couldn't download the attachment. Please send it again." })
     })
   })
 

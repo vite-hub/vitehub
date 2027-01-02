@@ -90,8 +90,9 @@ export function historyUserMessages(messages: Message[], messageId?: string): Me
   return messages.filter((message, position) => position < index && message.role === "user" && !retained.has(message))
 }
 
-export function overLimitAttachmentNote(part: Pick<AttachmentPart, "mediaType" | "name">): string {
-  return `[Attachment ${JSON.stringify(part.name ?? part.mediaType)} was skipped because the attachments of this turn exceed the size limit.]`
+export function overLimitAttachmentNote(part: Pick<InputAttachmentEntry, "mediaType" | "messageId" | "name">): string {
+  const owner = part.messageId ? ` of message ${part.messageId.split(":").pop()}` : ""
+  return `[Attachment ${JSON.stringify(part.name ?? part.mediaType)}${owner} was skipped because the attachments of this turn exceed the size limit.]`
 }
 
 export function inputAttachmentEntry(part: AttachmentPart, message: Message | undefined, origin: InputAttachmentOrigin): InputAttachmentEntry {

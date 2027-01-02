@@ -121,11 +121,11 @@ export async function resolveModelAttachments(messages: Message[], options: Agen
     }
   }
   for (const batch of attachmentBatches(retainedParts, () => remainingBytes)) {
-    const results = await Promise.allSettled(batch.map(part => resolveModelAttachmentPart(part, remainingBytes)))
-    for (const [index, item] of results.entries()) {
-      const part = batch[index]!
-      if (item.status === "rejected" && !(isRuntimeRecord(item.reason) && item.reason.code === "AGENT_R0007")) throw item.reason
-      if (item.status === "rejected" || item.value.byteLength > remainingBytes) {
+    const results = remainingBytes > 0 ? await Promise.allSettled(batch.map(part => resolveModelAttachmentPart(part, remainingBytes))) : []
+    for (const [index, part] of batch.entries()) {
+      const item = results[index]
+      if (item?.status === "rejected" && !(isRuntimeRecord(item.reason) && item.reason.code === "AGENT_R0007")) throw item.reason
+      if (item?.status !== "fulfilled" || item.value.byteLength > remainingBytes) {
         resolvedParts.set(part, { text: overLimitAttachmentNote(part), type: "text" })
         continue
       }

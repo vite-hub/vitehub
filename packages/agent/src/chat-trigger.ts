@@ -84,6 +84,7 @@ const CHAT_WEBHOOK_DEFAULTS = {
 
 export const CHAT_FINISH_EXTENSION_CONTEXT_KEY = "chat.finish"
 const defaultChatErrorFallbackText = "Sorry, I couldn't process that message."
+const attachmentChatErrorCodes = new Set<unknown>(["AGENT_R0816", "AGENT_R0817"])
 const attachmentChatErrorFallbackText = "Sorry, I couldn't download the attachment. Please send it again."
 const durableChatErrorFallbackTimeoutMs = 30_000
 
@@ -122,7 +123,7 @@ type KnownChatWebhookPlatform = keyof typeof CHAT_WEBHOOK_DEFAULTS
 function defaultChatErrorFallback(args: Pick<AgentChatErrorHookArgs, "error" | "publicError">): string {
   if (args.publicError.code === "PROVIDER_QUOTA_EXHAUSTED") return defaultQuotaChatErrorFallback(args)
   if (args.publicError.code === "INTERNAL") {
-    return readAgentErrorProperty(args.error, "code") === "AGENT_R0817" ? attachmentChatErrorFallbackText : defaultChatErrorFallbackText
+    return attachmentChatErrorCodes.has(readAgentErrorProperty(args.error, "code")) ? attachmentChatErrorFallbackText : defaultChatErrorFallbackText
   }
   return args.publicError.requestId
     ? `${args.publicError.error} Reference: ${args.publicError.requestId}.`

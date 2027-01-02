@@ -104,7 +104,7 @@ export interface AgentChannelDeliveryWorkflowOwnership {
   checkpoint?(status: "completed" | "failed"): Promise<void>
   handedOff?: boolean
   releaseExecutionCustody?(): Promise<void>
-  restoreInput?<CALL_OPTIONS>(input: AgentRunInput<CALL_OPTIONS>): Promise<AgentRunInput<CALL_OPTIONS>>
+  restoreInput?<CALL_OPTIONS>(input: AgentRunInput<CALL_OPTIONS>): AgentRunInput<CALL_OPTIONS>
   retrySettlementFailures?: boolean
   settlementError?: string
   settlementStatus?: "completed" | "failed"

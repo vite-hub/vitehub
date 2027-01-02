@@ -2154,11 +2154,11 @@ async function prepareAttachments(runtime: Session, context: AgentAdapterRunCont
     }
   }
   for (const batch of attachmentBatches(current.filter(part => !required.has(part)), () => remaining)) {
-    const results = await Promise.allSettled(batch.map(part => attachmentBytes(part, remaining)))
-    for (const [index, item] of results.entries()) {
-      const part = batch[index]!
-      if (item.status === "rejected" && !isOverBudgetError(item.reason)) throw item.reason
-      if (item.status === "rejected" || item.value.byteLength > remaining) {
+    const results = remaining > 0 ? await Promise.allSettled(batch.map(part => attachmentBytes(part, remaining))) : []
+    for (const [index, part] of batch.entries()) {
+      const item = results[index]
+      if (item?.status === "rejected" && !isOverBudgetError(item.reason)) throw item.reason
+      if (item?.status !== "fulfilled" || item.value.byteLength > remaining) {
         report.skipped.push({ ...entry(part, "current"), reason: "byte-budget" })
         continue
       }
