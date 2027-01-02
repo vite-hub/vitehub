@@ -70,6 +70,21 @@ describe("links without a foreign key in new tables", { timeout: 60_000 }, () =>
     expect(await project.folders()).toHaveLength(1)
   })
 
+  it("reads the reason from a local columns constant", async () => {
+    const project = await createProject("sqlite")
+    const define = (comment: string) => project.define([
+      customers,
+      "const columns = {",
+      `  customerId: text('customer_id'),${comment}`,
+      "}",
+      "const feedback = table('feedback', columns)",
+    ], "customers, feedback")
+    await define("")
+    expect((await project.generate()).stderr).toContain("index.ts:5 feedback.customer_id")
+    await define(" // No foreign key: keep feedback after customer deletion")
+    expect((await project.generate()).exitCode).toBe(0)
+  })
+
   it("accepts foreign keys, primary keys, external ids, and reasons in comments", async () => {
     const project = await createProject("sqlite")
     await project.define([

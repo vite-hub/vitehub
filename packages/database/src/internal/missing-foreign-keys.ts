@@ -67,9 +67,10 @@ function collectModules(file: string, alias: Record<string, string>, matchPaths:
   }
 }
 
-function columnsObject(argument: Argument | undefined): ObjectExpression | undefined {
+function columnsObject(argument: Argument | undefined, constants: ReadonlyMap<string, ObjectExpression>): ObjectExpression | undefined {
   const value = argumentExpression(argument)
   const columns = value?.type === "ArrowFunctionExpression" && value.body.type !== "BlockStatement" ? argumentExpression(value.body) : value
+  if (columns?.type === "Identifier") return constants.get(columns.name)
   return columns?.type === "ObjectExpression" ? columns : undefined
 }
 
@@ -82,10 +83,19 @@ function columnName(value: Expression | undefined): string | undefined {
 function readSchemaColumns(modules: Iterable<ScannedModule>): Map<string, SchemaColumn> {
   const columns = new Map<string, SchemaColumn>()
   for (const { comments, file, program, source } of modules) {
+    const constants = new Map<string, ObjectExpression>()
+    for (const statement of program.body) {
+      const declaration = statement.type === "ExportNamedDeclaration" ? statement.declaration : statement
+      if (declaration?.type !== "VariableDeclaration" || declaration.kind !== "const") continue
+      for (const { id, init } of declaration.declarations) {
+        const value = argumentExpression(init ?? undefined)
+        if (id.type === "Identifier" && value?.type === "ObjectExpression") constants.set(id.name, value)
+      }
+    }
     walk(program, (node) => {
       if (node.type !== "CallExpression") return
       const table = staticString(argumentExpression(node.arguments[0]))
-      const object = table === undefined ? undefined : columnsObject(node.arguments[1])
+      const object = table === undefined ? undefined : columnsObject(node.arguments[1], constants)
       if (!object) return
       let previousEnd = object.start
       const properties = objectProperties(object)
