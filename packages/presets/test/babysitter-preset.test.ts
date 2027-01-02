@@ -3634,11 +3634,18 @@ describe("Babysitter preset runtime", () => {
   it("wakes parked PRs after at most five seconds when the queue read hangs", async () => {
     const f = await fixture(false, false, { merge: "direct", mergeableState: "behind", concurrency: 3 });
     const command = f.command.getMockImplementation()!;
+    const deadline = new AbortController();
+    const timeout = AbortSignal.timeout.bind(AbortSignal);
+    const timer = vi.spyOn(AbortSignal, "timeout");
     let hang = false;
     let hangingReads = 0;
     f.command.mockImplementation(async (args, request) => {
       if (args.some(arg => arg.startsWith("repos/acme/app/actions/runs?status=queued&per_page=1"))) {
-        if (hang) { hangingReads++; await new Promise((_resolve, reject) => request?.signal?.addEventListener("abort", () => reject(request.signal!.reason))); }
+        if (hang) {
+          hangingReads++;
+          deadline.abort(new DOMException("Queue read timed out", "TimeoutError"));
+          request?.signal?.throwIfAborted();
+        }
         return { stdout: JSON.stringify({ total_count: 20, workflow_runs: [] }), stderr: "" };
       }
       return await command(args, request);
@@ -3652,12 +3659,12 @@ describe("Babysitter preset runtime", () => {
       time += 11 * 60_000;
       const before = started();
       hang = true;
-      const at = performance.now();
+      timer.mockImplementation(ms => ms === 5_000 ? deadline.signal : timeout(ms));
       await f.reconcile("babysitter.ci_queue.read_failed");
-      expect(performance.now() - at).toBeLessThan(8_000);
+      expect(timer).toHaveBeenCalledWith(5_000);
       expect(hangingReads).toBe(1);
       expect(started()).toBe(before + 2);
-    } finally { now.mockRestore(); await f.runtime.inbox.close(); }
+    } finally { timer.mockRestore(); now.mockRestore(); await f.runtime.inbox.close(); }
   }, 30_000);
 
   it("reopens a fork PR instead of updating it when the base changed its files after its checks ran", async () => {
