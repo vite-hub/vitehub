@@ -11,6 +11,7 @@
  * a `publicUrl`. Just before Nitro builds, it removes everything that Nitro found in the app, from `nitro()`,
  * `nitro.config.ts`, or the server folders, with its storage and assets. Only the modules of Nitro and ViteHub stay.
  */
+import { setAgentProjectAliases } from "@vite-hub/internal/build/colocated-agent-files"
 import { readFileSync } from "node:fs"
 import { findPackageJSON } from "node:module"
 import { dirname, isAbsolute, resolve } from "node:path"
@@ -91,6 +92,7 @@ export function agentPlacementPlugin(): Plugin & ViteHubProviderImportContributo
     name: "vite-hub/agent-placement",
     enforce: "pre",
     configResolved(config) {
+      setAgentProjectAliases(config.root, config.resolve?.alias)
       // SAFETY: ViteHub sets the shared server directories during configuration.
       const serverDirs = (config as typeof config & { [VITEHUB_SERVER_DIRS]?: string[] })[VITEHUB_SERVER_DIRS]
       prepareSources = sources => ownerModules.agentVite?.prepareRunnerAgentSources(sources, config.root, serverDirs)
@@ -125,6 +127,7 @@ function runnerBuildPlugin(runner: string, { agent, schedule }: ViteHubOptions):
       },
     },
     configResolved(config) {
+      setAgentProjectAliases(config.root, config.resolve?.alias)
       // SAFETY: The resolved config keeps ViteHub's shared keys from the config hook.
       const shared = config as typeof config & { [VITEHUB_PROJECT_ROOT]?: string, [VITEHUB_SERVER_DIRS]?: string[] }
       const rootDir = shared[VITEHUB_PROJECT_ROOT] ? resolve(shared[VITEHUB_PROJECT_ROOT]) : resolveViteHubProjectRoot(config.root)

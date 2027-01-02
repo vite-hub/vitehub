@@ -4,10 +4,11 @@
  */
 import { join } from "node:path"
 
+import { agentImplementationChain } from "@vite-hub/internal/build/colocated-agent-files"
 import { resolveBuildRunner } from "@vite-hub/internal/deployment"
 
 import { agentDiagnostics } from "./agent-diagnostics.ts"
-import { agentImplementationFiles, discoverAgentDefinitions, discoverAllAgentDefinitions, selectRunnerAgents } from "./discovery.ts"
+import { discoverAgentDefinitions, discoverAllAgentDefinitions, selectRunnerAgents } from "./discovery.ts"
 
 import type { DiscoveredAgentDefinition } from "./types.ts"
 
@@ -17,19 +18,25 @@ function placementIndex(root: string, serverDirs: string[]) {
     ...discoverAllAgentDefinitions({ mode: "server-agents", scanDirs: serverDirs }),
   ]
   const selected = new Map(selectRunnerAgents(all).map(definition => [definition.handler, definition]))
-  const imports = new Map<string, DiscoveredAgentDefinition | null>()
+  return agentImportBindings(all, selected)
+}
+
+export type AgentImportBindings = Map<string, DiscoveredAgentDefinition | undefined>
+
+export function agentImportBindings(all: DiscoveredAgentDefinition[], selected: Map<string, DiscoveredAgentDefinition> = new Map(all.map(definition => [definition.handler, definition]))): Map<string, AgentImportBindings> {
+  const imports = new Map<string, AgentImportBindings>()
   for (const { handler } of all) {
-    const definition = selected.get(handler)
-    if (definition && !definition.runner) {
-      imports.set(handler.replace(/\\/g, "/"), definition)
-      continue
+    for (const [path, name] of agentImplementationChain(handler)) {
+      const file = path.replaceAll("\\", "/")
+      const bindings = imports.get(file) ?? new Map<string, DiscoveredAgentDefinition | undefined>()
+      bindings.set(name, selected.get(handler))
+      imports.set(file, bindings)
     }
-    for (const path of agentImplementationFiles(handler)) imports.set(path.replace(/\\/g, "/"), definition ?? null)
   }
   return imports
 }
 
-export function createAgentImportResolver(): (file: string, root: string, serverDirs: string[]) => DiscoveredAgentDefinition | undefined {
+export function createAgentImportResolver(): (file: string, root: string, serverDirs: string[]) => AgentImportBindings | undefined {
   const indexes = new Map<string, ReturnType<typeof placementIndex>>()
   return (file, root, serverDirs) => {
     const runner = resolveBuildRunner()
@@ -40,7 +47,7 @@ export function createAgentImportResolver(): (file: string, root: string, server
       indexes.set(key, index)
     }
     const definition = index.get(file)
-    if (definition === null) throw agentDiagnostics.AGENT_RUNNER_MISMATCH({ file, runner })
+    if (definition && ![...definition.values()].some(Boolean)) throw agentDiagnostics.AGENT_RUNNER_MISMATCH({ file, runner })
     return definition
   }
 }
@@ -49,7 +56,8 @@ export function createAgentImportResolver(): (file: string, root: string, server
 export function createRunnerAgentImportCheck(root: string, serverDirs: string[] = [join(root, "server")]): (file: string) => void {
   const lookup = createAgentImportResolver()
   return (file) => {
-    if (lookup(file, root, serverDirs)?.runner) throw agentDiagnostics.AGENT_RUNNER_MISMATCH({ file, runner: undefined })
+    const bindings = lookup(file, root, serverDirs)
+    if (bindings && [...bindings.values()].every(definition => definition?.runner)) throw agentDiagnostics.AGENT_RUNNER_MISMATCH({ file, runner: undefined })
   }
 }
 

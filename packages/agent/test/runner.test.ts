@@ -1,15 +1,16 @@
-import { mkdir, writeFile } from "node:fs/promises"
+import { mkdir, readFile, writeFile } from "node:fs/promises"
 import { dirname, join } from "node:path"
 
 import { afterEach, describe, expect, it, vi } from "vitest"
 
+import { setAgentProjectAliases } from "@vite-hub/internal/build/colocated-agent-files"
 import { normalizeCapabilities } from "../src/capability-runtime.ts"
 import { otlp } from "../src/capabilities/otlp.ts"
 import { agentsMayDeclareWebhookPaths, discoverAgentDefinitions, runnerAgentOptions } from "../src/discovery.ts"
 import { defineAgent, runAgent } from "../src/index.ts"
 import { setHostRunnerExport } from "../src/internal/observability-host.ts"
 import { installRunnerExport } from "../src/observability/host.ts"
-import { discoverAgentDefinitionEntries } from "../src/vite.ts"
+import { discoverAgentDefinitionEntries, hubAgent, prepareRunnerAgentSources } from "../src/vite.ts"
 import { discoverStandaloneChannels } from "../src/vite/standalone-channels.ts"
 import { createAgentInspectionMetadata } from "../src/workspace-agent.ts"
 import { tempDir } from "./support/temp-dir-g.ts"
@@ -43,6 +44,31 @@ describe("Agent discovery with a runner", () => {
     const definitions = (await project(files))()
     expect(definitions.map(({ name, runner }) => ({ name, runner }))).toEqual([{ name: "learner", runner: "home" }, { name: "support", runner: undefined }])
     expect(runnerAgentOptions(definitions[0]!)).toEqual({ description: "Learns from the sessions.", driver: "external", name: "learner", runner: "home" })
+  })
+
+  it("uses project aliases and selects each named export of a shared module", async () => {
+    const code = 'export const home = defineAgent({ runner: "home" }); export const office = defineAgent({ runner: "office" })'
+    const discover = await project({
+      "server/agents/home.ts": 'export { home as default } from "@/shared"',
+      "server/agents/office.ts": 'export { office as default } from "@/shared"',
+      "lib/shared.ts": code,
+    })
+    const { root } = discover
+    setAgentProjectAliases(root, { "@": join(root, "lib") })
+    expect(discover().map(item => item.runner)).toEqual(["home", "office"])
+    const transform = hubAgent().vitehub!.agent!.transformAgentDefinition
+    const file = join(root, "lib/shared.ts")
+    const app = await transform(code, file, { root })
+    expect(app?.code).toContain('as "home"')
+    expect(app?.code).toContain('as "office"')
+    const retained = join(root, "retained.ts")
+    await writeFile(retained, code)
+    await prepareRunnerAgentSources({ resolve: path => path === file.replaceAll("\\", "/") ? retained : path }, root)
+    expect(await readFile(retained, "utf8")).toBe(app?.code)
+    vi.stubEnv("VITEHUB_RUNNER", "home")
+    const selected = await transform(code, file, { root })
+    expect(selected?.code).toContain('defineAgent({ runner: "home" })')
+    expect(selected?.code).not.toContain('runner: "office"')
   })
 
   it.each([

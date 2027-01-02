@@ -145,7 +145,7 @@ export default defineConfig({
 
   it("keeps ordinary Agent exports intact for Workflow discovery", async () => {
     const root = await project()
-    const config = await resolveConfig({ configFile: false, logLevel: "silent", plugins: [vitehub({ agent: true })], root }, "build")
+    const config = await resolveConfig({ configFile: false, logLevel: "silent", plugins: [vitehub({ agent: true, schedule: true })], root }, "build")
     const support = join(root, "server/agents/support.ts")
     const learner = join(root, "server/agents/learner.ts")
     const sources = await retainProviderOutputSources({

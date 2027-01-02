@@ -422,14 +422,6 @@ function isWorkspaceAgentDefinition(source: string, file: string): boolean {
   })
 }
 
-export function agentImplementationFiles(file: string): string[] {
-  return [...agentImplementationChain(file).keys()]
-}
-
-export function agentImplementationName(handler: string, file: string) {
-  return agentImplementationChain(handler).get(file) ?? "default"
-}
-
 function agentLiteral(definition: DiscoveredAgentDefinition, name: string): { value: unknown } | undefined {
   const [file, binding] = [...agentImplementationChain(definition.handler)].at(-1)!
   const source = readSourceText(file)

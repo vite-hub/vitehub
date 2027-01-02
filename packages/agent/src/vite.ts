@@ -17,7 +17,7 @@ import { resolveDurabilityModule } from "@vite-hub/internal/durability"
 import { sqliteUrlInput } from "@vite-hub/runtime/durability"
 import { encodeProviderOutputAliases, resolveViteHubBundleDefines } from "@vite-hub/internal/build/bundle-options"
 import { scanModuleText } from "@vite-hub/internal/build/scan-module"
-import { flatAgentSourceSnapshotDir, resolveColocatedAgentWorkspaceRoot, resolveDiscoveredAgentSourceRoot, snapshotFlatAgentSources } from "@vite-hub/internal/build/colocated-agent-files"
+import { agentModuleBindings, setAgentProjectAliases, flatAgentSourceSnapshotDir, resolveColocatedAgentWorkspaceRoot, resolveDiscoveredAgentSourceRoot, snapshotFlatAgentSources } from "@vite-hub/internal/build/colocated-agent-files"
 import { providerOutputAliasSources, rebasePublishedProviderSourceLinks, removeProviderOutputArtifactDir, retainProviderOutputAliases, retainProviderOutputSources, rewriteRetainedProviderSourcePaths } from "@vite-hub/internal/build/provider-output-sources"
 import { copyNodeRuntimePackages } from "@vite-hub/internal/build/vercel-runtime-packages"
 import { hostFromNitroPreset } from "@vite-hub/internal/deployment"
@@ -56,8 +56,8 @@ import {
 import { discoverAgentChannelHandlers, discoverBuiltInChannelUses } from "./channel-env-discovery.ts"
 import { agentStateAuthTokenEnvNames, normalizeAgentOptions } from "./config.ts"
 import { agentDeploymentEnv } from "./deployment-env.ts"
-import { createAgentImportResolver, discoverProjectAgentDefinitions } from "./project-agent-definitions.ts"
-import { agentImplementationFiles, agentImplementationName, agentsMayDeclareWebhookPaths, assertAgentDefaultExport, discoverAgentDefinitions, discoverAgentEvalFiles, discoverAgentOptionsStarts, discoverOpenChannelAuthority, discoverProcessHostAgentNames, isFolderAgentDefinition, runnerAgentOptions } from "./discovery.ts"
+import { agentImportBindings, type AgentImportBindings, createAgentImportResolver, discoverProjectAgentDefinitions } from "./project-agent-definitions.ts"
+import { agentsMayDeclareWebhookPaths, assertAgentDefaultExport, discoverAgentDefinitions, discoverAgentEvalFiles, discoverAgentOptionsStarts, discoverOpenChannelAuthority, discoverProcessHostAgentNames, isFolderAgentDefinition, runnerAgentOptions } from "./discovery.ts"
 import { generatedAgentNameTypes, renderAgentNameTypes } from "./internal/agent-name-types.ts"
 import { removeAgentEvaliteConfig, resolveAgentEvalOptions, writeAgentEvaliteConfig } from "./internal/evalite-config.ts"
 import { resolveProviderRuntimePackages } from "./internal/provider-runtime-packages.ts"
@@ -1389,24 +1389,36 @@ async function transformDiscoveredAgentDefinition(
   code: string,
   parse: (code: string) => unknown,
   file: string,
-  definition: DiscoveredAgentDefinition,
+  bindings: AgentImportBindings,
   channels: ReadonlyArray<{ handler: string, name: string }>,
   resolveModule?: NamedChannelModuleResolver,
+  runnerOnly = false,
 ): Promise<AgentTransformResult | undefined> {
   const output = new MagicString(code)
-  if (definition.runner) {
-    const identity = discoveredAgentIdentityDecorator(definition)
-    const agent = `defineAgent(${JSON.stringify(runnerAgentOptions(definition))})`
-    const binding = agentImplementationName(definition.handler, file)
-    return agentTransformResult(output.overwrite(0, code.length, [
-      `import { defineAgent } from ${JSON.stringify(agentRuntimeModule("index"))}`,
-      ...identity.imports,
-      binding === "default"
-        ? `export default ${identity.decorate(agent)}`
-        : `const runnerAgent = ${identity.decorate(agent)}; export { runnerAgent as ${JSON.stringify(binding)} }`,
-      "",
-    ].join("\n")))
+  const definition = bindings.get("default")
+  if ([...bindings.values()].every(item => item?.runner)) {
+    const lines = [`import { defineAgent } from ${JSON.stringify(agentRuntimeModule("index"))}`]
+    for (const [binding, item] of bindings) {
+      if (!item) continue
+      const identity = discoveredAgentIdentityDecorator(item)
+      if (lines.length === 1) lines.push(...identity.imports)
+      const agent = identity.decorate(`defineAgent(${JSON.stringify(runnerAgentOptions(item))})`)
+      const local = `runnerAgent${lines.length}`
+      lines.push(binding === "default" ? `export default ${agent}` : `const ${local} = ${agent}; export { ${local} as ${JSON.stringify(binding)} }`)
+    }
+    return agentTransformResult(output.overwrite(0, code.length, lines.join("\n") + "\n"))
   }
+  if (bindings.size > 1) {
+    const module = scanModuleText(code, file)
+    for (const [binding, item] of bindings) {
+      if (item && !item.runner) continue
+      const { exported } = agentModuleBindings(module, binding)
+      if (!exported || exported.type === "Identifier") continue
+      output.overwrite(exported.start, exported.end, item ? `vitehubRunnerAgent(${JSON.stringify(runnerAgentOptions(item))})` : "undefined")
+    }
+    if ([...bindings.values()].some(item => item?.runner) && output.hasChanged()) output.prepend(`import { defineAgent as vitehubRunnerAgent } from ${JSON.stringify(agentRuntimeModule("index"))}\n`)
+  }
+  if (runnerOnly || !definition || definition.runner || definition.handler.replaceAll("\\", "/") !== file.replaceAll("\\", "/")) return agentTransformResult(output)
   const skills = readColocatedAgentSkills(definition.handler)
   decorateDiscoveredAgentExport(output, code, parse, [
     ...declaredWorkspaceDecorators(definition),
@@ -1418,7 +1430,7 @@ async function transformDiscoveredAgentDefinition(
 }
 
 export async function prepareRunnerAgentSources(sources: { resolve: (path: string) => string }, root: string, serverDirs?: string[]): Promise<void> {
-  await prepareRetainedAgentSources(sources, discoverProjectAgentDefinitions(root, serverDirs).filter(definition => definition.runner), [])
+  await prepareRetainedAgentSources(sources, discoverProjectAgentDefinitions(root, serverDirs), [], undefined, true)
 }
 
 async function prepareRetainedAgentSources(
@@ -1426,25 +1438,20 @@ async function prepareRetainedAgentSources(
   definitions: DiscoveredAgentDefinition[],
   channels: ReadonlyArray<{ handler: string, name: string }>,
   resolveModule?: NamedChannelModuleResolver,
+  runnerOnly = false,
 ): Promise<void> {
   const parse = await parseTypeScript()
-  for (const definition of definitions) {
-    if (definition.runner) {
-      for (const file of agentImplementationFiles(definition.handler)) {
-        const retained = sources.resolve(file)
-        if (retained === file || !existsSync(retained)) continue
-        const transformed = await transformDiscoveredAgentDefinition(await readFile(retained, "utf8"), parse, file, definition, [])
-        if (transformed) await writeFile(retained, transformed.code, "utf8")
-      }
-      continue
-    }
-    const handler = sources.resolve(definition.handler)
-    if (handler === definition.handler || !existsSync(handler)) continue
-    const retainedChannels = channels.map(channel => ({ ...channel, handler: moduleImportSpecifier(handler, sources.resolve(channel.handler)) }))
-    const code = await readFile(handler, "utf8")
-    await namedAgentChannelModules(code, parse, definition.handler, channels, resolveModule)
-    const transformed = await transformDiscoveredAgentDefinition(code, parse, definition.handler, definition, retainedChannels)
-    if (transformed) await writeFile(handler, transformed.code, "utf8")
+  for (const [file, bindings] of agentImportBindings(definitions)) {
+    const definition = bindings.get("default")
+    const local = !runnerOnly && definition && !definition.runner && definition.handler.replaceAll("\\", "/") === file
+    if (!local && ![...bindings.values()].some(item => item?.runner)) continue
+    const retained = sources.resolve(file)
+    if (retained === file || !existsSync(retained)) continue
+    const code = await readFile(retained, "utf8")
+    if (local) await namedAgentChannelModules(code, parse, file, channels, resolveModule)
+    const retainedChannels = channels.map(channel => ({ ...channel, handler: moduleImportSpecifier(retained, sources.resolve(channel.handler)) }))
+    const transformed = await transformDiscoveredAgentDefinition(code, parse, file, bindings, retainedChannels, undefined, runnerOnly)
+    if (transformed) await writeFile(retained, transformed.code, "utf8")
   }
 }
 
@@ -3437,6 +3444,7 @@ export function hubAgent(options?: AgentOptions): AgentVitePlugin {
       },
     },
     async config(config, environment) {
+      setAgentProjectAliases(config.root || process.cwd(), config.resolve?.alias)
       vitest = viteHubGeneratedOwner(config) === "vitest"
       const resolved = normalizeAgentOptions(agent)
       serverDirs = (config as typeof config & { [VITEHUB_SERVER_DIRS]?: string[] })[VITEHUB_SERVER_DIRS] ?? serverDirs
@@ -3663,6 +3671,7 @@ export function hubAgent(options?: AgentOptions): AgentVitePlugin {
       return result
     },
     async configResolved(config) {
+      setAgentProjectAliases(config.root, config.resolve?.alias)
       vitest = viteHubGeneratedOwner(config) === "vitest"
       if (config.command === "build") startViteHubHints(config)
       resolved = config

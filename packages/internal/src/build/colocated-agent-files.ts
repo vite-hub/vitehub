@@ -40,6 +40,31 @@ export function agentModuleBindings(module: ReturnType<typeof scanModuleText>, n
   return { exported: resolveBinding(exported), resolveBinding }
 }
 
+type AgentAlias = { find: string | RegExp, replacement: string }
+const aliasKey = Symbol.for("vite-hub.agent-project-aliases")
+const registeredAliases: unknown = Reflect.get(globalThis, aliasKey)
+const projectAliases: Map<string, readonly AgentAlias[]> = registeredAliases instanceof Map ? registeredAliases : new Map()
+Reflect.set(globalThis, aliasKey, projectAliases)
+
+export function setAgentProjectAliases(root = process.cwd(), aliases: readonly AgentAlias[] | Record<string, string> = {}): void {
+  projectAliases.set(resolve(root), Array.isArray(aliases) ? aliases : Object.entries(aliases).map(([find, replacement]) => ({ find, replacement })))
+}
+
+function agentTarget(file: string, specifier: string) {
+  if (specifier.startsWith(".")) return resolve(dirname(file), specifier)
+  if (isAbsolute(specifier)) return specifier
+  for (let dir = dirname(file); dir !== dirname(dir); dir = dirname(dir)) {
+    const aliases = projectAliases.get(dir)
+    if (!aliases) continue
+    for (const { find, replacement } of aliases) {
+      if (typeof find === "string" ? specifier !== find && !specifier.startsWith(find.endsWith("/") ? find : find + "/") : specifier.search(find) < 0) continue
+      const target = specifier.replace(find, replacement)
+      if (isAbsolute(target)) return target
+    }
+    break
+  }
+}
+
 /** Resolve a local default re-export for Agent and Workflow discovery. */
 export function resolveAgentReExport(file: string, source: string, name = "default"): { file: string, name: string } | undefined {
   const module = scanModuleText(source, file)
@@ -64,8 +89,8 @@ export function resolveAgentReExport(file: string, source: string, name = "defau
       specifier = statement.source.value
     }
   }
-  if (!specifier?.startsWith(".")) return undefined
-  const target = resolve(file, "..", specifier)
+  const target = specifier && agentTarget(file, specifier)
+  if (!target) return undefined
   const extensions = [".ts", ".mts", ".cts", ".js", ".mjs", ".cjs"]
   const sourceTarget = target.replace(/\.(?:c|m)?js$/i, "")
   for (const candidate of [target, ...extensions.map(extension => `${target}${extension}`), ...extensions.map(extension => `${sourceTarget}${extension}`), ...extensions.map(extension => resolve(target, `index${extension}`))]) {

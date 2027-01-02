@@ -17,7 +17,7 @@ import {
   sortDefinitions,
 } from "@vite-hub/internal/definition-catalog"
 import { createModuleSuffixDefinitionSource } from "@vite-hub/internal/build/suffix-definitions"
-import { argumentExpression, findProperty, maskLiterals, scanModuleText } from "@vite-hub/internal/build/scan-module"
+import { argumentExpression, type Expression, findProperty, maskLiterals, scanModuleText, unwrapExpression } from "@vite-hub/internal/build/scan-module"
 import { deriveFromSource, readSourceText } from "@vite-hub/internal/source-files"
 
 import type { CollectedWorkflowContribution } from "./contributions.ts"
@@ -82,12 +82,26 @@ function isSourceFile(file: string) {
 
 function agentOptionsObject(source: string, file: string, name: string) {
   const module = scanModuleText(source, file)
-  const { exported: call, resolveBinding } = agentModuleBindings(module, name)
-  if (call?.type !== "CallExpression" || call.callee.type !== "Identifier") return
-  const factory = resolveBinding(call.callee)
-  if (factory?.type !== "Identifier" || !agentFactoryNames(source).includes(factory.name)) return
-  const options = resolveBinding(argumentExpression(call.arguments[0]))
-  return options?.type === "ObjectExpression" ? options : undefined
+  const { exported, resolveBinding } = agentModuleBindings(module, name)
+  const seen = new Set<Expression>()
+  function optionsFor(value: Expression | undefined): Extract<Expression, { type: "ObjectExpression" }> | undefined {
+    const call = resolveBinding(value && unwrapExpression(value))
+    if (call?.type === "ConditionalExpression") {
+      if (seen.has(call)) return
+      seen.add(call)
+      const left = optionsFor(call.consequent)
+      const right = optionsFor(call.alternate)
+      seen.delete(call)
+      if (left && right && findProperty(left, "runner") && findProperty(right, "runner")) return left
+      return
+    }
+    if (call?.type !== "CallExpression" || call.callee.type !== "Identifier") return
+    const factory = resolveBinding(call.callee)
+    if (factory?.type !== "Identifier" || !agentFactoryNames(source).includes(factory.name)) return
+    const options = resolveBinding(argumentExpression(call.arguments[0]))
+    return options?.type === "ObjectExpression" ? options : undefined
+  }
+  return optionsFor(exported)
 }
 
 function agentFactoryNames(source: string): string[] {

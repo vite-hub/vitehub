@@ -1,3 +1,4 @@
+import { setAgentProjectAliases } from "@vite-hub/internal/build/colocated-agent-files"
 import { durabilityModuleFile } from "@vite-hub/internal/durability"
 import { invariant } from "@vite-hub/internal/invariant"
 import { workflowDurabilityUrl } from "./durability.ts"
@@ -505,6 +506,7 @@ export function hubWorkflow(workflow?: WorkflowOptions, internalOptions: Interna
       }
     },
     async configResolved(config) {
+      setAgentProjectAliases(config.root, config.resolve?.alias)
       resolved = config
       configPlugins = config.plugins
       providerOutput = useProviderOutputCatalog(config)
