@@ -6,7 +6,7 @@ import { applyD1MigrationFiles, readD1LedgerOf } from "../internal/d1-ledger.ts"
 import { hubMigrationIdentitiesTable, hubMigrationsTable, ledgerUpgradeProblem, ledgerUpgradeStatements, matchHubMigrations, matchLedger, matchRenamedRows, numberMigrationFolders, toLedgerRow } from "../internal/migration-ledger.ts"
 import { batchD1Files, quoteIdentifier, splitSqlStatements, withoutNewTableDataLoss } from "../internal/migration-sql.ts"
 import { createPostgresLedger, defaultLedgerSchema, findPostgresLedger, insertPostgresLedgerRows, postgresLedgerTable, sqlString } from "../internal/postgres-ledger.ts"
-import { matchSqliteRecordedHistory, recordedLedgerTables, sqliteMigrationsTable as migrationsTable } from "../internal/sqlite-ledger.ts"
+import { emptySqliteGuard, isEmptySqlite, matchSqliteRecordedHistory, recordedLedgerTables, sqliteMigrationsTable as migrationsTable, withoutEmptyDatabaseDataLoss } from "../internal/sqlite-ledger.ts"
 import { protectSupabaseTables } from "../internal/supabase-tables.ts"
 import { isPostgresGroupUpToDate, tryReadSqliteFastPath } from "./migrate-fast-path.ts"
 import { isFileBackedWasmSqliteClient } from "./wasm-sqlite-files.ts"
@@ -102,6 +102,7 @@ interface LibsqlMigrationClient {
 }
 
 interface StartMigrationPlan {
+  requiresEmpty?: boolean
   client: LibsqlMigrationClient
   databases: StartMigrationDatabase[]
   file: string
@@ -115,7 +116,7 @@ export function isD1HttpClient(value: unknown): value is D1HttpClient {
   return typeof value === "object" && value !== null && Reflect.get(value, "protocol") === "d1-http" && typeof Reflect.get(value, "query") === "function"
 }
 
-function isLibsqlClient(value: unknown): value is LibsqlMigrationClient {
+export function isLibsqlClient(value: unknown): value is LibsqlMigrationClient {
   return typeof value === "object" && value !== null
     && typeof Reflect.get(value, "execute") === "function"
     && typeof Reflect.get(value, "migrate") === "function"
@@ -209,11 +210,11 @@ export function resolveDataLossApproval(shipped: DataLossApproval, env: string |
 
 type PendingEntry = { migration: StartMigration, name: string }
 
-function planByName(
+async function planByName(
   databases: ReadonlyArray<Pick<StartMigrationDatabase, "migrations" | "name">>,
   { applied, hashes }: { applied: Set<string>, hashes: Map<string, Set<string>> },
-  { allowDataLoss, dialect, place }: { allowDataLoss?: DataLossApproval, dialect: "postgresql" | "sqlite", place: "Postgres database" | "SQLite file" },
-): PendingEntry[] {
+  { allowDataLoss, dialect, isEmpty, place }: { allowDataLoss?: DataLossApproval, dialect: "postgresql" | "sqlite", isEmpty?: () => Promise<boolean>, place: "Postgres database" | "SQLite file" },
+): Promise<{ pending: PendingEntry[], requiresEmpty?: boolean }> {
   const shared = databases.length > 1
   const separate = place === "SQLite file" ? "separate SQLite files" : "a separate Postgres database for each"
   const seen = new Map<string, { hash: string, name: string }>()
@@ -243,15 +244,16 @@ function planByName(
     }
   }
   const ordered = [...pending.values()].sort((a, b) => a.migration.when - b.migration.when || a.migration.name.localeCompare(b.migration.name))
-  if (allowDataLoss === true) return ordered
-  const checked = withoutNewTableDataLoss(ordered.map(({ migration }) => migration), dialect)
+  if (allowDataLoss === true) return { pending: ordered }
+  const found = withoutNewTableDataLoss(ordered.map(({ migration }) => migration), dialect)
+  const checked = isEmpty ? await withoutEmptyDatabaseDataLoss(found, isEmpty) : found
   for (const database of databases) {
     const losses = checked.flatMap((migration, index) => ordered[index]!.name === database.name && !approved.has(migration.name)
       ? migration.dataLoss.map(loss => `${migration.name}: ${loss.reason}: ${loss.statement}`)
       : [])
     if (losses.length) throw databaseErrorDiagnostics.DATABASE_MIGRATION_DATA_LOSS({ database: database.name, statements: losses })
   }
-  return ordered
+  return { pending: ordered, requiresEmpty: checked !== found }
 }
 
 function ledgerHashes(rows: readonly LedgerRow[], backfill: LedgerMatch["backfill"]): Map<string, Set<string>> {
@@ -336,6 +338,7 @@ export function postgresTarget<T extends Pick<StartMigrationDatabase, "db" | "na
 type D1StartFile = StartD1Migrations["files"][number]
 
 interface D1StartPlan {
+  requiresEmpty?: boolean
   batches: D1StartFile[][]
   client: D1HttpClient
   database: StartMigrationDatabase & { d1: StartD1Migrations }
@@ -349,15 +352,19 @@ async function planD1(client: D1HttpClient, database: StartMigrationDatabase, op
   const { files } = database.d1
   const ledger = await readD1LedgerOf(client.query, database.name, client.migrationsTable, files, database.migrations.map(migration => ({ hash: migration.hash, tag: migration.name, when: migration.when })))
   const pending = files.filter(file => !ledger.applied.has(file.name))
-  const checked = withoutNewTableDataLoss(pending, "sqlite")
+  const found = withoutNewTableDataLoss(pending, "sqlite")
+  let checked = found
   if (options.allowDataLoss !== true) {
+    checked = await withoutEmptyDatabaseDataLoss(found, () => isEmptySqlite(client.query, [ledger.table], true))
     const losses = checked.flatMap(file => allowsDataLoss(options.allowDataLoss, database.name, file.tag) ? [] : file.dataLoss.map(loss => `${file.tag}: ${loss.reason}: ${loss.statement}`))
     if (losses.length) throw databaseErrorDiagnostics.DATABASE_MIGRATION_DATA_LOSS({ database: database.name, statements: losses })
   }
-  return { batches: batchD1Files(pending, checked), client, database: { ...database, d1: database.d1 }, ledger }
+  return { requiresEmpty: checked !== found, batches: batchD1Files(pending, checked), client, database: { ...database, d1: database.d1 }, ledger }
 }
 
-async function applyD1({ batches, client, database, ledger }: D1StartPlan, log: (message: string) => void) {
+async function applyD1({ batches, client, database, ledger, requiresEmpty }: D1StartPlan, log: (message: string) => void) {
+  const guard = requiresEmpty ? await emptySqliteGuard(client.query, [ledger.table], true, ledger.table) : undefined
+  if (requiresEmpty && !guard) throw databaseErrorDiagnostics.DATABASE_MIGRATION_CHECK_FAILED({ database: database.name, problem: "Could not confirm that the database is still empty." })
   const tags = new Map(database.d1.files.map(file => [file.name, file.tag]))
   await applyD1MigrationFiles(
     client.query,
@@ -365,6 +372,7 @@ async function applyD1({ batches, client, database, ledger }: D1StartPlan, log: 
     batches.map(batch => batch.map(file => ({ name: file.name, sql: () => file.sql, tag: file.tag }))),
     name => log(`[vitehub] Database "${database.name}": applied ${tags.get(name)}.`),
     migration => log(`[vitehub] Database "${database.name}": recorded ${migration.tag} from ${migration.from} in ${ledger.table}.`),
+    guard,
   )
 }
 
@@ -544,7 +552,8 @@ async function planSqlite(databases: StartMigrationDatabase[], options: MigrateO
   for (const plan of plans.values()) {
     const { applied, hashes, upgrade } = await readLedger(plan.client, plan.databases)
     plan.upgrade = upgrade
-    plan.pending = planByName(plan.databases, { applied, hashes }, { allowDataLoss: options.allowDataLoss, dialect: "sqlite", place: "SQLite file" })
+    const isEmpty = () => isEmptySqlite(async sql => (await plan.client.execute(sql)).rows, plan.databases.map(database => database.sqliteHistory?.table))
+    Object.assign(plan, await planByName(plan.databases, { applied, hashes }, { allowDataLoss: options.allowDataLoss, dialect: "sqlite", isEmpty, place: "SQLite file" }))
   }
   return [...plans.values()]
 }
@@ -555,9 +564,12 @@ function sqliteLedgerInsert(hash: string, when: number, name: string): LibsqlSta
 
 async function applySqlite(plans: StartMigrationPlan[], backup: MigrationBackup | undefined, log: (message: string) => void) {
   if (backup) for (const plan of plans) if (plan.pending.length) await backupSqlite(plan, backup, log)
-  for (const { client, pending, upgrade } of plans) {
+  for (const { client, databases, pending, requiresEmpty, upgrade } of plans) {
     if (!pending.length && !upgrade.length) continue
+    const guard = requiresEmpty ? await emptySqliteGuard(async sql => (await client.execute(sql)).rows, databases.map(database => database.sqliteHistory?.table)) : undefined
+    if (requiresEmpty && !guard) throw databaseErrorDiagnostics.DATABASE_MIGRATION_CHECK_FAILED({ database: databases[0]!.name, problem: "Could not confirm that the database is still empty." })
     await client.migrate([
+      ...guard ? [guard] : [],
       createMigrationsTable,
       ...upgrade,
       ...pending.flatMap(({ migration }) => [
@@ -967,7 +979,7 @@ async function planPostgres(sql: PostgresMigrationSql, group: PostgresTarget[], 
   }
   if (adoptedRows.length) await insertPostgresLedgerRows(sql, ledger, adoptedRows)
   const applied = new Set([...match.applied, ...history.adopted])
-  const pending = planByName(databases, { applied, hashes: ledgerHashes(rows, match.backfill) }, { allowDataLoss: options.allowDataLoss, dialect: "postgresql", place: "Postgres database" })
+  const { pending } = await planByName(databases, { applied, hashes: ledgerHashes(rows, match.backfill) }, { allowDataLoss: options.allowDataLoss, dialect: "postgresql", place: "Postgres database" })
   return { adopted, ledger, pending, ...queued && { queued } }
 }
 

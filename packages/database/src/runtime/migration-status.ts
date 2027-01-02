@@ -12,7 +12,8 @@ import { defaultD1MigrationsTable, readD1LedgerOf } from "../internal/d1-ledger.
 import { matchLedger, numberMigrationFolders } from "../internal/migration-ledger.ts"
 import { withoutNewTableDataLoss } from "../internal/migration-sql.ts"
 import { postgresLedgerTable, sqlString } from "../internal/postgres-ledger.ts"
-import { isD1HttpClient, postgresLedgerHasNames, postgresTarget, readLibsqlApplied, readPostgresLedgerRows, reconcilePostgresHistory, resolveDataLossApproval } from "./migrate-on-start.ts"
+import { isEmptySqlite, withoutEmptyDatabaseDataLoss } from "../internal/sqlite-ledger.ts"
+import { isD1HttpClient, isLibsqlClient, postgresLedgerHasNames, postgresTarget, readLibsqlApplied, readPostgresLedgerRows, reconcilePostgresHistory, resolveDataLossApproval } from "./migrate-on-start.ts"
 
 import type { D1Query } from "../internal/d1-ledger.ts"
 import type { LedgerMigration } from "../internal/migration-ledger.ts"
@@ -81,12 +82,17 @@ function ledgerMigrations(migrations: readonly ShippedStatusMigration[]): Ledger
   return migrations.map(migration => ({ hash: migration.hash, tag: migration.name, when: migration.when }))
 }
 
-function listPending(shipped: ShippedDatabase, applied: ReadonlySet<string>): Map<string, DataLossStatement[]> {
+async function listPending(db: unknown, name: string, shipped: ShippedDatabase, applied: ReadonlySet<string>): Promise<Map<string, DataLossStatement[]>> {
   const sources = shipped.d1?.files.map(file => ({ dataLoss: "dataLoss" in file ? file.dataLoss : [], name: file.tag, statements: "statements" in file ? file.statements : [] }))
     ?? shipped.migrations.map(migration => ({ dataLoss: "dataLoss" in migration ? migration.dataLoss : [], name: migration.name, statements: "statements" in migration ? migration.statements : [] }))
   const pending = sources.filter(source => !applied.has(source.name))
   if (pending.every(source => !source.dataLoss.length)) return new Map(pending.map(migration => [migration.name, []]))
-  const checked = withoutNewTableDataLoss(pending, shipped.dialect)
+  const found = withoutNewTableDataLoss(pending, shipped.dialect)
+  const checked = shipped.dialect === "postgresql" ? found : await withoutEmptyDatabaseDataLoss(found, () => {
+    const client: unknown = Reflect.get(Object(db), "$client")
+    const http = isD1HttpClient(client) ? client : undefined
+    return isEmptySqlite(http?.query ?? sqliteQuery(db, name), [http?.migrationsTable ?? shipped.sqliteHistory?.table], Boolean(http || (shipped.d1 && !isLibsqlClient(client))))
+  })
   return new Map(checked.map(migration => [migration.name, migration.dataLoss]))
 }
 
@@ -98,7 +104,7 @@ async function readDatabaseStatus(context: EnsureMigrationsContext, name: string
   try {
     const db = context.databases[name]!.db
     const applied = database.dialect === "postgresql" ? await readPostgresApplied(db, name, database) : await readSqliteApplied(db, name, database)
-    const pending = listPending(database, applied)
+    const pending = await listPending(db, name, database, applied)
     return {
       allowDataLoss,
       database: name,
