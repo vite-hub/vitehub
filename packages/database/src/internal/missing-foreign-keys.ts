@@ -234,7 +234,8 @@ function readSchemaColumns(modules: Iterable<ScannedModule>, imports: WeakMap<No
             if (declaration?.type !== "VariableDeclaration") continue
             for (const { id, init } of declaration.declarations) {
               if (id.type !== "Identifier") continue
-              const value = declaration.kind === "const" ? localValue(init ?? undefined, values) : undefined
+              const builder = init?.type === "Identifier" && tableNames.has(init.name) ? init : undefined
+              const value = declaration.kind === "const" ? localValue(init ?? undefined, values) ?? builder : undefined
               if (value) values.set(id.name, value)
               else values.delete(id.name)
               if (value?.type === "ArrowFunctionExpression" || value?.type === "FunctionExpression") local.set(id.name, value)
@@ -271,12 +272,13 @@ function readSchemaColumns(modules: Iterable<ScannedModule>, imports: WeakMap<No
           visit(factory.body, values, definition ? new Map() : functions, definition?.module ?? origin)
           active.delete(factory)
         }
-        const callee = node.callee.type === "MemberExpression" ? node.callee.property : node.callee
+        const resolved = candidate?.type === "Identifier" || candidate?.type === "MemberExpression" ? candidate : node.callee
+        const callee = resolved.type === "MemberExpression" ? resolved.property : resolved
         if (callee.type !== "Identifier" || !tableNames.has(callee.name)) return
         const table = staticString(localValue(node.arguments[0], constants))
         const object = table === undefined ? undefined : columnsObject(node.arguments[1], constants)
         if (!object) return
-        const receiver = node.callee.type === "MemberExpression" ? localValue(node.callee.object, constants) : undefined
+        const receiver = resolved.type === "MemberExpression" ? localValue(resolved.object, constants) : undefined
         const schema = receiver?.type === "CallExpression" && callee.name === "table"
           ? staticString(localValue(receiver.arguments[0], owners.get(receiver)?.values ?? constants)) ?? "public"
           : "public"
@@ -326,8 +328,8 @@ export function findMissingForeignKeys({ alias = {}, configDir, ddl, newTables, 
     const schema = namespace || "public"
     if (entityType !== "columns" || !name || !table || answered.has(JSON.stringify([schema, table, name]))) return []
     if (!newTables.some(created => created.schema === schema && created.table === table)) return []
-    const target = findLinkedTable(name, [table, ...tables])
-    return target && target !== table ? [{ column: name, table, target, schema }] : []
+    const target = findLinkedTable(name, tables.filter(candidate => candidate !== table))
+    return target ? [{ column: name, table, target, schema }] : []
   })
   if (!links.length) return []
   const imports = new WeakMap<Node, ScannedModule>()

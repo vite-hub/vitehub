@@ -190,6 +190,16 @@ describe("links without a foreign key in new tables", { timeout: 60_000 }, () =>
     expect(await project.folders()).toHaveLength(2)
   })
 
+  it("checks aliased builders for links to another table with the same suffix", async () => {
+    const project = await createProject("sqlite")
+    await project.define([
+      "const makeTable = table",
+      "const catalog = table('catalog_items', { id: text('id').primaryKey() })",
+      "const orders = makeTable('order_items', { itemId: text('item_id') })",
+    ], "catalog, orders")
+    expect((await project.generate()).stderr).toContain("order_items.item_id, which looks like a link to catalog_items")
+  })
+
   it("checks links to plural table names whose singular ends in se", async () => {
     const project = await createProject("sqlite")
     await project.define([
