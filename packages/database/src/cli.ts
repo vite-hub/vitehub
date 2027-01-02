@@ -724,7 +724,8 @@ async function runDrizzleKit(
         await markConvertedCasedUniques(context, run.database.name, migrationsDir)
       }
       const destination = migrationsDir
-      const kit = { bin: drizzleKitBin, configFile: toConfigPath(projectRoot, configFile), database: run.database?.name ?? "default", projectRoot }
+      const displayConfig = toConfigPath(projectRoot, configFile)
+      const kit = { bin: drizzleKitBin, configFile: displayConfig, displayConfig, database: run.database?.name ?? "default", projectRoot }
       if (feature === "generate" && destination && config && !args.includes("--custom")) {
         const parent = resolve(projectRoot, ".vitehub/database")
         await mkdir(parent, { recursive: true })
@@ -779,7 +780,10 @@ async function runDrizzleKit(
         await mkdir(destination, { recursive: true })
         await mkdir(target)
         published.push(target)
-        await cp(join(migrationsDir, folder), target, { recursive: true, force: false, errorOnExist: true })
+        const source = join(migrationsDir, folder)
+        for (const entry of await readdir(source)) {
+          await cp(join(source, entry), join(target, entry), { recursive: true, force: false, errorOnExist: true })
+        }
       }
     }
   }
@@ -1305,7 +1309,7 @@ function generationConfig(configFile: string, out: string): string {
 async function generateWithKeptTables(
   args: string[],
   context: ViteHubCliContext,
-  { bin, configFile, database, migrationsDir, projectRoot }: { bin: string, configFile: string, database: string, migrationsDir: string, projectRoot: string },
+  { bin, configFile, database, displayConfig, migrationsDir, projectRoot }: { bin: string, configFile: string, database: string, displayConfig: string, migrationsDir: string, projectRoot: string },
 ): Promise<number | undefined> {
   const folders = (await listMigrationFolders(migrationsDir)).filter(folder => existsSync(join(migrationsDir, folder, "snapshot.json"))).sort()
   const latest = folders.at(-1)
@@ -1344,7 +1348,7 @@ async function generateWithKeptTables(
     await mkdir(join(diffDir, latest), { recursive: true })
     await writeFile(join(diffDir, latest, "snapshot.json"), JSON.stringify(baseline, null, 2))
     await writeFile(config, generationConfig(resolve(projectRoot, configFile), diffDir))
-    const exit = await runDrizzleKitWithConfig("generate", args, context, { bin, configFile: config, database, projectRoot })
+    const exit = await runDrizzleKitWithConfig("generate", args, context, { bin, configFile: config, database, displayConfig, projectRoot })
     if (exit !== 0) return exit
     for (const folder of (await listMigrationFolders(diffDir)).filter(folder => folder !== latest)) {
       const file = join(diffDir, folder, "snapshot.json")
@@ -1613,7 +1617,7 @@ async function runDrizzleKitWithConfig(
   feature: "generate" | "migrate",
   args: string[],
   context: ViteHubCliContext,
-  { bin, configFile, database, projectRoot }: { bin: string, configFile: string, database: string, projectRoot: string },
+  { bin, configFile, database, displayConfig, projectRoot }: { bin: string, configFile: string, database: string, displayConfig: string, projectRoot: string },
 ): Promise<number> {
   const drizzleArgs = [
     bin,
@@ -1637,7 +1641,7 @@ async function runDrizzleKitWithConfig(
     return exitCode
   }
   if (exitCode !== 0) {
-    context.stderr.write(`[vitehub] drizzle-kit ${feature} failed for ${configFile} (exit code ${exitCode}). See the drizzle-kit output above.\n`)
+    context.stderr.write(`[vitehub] drizzle-kit ${feature} failed for ${displayConfig} (exit code ${exitCode}). See the drizzle-kit output above.\n`)
   }
   return exitCode
 }
