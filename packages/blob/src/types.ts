@@ -476,6 +476,12 @@ export interface BlobDeletePrefixResult {
   deleted: number
 }
 
+/**
+ * The request that `serve()` answers: the web `Request` of the host. It names only what every `Request` type has, so
+ * the `Request` of other declarations is accepted, such as `event.req` of H3 in an app with the Cloudflare Workers types.
+ */
+export type BlobServeRequest = Pick<Request, "headers" | "method" | "signal" | "url">
+
 export interface BlobStorage {
   /** What the driver of this store can do. A call that needs a `false` flag returns `BLOB_OPERATION_UNSUPPORTED`. */
   readonly capabilities: BlobCapabilities
@@ -541,7 +547,7 @@ export interface BlobStorage {
    * reserved ViteHub path, and `405` with `Allow: GET, HEAD` for another method. A storage failure throws its `ViteHubError`. Return the `Response` from a route as it is. In
    * an H3 handler, pass `event.req`.
    */
-  serve(request: Request, pathname: string, options?: BlobServeResponseOptions): Promise<Response>
+  serve(request: BlobServeRequest, pathname: string, options?: BlobServeResponseOptions): Promise<Response>
   /**
    * Read an object as a stream, or only a byte `range` of it, without reading the whole object into memory. Returns
    * `null` when the object does not exist. R2, S3 and the other files-sdk providers, and `fs` read only the range.
