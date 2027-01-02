@@ -217,14 +217,21 @@ describe.skipIf(process.platform === "win32")("host credentials", () => {
   })
 
   it("says that wrangler did not answer when it is stopped at the time limit", async () => {
-    const result = await resolveHostCredentials("cloudflare", { env: env(), run: async () => ({ exitCode: null, stdout: "" }) })
+    const result = await resolveHostCredentials("cloudflare", { env: env(), run: async () => ({ exitCode: null, timedOut: true, stdout: "" }) })
 
     expect(result).toEqual({
       ok: false,
       host: "cloudflare",
-      missing: ["CLOUDFLARE_API_TOKEN"],
+      missing: [],
+      unknown: "timeout",
       fix: "Wrangler did not answer in 30 seconds, so its login was not read. Run the command again, or set CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID.",
     })
+  })
+
+  it("does not report a timeout when a signal stops Wrangler before the deadline", async () => {
+    const run = () => runHostCli(process.execPath, ["-e", "process.kill(process.pid)"], { env: env() })
+    const result = await resolveHostCredentials("cloudflare", { env: env(), run })
+    expect(result).toMatchObject({ ok: false, fix: expect.stringContaining("wrangler login") })
   })
 
   it("returns the login fix when wrangler is not installed", async () => {

@@ -318,6 +318,18 @@ describe("vitehub link", () => {
     expect((await readSetupLinks(root)).targets).toEqual([linked.json.link])
   })
 
+  it("reports an unknown login when Wrangler times out", async () => {
+    const root = await cloudflareProject()
+    const { exitCode, json, stdout } = await runSetup<{ error: SetupError }>(["link", "--json"], root, {}, {
+      runHostCli: async () => ({ exitCode: null, timedOut: true, stdout: "" }),
+    })
+
+    expect(exitCode).toBe(1)
+    expect(json.error).toMatchObject({ code: "SETUP_CREDENTIALS_TIMEOUT", fix: expect.stringContaining("Run the command again") })
+    expect(stdout).toContain("Wrangler did not answer")
+    expect(stdout).not.toContain("credentials were found")
+  })
+
   it("exits 2 with the login fix when credentials are missing", async () => {
     const root = await cloudflareProject()
 

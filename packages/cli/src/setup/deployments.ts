@@ -120,6 +120,7 @@ async function runDeployments(host: SetupLinkHost | undefined, limit: number, js
   const link = selected.link
   if (!link) throw setupFailure(cliErrorDiagnostics.SETUP_DEPLOYMENTS_NOT_LINKED({ host }), setupExitCodes.inputNeeded, { missing: [{ field: "link" }], rerun: host ? `vitehub link --host ${host}` : "vitehub link" })
   const credentials = await resolveHostCredentials(link.host, { cwd: project.root, env: context.env, ...(context.runHostCli ? { run: context.runHostCli } : {}) })
+  if (!credentials.ok && credentials.unknown === "timeout") throw setupFailure(cliErrorDiagnostics.SETUP_CREDENTIALS_TIMEOUT(), setupExitCodes.error)
   if (!credentials.ok) {
     throw setupFailure(cliErrorDiagnostics.SETUP_DEPLOYMENTS_CREDENTIALS_MISSING({ fix: credentials.fix, host: link.host }), setupExitCodes.inputNeeded, {
       missing: credentials.missing.map(field => ({ field })),

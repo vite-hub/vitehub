@@ -192,10 +192,10 @@ function hasHostCredentials(host: ProvisionProvider, env: ProvisionFeatureContex
   return Boolean(host === "cloudflare" ? resolveCloudflareProvisionConfig(env) : resolveVercelProvisionConfig(env))
 }
 
-async function withHostCredentials(host: ProvisionProvider, context: ProvisionFeatureContext, projectRoot: string, link?: SetupLink): Promise<ProvisionFeatureContext> {
+async function withHostCredentials(host: ProvisionProvider, context: ProvisionFeatureContext, projectRoot: string, link?: SetupLink): Promise<ProvisionFeatureContext & { loginTimeout?: string }> {
   const credentials = await resolveHostCredentials(host, { cwd: host === "vercel" ? projectRoot : context.rootDir, env: context.env, ...(context.runHostCli ? { run: context.runHostCli } : {}) })
   const target = host === "vercel" ? await (await import("./setup/deploy/vercel.ts")).resolveVercelTarget(projectRoot, context.env, link) : link
-  return { ...context, env: provisionHostEnv(context.env, credentials, target) }
+  return { ...context, env: provisionHostEnv(context.env, credentials, target), ...(!credentials.ok && credentials.unknown === "timeout" && { loginTimeout: credentials.fix }) }
 }
 
 async function planProvision(provider: ProvisionProvider, context: ProvisionFeatureContext, steps: readonly ProvisionStep[], json: boolean): Promise<ProvisionPlan> {
@@ -328,7 +328,7 @@ async function runProvision(args: string[], cliContext: ProvisionFeatureContext,
   const { context, parsed, provider, steps } = loaded
 
   if (!parsed.dryRun && !hasHostCredentials(provider, context.env)) {
-    context.stderr.write(`Provision requires ${requiredHostCredentials(provider)}. Dry-run preview does not require credentials (--dry-run).\n`)
+    context.stderr.write(context.loginTimeout ? `${context.loginTimeout}\n` : `Provision requires ${requiredHostCredentials(provider)}. Dry-run preview does not require credentials (--dry-run).\n`)
     return 1
   }
 
@@ -389,7 +389,7 @@ async function runProvisionStatus(args: string[], cliContext: ProvisionFeatureCo
   const hasCredentials = hasHostCredentials(provider, context.env)
   const { actions, checked, warnings } = hasCredentials
     ? await planProvision(provider, context, steps, parsed.json)
-    : { actions: [], checked: false, warnings: [`provision: plan not checked, missing ${requiredHostCredentials(provider)}.`] }
+    : { actions: [], checked: false, warnings: [context.loginTimeout ?? `provision: plan not checked, missing ${requiredHostCredentials(provider)}.`] }
   const pending = actions.filter(({ action }) => action.pending ?? !action.exists).length
 
   if (parsed.json) {

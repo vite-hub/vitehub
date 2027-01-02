@@ -299,6 +299,7 @@ async function runDeploy(args: SetupDeployArgs, context: ViteHubCliContext): Pro
   const { host, link: savedLink } = await deployTarget(project, links, args.host, context.env)
   if (args.preview && host === "deno") throw setupFailure(cliErrorDiagnostics.SETUP_DEPLOY_PREVIEW_UNSUPPORTED({ host }), setupExitCodes.conflict)
   const credentials = await resolveHostCredentials(host, { cwd: project.root, env: context.env, ...(context.runHostCli ? { run: context.runHostCli } : {}) })
+  if (!credentials.ok && credentials.unknown === "timeout") throw setupFailure(cliErrorDiagnostics.SETUP_CREDENTIALS_TIMEOUT(), setupExitCodes.error)
   const vercelModule = host === "vercel" ? await import("./deploy/vercel.ts") : undefined
   const vercelLogin = vercelModule && !credentials.ok ? await vercelModule.hasVercelLogin(project.root, context) : false
   if (args.temporary && vercelLogin) throw temporaryUnsupported("It is for a machine without a vercel login, and a saved CLI login was found.")

@@ -1003,6 +1003,19 @@ export default {
     expect(process.env.VERCEL_TOKEN).toBe(originalToken)
   })
 
+  it("reports a Wrangler timeout before applying provision steps", async () => {
+    const rootDir = await createTempDir()
+    const { exitCode, stderr } = await runCli({
+      args: ["provision", "run", "--host", "cloudflare"],
+      ...stepOptions(rootDir, [{ id: "test:cloudflare", provider: "cloudflare", plan: async () => [] }]),
+      runHostCli: async () => ({ exitCode: null, timedOut: true, stdout: "" }),
+    })
+
+    expect(exitCode).toBe(1)
+    expect(stderr).toContain("Wrangler did not answer")
+    expect(stderr).not.toContain("Provision requires")
+  })
+
   it("provisions with the token and account of a wrangler login", async () => {
     const rootDir = await createTempDir()
     const plan = vi.fn(async (_context: ProvisionContext) => [])

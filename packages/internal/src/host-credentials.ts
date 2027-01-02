@@ -10,14 +10,15 @@ export type CredentialSource = "env" | "host-cli"
 
 export type HostCredentials =
   | { ok: true, host: CredentialHost, source: CredentialSource, token: string, accountId?: string, teamId?: string }
-  | { ok: false, host: CredentialHost, missing: readonly string[], fix: string }
+  | { ok: false, host: CredentialHost, missing: readonly string[], fix: string, unknown?: "timeout" }
 
 /** Credential status without the token, safe for `status` and JSON output. */
 export type HostCredentialsDescription =
   | { ok: true, host: CredentialHost, source: CredentialSource, accountId?: string, teamId?: string }
-  | { ok: false, host: CredentialHost, missing: readonly string[], fix: string }
+  | { ok: false, host: CredentialHost, missing: readonly string[], fix: string, unknown?: "timeout" }
 
 export interface HostCliRunResult {
+  timedOut?: boolean
   exitCode: number | null
   stdout: string
   stderr?: string
@@ -81,7 +82,7 @@ export async function resolveHostCredentials(host: CredentialHost, context: Host
   if (fromEnv) return { ok: true, host, source: "env", ...fromEnv }
   if (host === "cloudflare") {
     const token = await readWranglerToken(context)
-    if (token === hostCliTimedOut) return { ok: false, host, missing: missingFixes[host].missing, fix: wranglerTimedOutFix }
+    if (token === hostCliTimedOut) return { ok: false, host, missing: [], fix: wranglerTimedOutFix, unknown: "timeout" }
     if (token) {
       const accountId = trimmed(context.env.CLOUDFLARE_ACCOUNT_ID) ?? await readWranglerAccountId(context)
       return { ok: true, host, source: "host-cli", token, ...(accountId && { accountId }) }
@@ -130,7 +131,7 @@ async function runJson(context: HostCredentialsContext, command: string, args: r
   finally {
     if (cwd) await rm(cwd, { force: true, recursive: true })
   }
-  if (result.exitCode === null) return hostCliTimedOut
+  if (result.timedOut) return hostCliTimedOut
   if (result.exitCode !== 0) return
   try {
     return JSON.parse(result.stdout)
@@ -168,13 +169,20 @@ export const runHostCli: HostCliRun = (command, args, options) => new Promise((r
     env: options.env,
     shell: process.platform === "win32" && command !== process.execPath,
     stdio: ["ignore", "pipe", "ignore"],
-    timeout: HOST_CLI_TIMEOUT_MS,
     ...(options.signal ? { signal: options.signal } : {}),
   })
+  let timedOut = false
+  const deadline = setTimeout(() => {
+    timedOut = child.kill()
+  }, HOST_CLI_TIMEOUT_MS)
+  child.once("exit", () => clearTimeout(deadline))
   const chunks: Buffer[] = []
   child.stdout.on("data", (chunk: Buffer) => chunks.push(chunk))
   child.on("error", reject)
-  child.on("close", exitCode => resolve({ exitCode, stdout: Buffer.concat(chunks).toString("utf8") }))
+  child.on("close", (exitCode) => {
+    clearTimeout(deadline)
+    resolve({ exitCode, stdout: Buffer.concat(chunks).toString("utf8"), ...(timedOut && { timedOut }) })
+  })
 })
 
 function trimmed(value: string | undefined): string | undefined {
