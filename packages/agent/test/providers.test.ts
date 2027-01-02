@@ -56,6 +56,7 @@ import { resolveProviderRuntimePackages } from "../src/internal/provider-runtime
 import { createAgentInvocationContextStore } from "../src/invocation-context.ts"
 import { portableAgentWorkflowRunId } from "../src/invocation/workflow-binding.ts"
 import { resolveInputAgentInvoker } from "../src/invoker.ts"
+import { mergeDurableSteerInput } from "../src/server/durable-steer.ts"
 import { resolveModelAttachments } from "../src/internal/ai-sdk-attachments.ts"
 import { getMessageText, isAttachmentPart, resolveAttachmentData } from "../src/messages.ts"
 import { runAgentWorkflowDefinition } from "../src/runtime/workflow.ts"
@@ -14557,6 +14558,10 @@ describe("server helpers", () => {
           ? { data: `data:image/jpeg;base64,${photo(91_320).toString("base64")}`, id: part.id, mediaType: part.mediaType, type: part.type }
           : part)
       }
+      const merged = mergeDurableSteerInput({ capabilities: {}, input: payload.input }, {
+        messages: [{ id: "91320", parts: [], role: "user" }, { id: "91321", parts: [], role: "user" }],
+      })
+      expect(merged.messages?.[0]?.parts).toContainEqual(expect.objectContaining({ data: expect.stringContaining("base64,"), pendingChatAttachment: true }))
       await turns.run(payload, "earlier-version")
       expect(turns.seen[0]!["91320/attachment-1"]!.equals(photo(91_320))).toBe(true)
       expect(turns.download).not.toHaveBeenCalled()

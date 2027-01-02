@@ -149,7 +149,7 @@ export async function runDurableChatDelivery(params: RunDurableChatDeliveryParam
   let workflowRunContext = runContext
   let workflowSettlementError: DurableSteerQueueMessage["settlementError"]
   let workflowSettlementStatus: DurableSteerQueueMessage["settlementStatus"]
-  if (steerKey) workflowInput = await portableAgentWorkflowInput(referenceChatAttachments(workflowInput, thread.adapter, run?.messageId), run?.messageId)
+  if (steerKey) workflowInput = await portableAgentWorkflowInput(referenceChatAttachments(workflowInput, thread.adapter), run?.messageId)
   const currentErrorDelivery: DurableSteerErrorDelivery = {
     capabilities: workflowCapabilities,
     input: workflowInput,
@@ -195,7 +195,7 @@ export async function runDurableChatDelivery(params: RunDurableChatDeliveryParam
       const sameInvoker =
         !previous?.message?.input || (previous.message.settlementStatus === undefined && durableSteerInvokerKey(previous.message) === workflowInvokerKey)
       const coalesceHead = sameInvoker && (await state.state.queueDepth(steerQueue)) === 1
-      if (coalesceHead) workflowInput = mergeDurableSteerInput(previous?.message?.input, workflowInput)
+      if (coalesceHead) workflowInput = mergeDurableSteerInput(previous?.message, workflowInput)
       const queued: DurableSteerQueueEntry = {
         enqueuedAt: Date.now(),
         expiresAt: Number.MAX_SAFE_INTEGER,
@@ -242,7 +242,7 @@ export async function runDurableChatDelivery(params: RunDurableChatDeliveryParam
       const coalesceHead = sameInvoker && (await state.state.queueDepth(steerQueue)) === 1
       if (coalesceHead) {
         reclaimedMessage = previous?.message
-        workflowInput = mergeDurableSteerInput(previous?.message?.input, workflowInput)
+        workflowInput = mergeDurableSteerInput(previous?.message, workflowInput)
         workflowErrorDeliveries = mergeDurableSteerErrorDeliveries(previous?.message?.errorDeliveries, [currentErrorDelivery])
         reclaimedEntry = previous
       } else if (previous?.message?.input) {

@@ -138,6 +138,15 @@ it("saves a photo turn in a Workflow step that accepts 1 MiB", async () => {
   expect(model.prompts[0]).toContain("image/jpeg")
   expect(result).toMatchObject({ raw: { steps: [{}, {}, {}, { finishReason: "stop" }] }, text: "Done." })
   expect(JSON.stringify(result)).not.toContain("base64,")
+
+  const steps = Array.from({ length: 4 }, () => ({ runtimeContext: { input: { data }, name: "photo" } }))
+  const json = await runAgentWorkflowDefinition(agent, {
+    ...attempt,
+    driver: "cloudflare",
+    step: { do: save } as never,
+  }, async () => ({ raw: { steps }, text: "Done." }))
+  expect(json).toEqual({ raw: { steps: steps.map(() => ({ runtimeContext: { name: "photo" } })) }, text: "Done." })
+  expect(steps[0]?.runtimeContext.input.data).toBe(data)
 })
 
 describe.each(stores)("Workflow retry of an interrupted model Driver turn (%s)", (_name, createStore) => {

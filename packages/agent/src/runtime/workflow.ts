@@ -269,7 +269,10 @@ async function portableWorkflowResult(result: unknown): Promise<unknown> {
       return responseResult
     }
     const jsonResult = jsonWorkflowValue(result)
-    if (jsonResult !== unportableWorkflowValue) return jsonResult
+    if (jsonResult !== unportableWorkflowValue) {
+      dropRepeatedStepInput(jsonResult)
+      return jsonResult
+    }
     const agentResultKeys = ["artifacts", "finishReason", "raw", "text", "usage", "usageRecord", "warnings"]
     const providerResultMarkerKeys = ["_output", "content", "output", "provider", "steps", "totalUsage"]
     const aiSdkTextResultMarkerKeys = ["_output", "steps", "totalUsage"]
