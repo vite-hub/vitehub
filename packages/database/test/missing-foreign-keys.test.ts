@@ -165,7 +165,7 @@ describe("links without a foreign key in new tables", { timeout: 60_000 }, () =>
       "import { defineDatabase } from '@vite-hub/database'",
       customers,
       "const notes = table('notes', { customerId: text('customer_id') })",
-      "export default defineDatabase({ schema: { customers, notes } })",
+      "export default defineDatabase({ name: 'second', schema: { customers, notes } })",
     ])
     const result = await project.generate()
     expect(result.stderr).toContain("notes.customer_id")
