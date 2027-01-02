@@ -8,10 +8,11 @@
  */
 import { createRequire } from "node:module"
 
+import { createPathsMatcher } from "get-tsconfig"
 import { isAbsolute, normalize, resolve } from "pathe"
 
 import { argumentExpression, objectProperties, scanSourceFile, staticString, walk } from "@vite-hub/internal/build/scan-module"
-import { hostAliases, resolveSourceImport } from "./source-dependencies.ts"
+import { hostAliases, readInheritedTsconfig, resolveSourceImport } from "./source-dependencies.ts"
 
 import type { Argument, Expression, ObjectExpression, ScannedModule } from "@vite-hub/internal/build/scan-module"
 import type { SnapshotEntity } from "./owned-tables.ts"
@@ -49,7 +50,7 @@ function findLinkedTable(column: string, tables: readonly string[]): string | un
   return matches.find(table => nameKey(table) === nameKey(link)) ?? matches[0]
 }
 
-function collectModules(file: string, alias: Record<string, string>, modules: Map<string, ScannedModule>): void {
+function collectModules(file: string, alias: Record<string, string>, matchPaths: ReturnType<typeof createPathsMatcher>, modules: Map<string, ScannedModule>): void {
   if (modules.has(file) || file.includes("/node_modules/") || !/\.[cm]?[jt]sx?$/.test(file)) return
   const module = scanSourceFile(file)
   modules.set(file, module)
@@ -58,10 +59,13 @@ function collectModules(file: string, alias: Record<string, string>, modules: Ma
     const specifier = statement.source?.value
     if (!specifier) continue
     const prefix = Object.keys(alias).find(name => specifier === name || specifier.startsWith(`${name}/`))
-    const path = prefix ? alias[prefix] + specifier.slice(prefix.length) : specifier
-    if (!path.startsWith(".") && !isAbsolute(path)) continue
-    const imported = resolveSourceImport(path, file, createRequire(file))
-    if (imported) collectModules(normalize(imported), alias, modules)
+    const paths = prefix ? [alias[prefix] + specifier.slice(prefix.length)] : specifier.startsWith(".") || isAbsolute(specifier) ? [specifier] : matchPaths?.(specifier) ?? []
+    for (const path of paths) {
+      const imported = resolveSourceImport(path, file, createRequire(file))
+      if (!imported) continue
+      collectModules(normalize(imported), alias, matchPaths, modules)
+      break
+    }
   }
 }
 
@@ -103,8 +107,9 @@ function readSchemaColumns(modules: Iterable<ScannedModule>): Map<string, Schema
 }
 
 /** Lists the unexplained links of `newTables`. `ddl` is the full snapshot, and `schemaFiles` are the Definition files. */
-export function findMissingForeignKeys({ alias = {}, ddl, newTables, schemaFiles }: {
+export function findMissingForeignKeys({ alias = {}, configDir, ddl, newTables, schemaFiles }: {
   alias?: Record<string, string>
+  configDir: string
   ddl: readonly SnapshotEntity[]
   newTables: readonly string[]
   schemaFiles: readonly string[]
@@ -120,8 +125,10 @@ export function findMissingForeignKeys({ alias = {}, ddl, newTables, schemaFiles
   })
   if (!links.length) return []
   const modules = new Map<string, ScannedModule>()
+  const config = readInheritedTsconfig(configDir)
+  const matchPaths = config && createPathsMatcher(config)
   const aliases = Object.fromEntries(hostAliases(alias))
-  for (const file of schemaFiles) collectModules(normalize(resolve(file)), aliases, modules)
+  for (const file of schemaFiles) collectModules(normalize(resolve(file)), aliases, matchPaths, modules)
   const columns = readSchemaColumns(modules.values())
   return links.flatMap((link) => {
     const column = columns.get(JSON.stringify([link.table, nameKey(link.column)]))
