@@ -67,34 +67,40 @@ function collectModules(file: string, alias: Record<string, string>, matchPaths:
   }
 }
 
-function columnsObject(argument: Argument | undefined, constants: ReadonlyMap<string, ObjectExpression>): ObjectExpression | undefined {
+type Constants = ReadonlyMap<string, Expression>
+
+function localValue(argument: Argument | undefined, constants: Constants): Expression | undefined {
   const value = argumentExpression(argument)
-  const columns = value?.type === "ArrowFunctionExpression" && value.body.type !== "BlockStatement" ? argumentExpression(value.body) : value
-  if (columns?.type === "Identifier") return constants.get(columns.name)
+  return value?.type === "Identifier" ? constants.get(value.name) : value
+}
+
+function columnsObject(argument: Argument | undefined, constants: Constants): ObjectExpression | undefined {
+  const value = localValue(argument, constants)
+  const columns = value?.type === "ArrowFunctionExpression" && value.body.type !== "BlockStatement" ? localValue(value.body, constants) : value
   return columns?.type === "ObjectExpression" ? columns : undefined
 }
 
-function columnName(value: Expression | undefined): string | undefined {
-  let call = value
+function columnName(value: Expression | undefined, constants: Constants): string | undefined {
+  let call = localValue(value, constants)
   while (call?.type === "CallExpression" && call.callee.type === "MemberExpression" && call.callee.object.type === "CallExpression") call = call.callee.object
-  return call?.type === "CallExpression" ? staticString(argumentExpression(call.arguments[0])) : undefined
+  return call?.type === "CallExpression" ? staticString(localValue(call.arguments[0], constants)) : undefined
 }
 
 function readSchemaColumns(modules: Iterable<ScannedModule>): Map<string, SchemaColumn> {
   const columns = new Map<string, SchemaColumn>()
   for (const { comments, file, program, source } of modules) {
-    const constants = new Map<string, ObjectExpression>()
+    const constants = new Map<string, Expression>()
     for (const statement of program.body) {
       const declaration = statement.type === "ExportNamedDeclaration" ? statement.declaration : statement
       if (declaration?.type !== "VariableDeclaration" || declaration.kind !== "const") continue
       for (const { id, init } of declaration.declarations) {
-        const value = argumentExpression(init ?? undefined)
-        if (id.type === "Identifier" && value?.type === "ObjectExpression") constants.set(id.name, value)
+        const value = localValue(init ?? undefined, constants)
+        if (id.type === "Identifier" && value) constants.set(id.name, value)
       }
     }
     walk(program, (node) => {
       if (node.type !== "CallExpression") return
-      const table = staticString(argumentExpression(node.arguments[0]))
+      const table = staticString(localValue(node.arguments[0], constants))
       const object = table === undefined ? undefined : columnsObject(node.arguments[1], constants)
       if (!object) return
       let previousEnd = object.start
@@ -106,7 +112,7 @@ function readSchemaColumns(modules: Iterable<ScannedModule>): Map<string, Schema
           && (comment.start >= start ? !source.slice(end, comment.start).includes("\n") : index === 0 || source.slice(previousEnd, comment.start).includes("\n"))
           && reason.test(source.slice(comment.start, comment.end)))
         previousEnd = end
-        const name = columnName(property.value) ?? property.key
+        const name = columnName(property.value, constants) ?? property.key
         if (name) columns.set(JSON.stringify([table, nameKey(name)]), { explained, file, line: source.slice(0, start).split("\n").length })
       }
     })
