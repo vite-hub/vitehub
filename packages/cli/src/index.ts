@@ -425,6 +425,7 @@ export async function runViteHubCli(options: RunViteHubCliOptions = {}): Promise
   // SAFETY: The default Node stream is adapted to the narrower ViteHub stream contract, as in withStdoutOnStderr().
   const stdout: ViteHubCliStream = { isTTY: options.stdout ? options.stdout.isTTY : process.stdout.isTTY, write: options.stdout ? options.stdout.write.bind(options.stdout) : getStableStdoutWrite() as ViteHubCliStream["write"] }
   const stderr = options.stderr || ({
+    isTTY: process.stderr.isTTY,
     write: (chunk: string | Uint8Array, encoding?: BufferEncoding | ((error?: Error | null) => void), callback?: (error?: Error | null) => void) => typeof encoding === "function"
       ? process.stderr.write(chunk, encoding)
       : process.stderr.write(chunk, encoding, callback),
