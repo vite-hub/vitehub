@@ -2,7 +2,7 @@ import { isRuntimeRecord } from "../internal/runtime-type.ts"
 import { isUint8ArrayValue } from "../messages.ts"
 
 const OTLP_MAX_BODY_BYTES = 4 * 1024 * 1024
-const OTLP_MAX_SPANS = 512
+export const OTLP_MAX_SPANS = 512
 const OTLP_MAX_ATTRIBUTES = 64
 const OTLP_MAX_STRING_LENGTH = 64 * 1024
 const utf8Decoder = new TextDecoder()

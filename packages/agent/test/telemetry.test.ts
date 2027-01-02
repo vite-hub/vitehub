@@ -7,6 +7,7 @@ import { defineAgent, defineCapability, type AgentTelemetry, type AgentTelemetry
 import { runAgentWithContext, streamAgentInline } from "../src/internal/agent-run.ts"
 import { cloudflareTracing } from "../src/cloudflare/tracing.ts"
 import { otlp } from "../src/capabilities.ts"
+import { parseOtlpTraces } from "../src/otlp/parse.ts"
 import { otlpHttpJson } from "../src/telemetry.ts"
 import { agentTelemetryConfigurationFingerprint, getAgentTelemetryConfiguration, setAgentTelemetryConfiguration, updateAgentTelemetryConfiguration } from "../src/internal/agent-telemetry.ts"
 
@@ -463,6 +464,25 @@ describe("Agent telemetry", () => {
       name: "agent.ready",
       timeUnixNano: String(BigInt(Date.parse("2026-01-01T00:00:00.001Z")) * 1_000_000n),
     }])
+  })
+
+  it("sends the spans of a long run in requests that OTLP ingest accepts", async () => {
+    const fetch = stubFetch()
+    const traceId = "0123456789abcdef0123456789abcdef"
+    const spans = Array.from({ length: 1025 }, (_, index) => ({
+      name: "agent.step",
+      spanId: (index + 1).toString(16).padStart(16, "0"),
+      endTime: "2026-01-01T00:00:00.010Z",
+      startTime: "2026-01-01T00:00:00.000Z",
+      status: { code: "OK" as const },
+      traceId,
+    }))
+
+    await otlpHttpJson({ endpoint: "https://telemetry.example/otlp" })({ agent: {}, runtime: otlpRuntime(), signal: "traces", spans })
+
+    const requests = fetch.mock.calls.map(([, request]) => parseOtlpTraces(JSON.parse(String(request?.body))))
+    expect(requests.map(request => request.ok && request.spans.length)).toEqual([512, 512, 1])
+    expect(requests.flatMap(request => request.ok ? request.spans.map(span => span.spanId) : [])).toEqual(spans.map(span => span.spanId))
   })
 
   it("preserves an unset span status in OTLP/HTTP JSON", async () => {
