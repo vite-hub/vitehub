@@ -9,7 +9,10 @@ import { readSourceText } from "../source-files.ts"
 import { isRecord } from "../object.ts"
 
 /** Resolve the default Agent export and its local aliases without running the module. */
-export function agentModuleBindings(module: ReturnType<typeof scanModuleText>, name = "default") {
+export function agentModuleBindings(module: ReturnType<typeof scanModuleText>, name = "default"): {
+  exported: Expression | undefined
+  resolveBinding: (value: Expression | undefined) => Expression | undefined
+} {
   const bindings = new Map<string, Expression>()
   for (const statement of module.program.body) {
     const declaration = statement.type === "ExportNamedDeclaration" ? statement.declaration : statement
