@@ -1784,6 +1784,7 @@ describe("vitehub database migrate with D1 over HTTP", () => {
       "0019_console_auth_and_site_access_indexes.sql",
       "0020_oauth_columns.sql",
       "0021_project_link_tables.sql",
+      "0022_auth_unique_indexes.sql",
     ]
     const { migrationsDir, ...project } = await createProject()
     project.database.cloudflare = { binding: "DB", databaseId: "database-id", http: true, migrationsDir }

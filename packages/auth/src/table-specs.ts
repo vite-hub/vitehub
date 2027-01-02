@@ -49,7 +49,7 @@ export interface AuthTableIndex {
 
 export interface AuthTableSpec {
   fields: Readonly<Record<string, AuthTableField>>
-  /** Unique indexes on more than one field. */
+  /** Unique indexes, each on one or more fields. An existing table gets one without a rebuild. */
   unique?: readonly (readonly string[])[]
   /** Additional non-unique indexes for common query patterns. */
   indexes?: readonly AuthTableIndex[]
@@ -96,9 +96,7 @@ const coreTableSpecs = {
       createdAt: { type: "date", required: true, defaultValue: "now" },
       updatedAt: { type: "date", required: true, onUpdate: true },
     },
-    indexes: [
-      { name: "account_provider_account_idx", columns: ["providerId", "accountId"] },
-    ],
+    unique: [["providerId", "accountId"]],
   },
   verification: {
     fields: {
@@ -278,7 +276,7 @@ const coreTableSpecs = {
       role: { type: "string", required: true, defaultValue: "member" },
       createdAt: { type: "date", required: true },
     },
-    indexes: [{ name: "member_userId_organizationId_idx", columns: ["userId", "organizationId"] }],
+    unique: [["userId", "organizationId"]],
   },
   invitation: {
     fields: {
@@ -309,6 +307,7 @@ const coreTableSpecs = {
       createdAt: { type: "date" },
       aaguid: { type: "string" },
     },
+    unique: [["credentialID"]],
   },
 } as const
 

@@ -7,6 +7,7 @@ import { createScheduleNitroConfig } from "../src/vite.ts"
 import { scheduleProject } from "./support/setup.ts"
 
 type InternalOptions = NonNullable<Parameters<typeof createScheduleNitroConfig>[0]> & {
+  leaseDatabaseImport?: string
   memoryProcessStores?: boolean
   runDatabase?: { from: string, name: string }
 }
@@ -17,7 +18,7 @@ async function generate(options: Partial<InternalOptions> & { nitro?: unknown },
   const root = await scheduleProject("vitehub-schedule-history-", {
     "src/cleanup.schedule.ts": "export default defineSchedule({ cron: '0 0 * * *', run: () => {} })\n",
   })
-  await createScheduleNitroConfig({ command: "build", root, runDatabase, ...options } as InternalOptions)
+  await createScheduleNitroConfig({ command: "build", root, runDatabase, leaseDatabaseImport: "@vite-hub/database", ...options } as InternalOptions)
   return await readFile(join(root, ".vitehub/nitro/schedule", file), "utf8")
 }
 
@@ -36,13 +37,19 @@ describe("Schedule run history on hosts with a Default Database", () => {
     expect(plugin).toContain("createMemoryScheduleRunStore")
   })
 
+  it("gets the Database lease store inside the Cloudflare scheduled event", async () => {
+    const plugin = await generate({ nitro: { preset: "cloudflare-module" }, providerOutput: "nitro" }, "plugin.ts")
+    expect(plugin).toContain('import { useLeases } from "@vite-hub/database"')
+    expect(plugin).toContain("run: createHostScheduleRunner(useLeases())")
+  })
+
   it("records the runs of Vercel cron routes in the Database", async () => {
     const options = { nitro: { preset: "vercel" }, providerOutput: "nitro" } as const
     const plugin = await generate(options, "plugin.ts")
     const runner = await generate(options, "runner.mjs")
 
     expect(plugin).toContain("setScheduleRunStore(createKVScheduleRunStore({ kvStore: useScheduleStorage({ database: \"default\" }) }))")
-    expect(runner).toContain("import { executeStaticSchedule } from")
+    expect(runner).toContain("createHostScheduleRunner(useLeases())")
     expect(runner).not.toMatch(/import \{ executeStaticSchedule, /)
   })
 
@@ -51,7 +58,7 @@ describe("Schedule run history on hosts with a Default Database", () => {
     const plugin = await generate(options, "plugin.ts")
     const runner = await generate(options, "runner.mjs")
 
-    expect(runner).toContain("import { executeStaticSchedule } from")
+    expect(runner).toContain("createHostScheduleRunner(useLeases())")
     expect(plugin).toContain("kvStore: useScheduleStorage({ database: \"default\" })")
     expect(plugin).toContain("scheduleRunStore: createKVScheduleRunStore(scheduleStoreOptions)")
   })

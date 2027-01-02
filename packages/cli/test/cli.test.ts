@@ -111,6 +111,20 @@ describe("ViteHub CLI", () => {
     expect(stdout.output()).toBe("")
   })
 
+  it("passes the terminal flag to commands when stderr defaults to process.stderr", async () => {
+    const descriptor = Object.getOwnPropertyDescriptor(process.stderr, "isTTY")
+    Object.defineProperty(process.stderr, "isTTY", { configurable: true, value: true })
+    onTestFinished(() => {
+      if (descriptor) Object.defineProperty(process.stderr, "isTTY", descriptor)
+      else Reflect.deleteProperty(process.stderr, "isTTY")
+    })
+
+    const run = vi.fn()
+    const loadConfig = pluginsConfig([namespacePlugin([{ name: "probe", features: [{ name: "terminal", run }] }])])
+    expect(await runViteHubCli({ args: ["probe", "terminal"], loadConfig })).toBe(0)
+    expect(run).toHaveBeenCalledWith([], expect.objectContaining({ stderr: expect.objectContaining({ isTTY: true }) }))
+  })
+
   it("passes the contributed public URL to commands", async () => {
     const run = vi.fn()
     const { exitCode } = await runCli({
