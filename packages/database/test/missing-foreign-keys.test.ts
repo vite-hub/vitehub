@@ -253,10 +253,14 @@ describe("links without a foreign key in new tables", { timeout: 60_000 }, () =>
       "}",
     ])
     await write("")
+    await project.write("server/schema/fields.ts", ["export * from './columns'"])
+    await project.write("server/schema/index.ts", ["export { feedbackColumns } from './fields'"])
     await project.define([
-      "import { feedbackColumns as columns } from '../../schema/columns'",
+      "import { feedbackColumns as columns } from '../../schema/index'",
       customers,
       "const feedback = table('feedback', columns)",
+      "function registerDefaults() {}",
+      "registerDefaults('feedback', { customerId: null })",
     ], "customers, feedback")
     expect((await project.generate()).stderr).toContain("server/schema/columns.ts:3 feedback.customer_id")
     await write(" // No foreign key: feedback survives account deletion.")

@@ -120,24 +120,47 @@ function exportedValues(module: ScannedModule) {
   return { exported, values }
 }
 
+function resolveExport(module: ScannedModule, name: string, imports: WeakMap<Node, ScannedModule>, seen = new Set<ScannedModule>()): { module: ScannedModule, value: Expression, values: Constants } | undefined {
+  if (seen.has(module)) return
+  seen.add(module)
+  const { exported, values } = exportedValues(module)
+  const value = exported.get(name)
+  if (value) return { module, value, values }
+  for (const statement of module.program.body) {
+    const dependency = imports.get(statement)
+    if (!dependency) continue
+    if (statement.type === "ExportNamedDeclaration") {
+      const match = statement.specifiers.find(item => item.exported.type === "Identifier" && item.exported.name === name)
+      if (match?.local.type === "Identifier") return resolveExport(dependency, match.local.name, imports, seen)
+    }
+  }
+  if (name === "default") return
+  for (const statement of module.program.body) {
+    if (statement.type !== "ExportAllDeclaration" || statement.exported) continue
+    const dependency = imports.get(statement)
+    const result = dependency && resolveExport(dependency, name, imports, seen)
+    if (result) return result
+  }
+}
+
 function readSchemaColumns(modules: Iterable<ScannedModule>, imports: WeakMap<Node, ScannedModule>): Map<string, SchemaColumn> {
   const columns = new Map<string, SchemaColumn>()
   const owners = new WeakMap<Node, { module: ScannedModule, values: Constants }>()
   for (const module of modules) {
     const { program } = module
     const imported = new Map<string, Expression>()
+    const tableNames = new Set(["table", "pgTable", "sqliteTable"])
     for (const statement of program.body) {
       if (statement.type !== "ImportDeclaration") continue
       const dependency = imports.get(statement)
-      if (!dependency) continue
-      const { exported, values } = exportedValues(dependency)
       for (const specifier of statement.specifiers) {
         if (specifier.type === "ImportNamespaceSpecifier") continue
         const name = specifier.type === "ImportDefaultSpecifier" ? "default" : specifier.imported.type === "Identifier" ? specifier.imported.name : specifier.imported.value
-        const value = exported.get(name)
-        if (!value) continue
-        imported.set(specifier.local.name, value)
-        owners.set(value, { module: dependency, values })
+        if (tableNames.has(name)) tableNames.add(specifier.local.name)
+        const binding = dependency && resolveExport(dependency, name, imports)
+        if (!binding) continue
+        imported.set(specifier.local.name, binding.value)
+        owners.set(binding.value, binding)
       }
     }
     const active = new Set<Factory>()
@@ -186,6 +209,8 @@ function readSchemaColumns(modules: Iterable<ScannedModule>, imports: WeakMap<No
           visit(factory.body, values, functions)
           active.delete(factory)
         }
+        const callee = node.callee.type === "MemberExpression" ? node.callee.property : node.callee
+        if (callee.type !== "Identifier" || !tableNames.has(callee.name)) return
         const table = staticString(localValue(node.arguments[0], constants))
         const object = table === undefined ? undefined : columnsObject(node.arguments[1], constants)
         if (!object) return
