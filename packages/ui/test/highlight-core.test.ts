@@ -109,6 +109,32 @@ describe("highlightCode caching, ansi fast-path, and dedupe", () => {
   });
 });
 
+describe("highlightCode on a stalled machine", () => {
+  it("highlights again when the clock jumped past the line time limit", async () => {
+    const code = "const answer = compute(1, 2)";
+    vi.resetModules();
+    const expected = await (await import("../src/internal/highlight-core.ts")).highlightCode(code, "ts");
+    vi.resetModules();
+    const mod = await import("../src/internal/highlight-core.ts");
+    await mod.highlightCode("warm", "ts");
+    let stalledReads = 6;
+    let offset = 0;
+    const now = Date.now.bind(Date);
+    const clock = vi.spyOn(Date, "now").mockImplementation(() => {
+      if (stalledReads-- > 0) offset += 600;
+      return now() + offset;
+    });
+    try {
+      expect(expected[0]!.length).toBeGreaterThan(5);
+      expect(await mod.highlightCode(code, "ts")).toEqual(expected);
+      expect(stalledReads).toBeLessThan(0);
+    } finally {
+      clock.mockRestore();
+      vi.resetModules();
+    }
+  });
+});
+
 describe("createCodeHighlight", () => {
   it("never shows an older highlight that ends after a newer one", async () => {
     const shown: unknown[] = [];

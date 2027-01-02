@@ -11,6 +11,7 @@ export type HighlightedLine = readonly HighlightedToken[];
 
 const HIGHLIGHT_CACHE_LIMIT = 256;
 const HIGHLIGHT_CACHE_MAX_LENGTH = 32_768;
+const TOKENIZE_TIME_LIMIT = 500;
 
 const highlightCache = new Map<string, HighlightedLine[]>();
 const loadingLanguages = new Map<string, Promise<void>>();
@@ -103,7 +104,12 @@ async function ansiCodeLines(source: string): Promise<HighlightedLine[]> {
   return source.replace(/\n$/, "").split(/\r?\n/).map((line) => (line.length > 0 ? [{ content: line, style: ansiStyle }] : []));
 }
 
-/** Highlights `code` with Shiki. A language Shiki does not load here gives the plain lines. */
+/**
+ * Highlights `code` with Shiki. A language Shiki does not load here gives the plain lines.
+ * Shiki stops a line that takes longer than the time limit and colors the rest of it wrong. A pass can only have
+ * stopped a line when the pass itself ran longer than the limit, which also happens on a stalled machine, so such a
+ * pass runs once more.
+ */
 export async function highlightCode(code: string, language: string): Promise<HighlightedLine[]> {
   const requested = language.toLowerCase();
   const lang = aliases.get(requested) ?? requested;
@@ -135,11 +141,15 @@ export async function highlightCode(code: string, language: string): Promise<Hig
     }
     await pending;
   }
-  const { tokens } = instance.codeToTokens(code.replace(/\n$/, ""), {
+  const tokenize = () => instance.codeToTokens(code.replace(/\n$/, ""), {
     defaultColor: false,
     lang,
     themes: { dark: "github-dark-default", light: "github-light-default" },
+    tokenizeTimeLimit: TOKENIZE_TIME_LIMIT,
   });
+  const startedAt = Date.now();
+  let { tokens } = tokenize();
+  if (Date.now() - startedAt > TOKENIZE_TIME_LIMIT) ({ tokens } = tokenize());
   const lines = tokens.map((line) => line.map((token) => ({ content: token.content, style: token.htmlStyle })));
   if (cacheKey !== undefined) writeHighlightCache(cacheKey, lines);
   return lines;
