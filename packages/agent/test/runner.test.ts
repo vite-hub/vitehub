@@ -48,6 +48,8 @@ describe("Agent discovery with a runner", () => {
   it.each([
     'export { default } from "../../lib/learner"',
     'import learner from "../../lib/learner"; export { learner as default }',
+    'import learner from "../../lib/learner"; const selected = learner; export default selected',
+    'import learner from "../../lib/learner"; const first = learner; const second = first; export { second as default }',
     'import { default as learner } from "../../lib/learner"; export default learner',
   ])("uses the placement and metadata of %s", async (entry) => {
     const discover = await project({

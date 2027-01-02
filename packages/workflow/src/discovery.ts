@@ -2,7 +2,7 @@ import { readdirSync, statSync } from "node:fs"
 import { relative } from "node:path"
 
 import { normalize, resolve } from "pathe"
-import { flatAgentProjectSourceRoot, resolveAgentReExport } from "@vite-hub/internal/build/colocated-agent-files"
+import { agentModuleBindings, flatAgentProjectSourceRoot, resolveAgentReExport } from "@vite-hub/internal/build/colocated-agent-files"
 
 import {
   createDirectoryDefinitionSource,
@@ -17,10 +17,9 @@ import {
   sortDefinitions,
 } from "@vite-hub/internal/definition-catalog"
 import { createModuleSuffixDefinitionSource } from "@vite-hub/internal/build/suffix-definitions"
-import { argumentExpression, defaultExportExpression, findProperty, maskLiterals, scanModuleText, unwrapExpression } from "@vite-hub/internal/build/scan-module"
+import { argumentExpression, findProperty, maskLiterals, scanModuleText } from "@vite-hub/internal/build/scan-module"
 import { deriveFromSource, readSourceText } from "@vite-hub/internal/source-files"
 
-import type { Expression } from "@vite-hub/internal/build/scan-module"
 import type { CollectedWorkflowContribution } from "./contributions.ts"
 import type { DiscoveredWorkflowDefinition } from "./types.ts"
 import { describeWorkflowContribution } from "./contributions.ts"
@@ -83,24 +82,10 @@ function isSourceFile(file: string) {
 
 function agentOptionsObject(source: string, file: string) {
   const module = scanModuleText(source, file)
-  const bindings = new Map<string, Expression>()
-  for (const statement of module.program.body) {
-    const declaration = statement.type === "ExportNamedDeclaration" ? statement.declaration : statement
-    if (declaration?.type !== "VariableDeclaration") continue
-    for (const binding of declaration.declarations) {
-      if (binding.id.type === "Identifier" && binding.init) bindings.set(binding.id.name, unwrapExpression(binding.init))
-    }
-  }
-  function resolveBinding(value: Expression | undefined) {
-    const seen = new Set<string>()
-    while (value?.type === "Identifier" && bindings.has(value.name) && !seen.has(value.name)) {
-      seen.add(value.name)
-      value = bindings.get(value.name)
-    }
-    return value
-  }
-  const call = resolveBinding(defaultExportExpression(module))
-  if (call?.type !== "CallExpression" || call.callee.type !== "Identifier" || !agentFactoryNames(source).includes(call.callee.name)) return
+  const { exported: call, resolveBinding } = agentModuleBindings(module)
+  if (call?.type !== "CallExpression" || call.callee.type !== "Identifier") return
+  const factory = resolveBinding(call.callee)
+  if (factory?.type !== "Identifier" || !agentFactoryNames(source).includes(factory.name)) return
   const options = resolveBinding(argumentExpression(call.arguments[0]))
   return options?.type === "ObjectExpression" ? options : undefined
 }

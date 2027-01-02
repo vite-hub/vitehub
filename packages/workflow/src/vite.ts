@@ -10,7 +10,7 @@ import { resolve } from "node:path"
 import { encodeProviderOutputAliases, resolveViteHubBundleDefines } from "@vite-hub/internal/build/bundle-options"
 import { contributeProviderDeploymentOutput, createDefaultCloudflareOutputRoot, createDefaultVercelOutputRoot, createProviderDeploymentOutputGenerationState, finalizeProviderDeploymentOutputs, getProviderOutputCatalog, getProviderRuntimeModule, getVercelRuntimePackages, shouldSkipViteProviderBuild, useProviderOutputCatalog } from "@vite-hub/internal/build/deployment-output"
 import { providerOutputAliasSources, removeProviderOutputArtifactDir, retainProviderOutputAliases, retainProviderOutputSources } from "@vite-hub/internal/build/provider-output-sources"
-import { collectViteHubProviderImportAliases, contributeServerEnv, createNoExternalAddition, createProviderOutputEnvironmentOwner, isServerEnvironment, resolveNitroVercelFunctionName, resolveViteHubProjectRoot, VITEHUB_NITRO_CONFIG_CONTEXT, VITEHUB_PROJECT_ROOT, VITEHUB_SERVER_DIRS, viteHubGeneratedOwner, findDatabasePlugin, type DatabaseVitePlugin } from "@vite-hub/internal/build/vite"
+import { collectViteHubProviderImportAliases, contributeServerEnv, createNoExternalAddition, createProviderOutputEnvironmentOwner, isServerEnvironment, prepareViteHubProviderSources, resolveNitroVercelFunctionName, resolveViteHubProjectRoot, VITEHUB_NITRO_CONFIG_CONTEXT, VITEHUB_PROJECT_ROOT, VITEHUB_SERVER_DIRS, viteHubGeneratedOwner, findDatabasePlugin, type DatabaseVitePlugin } from "@vite-hub/internal/build/vite"
 import { normalizeHosting } from "@vite-hub/internal/hosting"
 import { createNitroServerKit } from "@vite-hub/internal/nitro-kit"
 import { errorCode } from "@vite-hub/internal/runtime/request-log"
@@ -236,9 +236,14 @@ export function hubWorkflow(workflow?: WorkflowOptions, internalOptions: Interna
     }
   }
 
+  function providerPlugins(config: ResolvedConfig) {
+    // SAFETY: Each Vite plugin can contribute optional provider aliases and source preparation hooks.
+    return config.plugins as Array<Plugin & ViteHubProviderImportContributor>
+  }
+
   async function providerImportAliases(config = resolved): Promise<Record<string, string>> {
     if (!config) return { ...internalOptions?.providerImportAliases }
-    const contributedAliases = await collectViteHubProviderImportAliases(config.plugins as Array<Plugin & ViteHubProviderImportContributor>)
+    const contributedAliases = await collectViteHubProviderImportAliases(providerPlugins(config))
     return {
       ...encodeProviderOutputAliases(config.resolve.alias),
       ...contributedAliases,
@@ -268,6 +273,7 @@ export function hubWorkflow(workflow?: WorkflowOptions, internalOptions: Interna
           roots: [config.root],
         })
       : undefined
+    if (retainedSources) await prepareViteHubProviderSources(providerPlugins(config), retainedSources)
     const definitionRootDir = retainedSources?.resolve(config.root) ?? config.root
     const retainedServerDirs = workflowServerDirs?.map(directory => retainedSources?.resolve(directory) ?? directory)
     const retainedAgentInstructions = new Map([...providerSources.agentInstructions]
@@ -759,6 +765,7 @@ export function hubWorkflow(workflow?: WorkflowOptions, internalOptions: Interna
           ],
           roots: [config.root],
         })
+        if (retainsSources) await prepareViteHubProviderSources(providerPlugins(config), retainedSources)
         const retainedImportAliases = retainProviderOutputAliases(importAliases, retainedSources)
         const retainedRuntimeImportAliases = {
           cloudflare: retainProviderOutputAliases(runtimeImportAliases.cloudflare, retainedSources),
