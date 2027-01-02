@@ -258,6 +258,25 @@ describe("links without a foreign key in new tables", { timeout: 60_000 }, () =>
     expect(await project.folders()).toEqual([])
   })
 
+  it("checks imported factories and column objects that import their SQL names", async () => {
+    const project = await createProject("sqlite")
+    await project.write("server/schema/names.ts", ["export const customerColumn = 'customer_id'"])
+    await project.write("server/schema/fields.ts", [
+      "import { customerColumn } from './names'",
+      "export const columns = { customer: text(customerColumn) }",
+      "export const makeTable = (name, columns) => table(name, columns)",
+    ])
+    await project.define([
+      "import { columns, makeTable } from '../../schema/fields'",
+      customers,
+      "const feedback = makeTable('feedback', { customerId: text('customer_id') })",
+      "const orders = table('orders', columns)",
+    ], "customers, feedback, orders")
+    const result = await project.generate()
+    expect(result.stderr).toContain("server/databases/default/index.ts:5 feedback.customer_id")
+    expect(result.stderr).toContain("server/schema/fields.ts:3 orders.customer_id")
+  })
+
   it("uses the imported builder's own column name constant", async () => {
     const project = await createProject("sqlite")
     await project.write("server/schema/columns.ts", ["const name = 'customer_id'", "export const field = text(name)"])

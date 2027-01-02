@@ -98,8 +98,8 @@ function columnName(value: Expression | undefined, constants: Constants): string
 
 type Factory = Extract<Node, { params: unknown, body: unknown, async: boolean }>
 
-function exportedValues(module: ScannedModule) {
-  const values = new Map<string, Expression>()
+function exportedValues(module: ScannedModule, bindings?: Constants) {
+  const values = new Map(bindings)
   const exported = new Map<string, Expression>()
   for (const statement of module.program.body) {
     const declaration = statement.type === "ExportNamedDeclaration" ? statement.declaration : statement
@@ -172,6 +172,8 @@ function resolveExport(module: ScannedModule, name: string, imports: WeakMap<Nod
 function readSchemaColumns(modules: Iterable<ScannedModule>, imports: WeakMap<Node, ScannedModule>): Map<string, SchemaColumn> {
   const columns = new Map<string, SchemaColumn>()
   const owners = new WeakMap<Node, { module: ScannedModule, values: Constants }>()
+  const contexts = new Map<ScannedModule, { imported: Constants, tableNames: Set<string>, values: Constants }>()
+  const sources = new Map<Expression, ScannedModule>()
   for (const module of modules) {
     const { program } = module
     const imported = new Map<string, Expression>()
@@ -190,7 +192,7 @@ function readSchemaColumns(modules: Iterable<ScannedModule>, imports: WeakMap<No
         const binding = dependency && resolveExport(dependency, name, imports)
         if (!binding) continue
         imported.set(specifier.local.name, binding.value)
-        owners.set(binding.value, binding)
+        sources.set(binding.value, binding.module)
       }
     }
     if (namespaces.size) {
@@ -203,11 +205,16 @@ function readSchemaColumns(modules: Iterable<ScannedModule>, imports: WeakMap<No
         const binding = resolveExport(dependency, member.name, imports)
         if (!binding) return
         imported.set(`${member.namespace}.${member.name}`, binding.value)
-        owners.set(binding.value, binding)
+        sources.set(binding.value, binding.module)
       })
     }
+    contexts.set(module, { imported, tableNames, values: exportedValues(module, imported).values })
+  }
+  for (const [value, module] of sources) owners.set(value, { module, values: contexts.get(module)!.values })
+  for (const [module, { imported }] of contexts) {
     const active = new Set<Factory>()
-    const visit = (root: Node, bindings: Constants, factories: ReadonlyMap<string, Factory>) => {
+    const visit = (root: Node, bindings: Constants, factories: ReadonlyMap<string, Factory>, origin: ScannedModule) => {
+      const { tableNames } = contexts.get(origin)!
       const scopes = new WeakMap<Node, { constants: Constants, functions: ReadonlyMap<string, Factory> }>()
       walk(root, (node, parent) => {
         const scope = parent && scopes.get(parent)
@@ -239,17 +246,24 @@ function readSchemaColumns(modules: Iterable<ScannedModule>, imports: WeakMap<No
           scopes.set(node, { constants: values, functions })
         }
         if (node.type !== "CallExpression") return
-        const factory = node.callee.type === "Identifier" && functions.get(node.callee.name)
+        const candidate = node.callee.type === "Identifier" || node.callee.type === "MemberExpression" ? localValue(node.callee, constants) : undefined
+        const factory = candidate?.type === "ArrowFunctionExpression" || candidate?.type === "FunctionExpression"
+          ? candidate
+          : node.callee.type === "Identifier" && functions.get(node.callee.name)
         if (factory && factory.body && factory.params.length && !active.has(factory)) {
-          const values = new Map(constants)
+          const definition = owners.get(factory)
+          const values = new Map(definition?.values ?? constants)
           for (const [index, param] of factory.params.entries()) {
             if (param.type !== "Identifier") continue
             const value = localValue(node.arguments[index], constants)
-            if (value) values.set(param.name, value)
+            if (value) {
+              values.set(param.name, value)
+              if (value.type === "ObjectExpression" && !owners.has(value)) owners.set(value, { module: origin, values: constants })
+            }
             else values.delete(param.name)
           }
           active.add(factory)
-          visit(factory.body, values, functions)
+          visit(factory.body, values, definition ? new Map() : functions, definition?.module ?? origin)
           active.delete(factory)
         }
         const callee = node.callee.type === "MemberExpression" ? node.callee.property : node.callee
@@ -262,7 +276,7 @@ function readSchemaColumns(modules: Iterable<ScannedModule>, imports: WeakMap<No
           ? staticString(localValue(receiver.arguments[0], owners.get(receiver)?.values ?? constants)) ?? "public"
           : "public"
         const owner = owners.get(object)
-        const { comments, source, file } = owner?.module ?? module
+        const { comments, source, file } = owner?.module ?? origin
         let previousEnd = object.start
         const properties = objectProperties(object)
         for (const [index, property] of properties.entries()) {
@@ -279,7 +293,7 @@ function readSchemaColumns(modules: Iterable<ScannedModule>, imports: WeakMap<No
         }
       })
     }
-    visit(program, imported, new Map())
+    visit(module.program, imported, new Map(), module)
   }
   return columns
 }
