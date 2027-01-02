@@ -1746,16 +1746,16 @@ jobs:
     env:
       PREVIEW_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
     steps:
-      - name: Find a successful release preview
+      - name: Find a successful preview
         id: preview
-        if: startsWith(github.head_ref || github.ref_name, 'release/v')
+        if: startsWith(github.head_ref || github.ref_name, 'release/v') || (github.event_name == 'pull_request' && github.run_attempt > 1)
         env:
           GH_TOKEN: ${{ github.token }}
-          RELEASE_BRANCH: ${{ github.head_ref || github.ref_name }}
+          PREVIEW_BRANCH: ${{ github.head_ref || github.ref_name }}
         shell: bash
         run: |
           runs="$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$PREVIEW_SHA&per_page=100" |
-            jq -r '.workflow_runs[] | select(.head_repository.full_name == env.GITHUB_REPOSITORY and .head_branch == env.RELEASE_BRANCH) | .id')"
+            jq -r '.workflow_runs[] | select(.head_repository.full_name == env.GITHUB_REPOSITORY and .head_branch == env.PREVIEW_BRANCH) | .id')"
           while read -r run; do
             [[ -n "$run" ]] || continue
             published="$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$run/jobs?filter=all&per_page=100" |
