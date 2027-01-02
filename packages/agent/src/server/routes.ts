@@ -360,9 +360,9 @@ async function resolveWorkflowAgentChannelDelivery(
 export const agentChannelDeliveryWorkflowResolver: Parameters<typeof setAgentChannelDeliveryWorkflowResolver>[0] = async (agent, context, binding) =>
   await resolveWorkflowAgentChannelDelivery(asRouteAgent(agent), asRouteContext(context), binding)
 
-export const agentChannelDeliveryWorkflowOwnershipResolver: Parameters<typeof setAgentChannelDeliveryWorkflowOwnershipResolver>[0] = async (agent, context, binding) => {
+export const agentChannelDeliveryWorkflowOwnershipResolver: Parameters<typeof setAgentChannelDeliveryWorkflowOwnershipResolver>[0] = async (agent, context, binding, options) => {
   if (!binding.steer) return
-  return await (await loadAgentChatRoutes()).agentChannelDeliveryWorkflowOwnershipResolver(agent, context, binding)
+  return await (await loadAgentChatRoutes()).agentChannelDeliveryWorkflowOwnershipResolver(agent, context, binding, options)
 }
 
 setAgentChannelDeliveryWorkflowResolver(agentChannelDeliveryWorkflowResolver)

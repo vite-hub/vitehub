@@ -195,8 +195,8 @@ export function agentChannelDeliveryWorkflowStateResolver(): AgentChannelDeliver
 /** Resolve the Channel deliveries of Agent workflows. The routes module also installs its resolvers when it loads. */
 export function installAgentChannelDeliveryWorkflowResolver(): void {
   setAgentChannelDeliveryWorkflowResolver(async (...input) => await (await loadAgentRoutes()).agentChannelDeliveryWorkflowResolver(...input))
-  setAgentChannelDeliveryWorkflowOwnershipResolver(async (agent, context, binding) => {
+  setAgentChannelDeliveryWorkflowOwnershipResolver(async (agent, context, binding, options) => {
     if (!binding.steer) return
-    return await (await loadAgentChatRoutes()).agentChannelDeliveryWorkflowOwnershipResolver(agent, context, binding)
+    return await (await loadAgentChatRoutes()).agentChannelDeliveryWorkflowOwnershipResolver(agent, context, binding, options)
   })
 }

@@ -6,6 +6,7 @@
  * The code that holds a Workflow handle also stays there. A `@vite-hub/workflow` type in this module adds an import of
  * that optional package to the published types.
  */
+import type { AgentChannelDeliveryWorkflowBinding } from "../internal/channel-delivery.ts"
 import { agentEnvIdentity, createAgentEnvIdentity } from "../internal/env-identity.ts"
 import { agentInvocationName } from "../internal/agent-invocation-name.ts"
 import { withForgeAccess } from "../internal/forge-access-key.ts"
@@ -46,6 +47,8 @@ export interface AgentWorkflowPayloadFields<CALL_OPTIONS> {
   parsedInputData?: boolean
   invocationRecovery?: {
     agentName?: string
+    /** The steered Channel turn the run owned, so recovery can start the messages that wait behind it. */
+    channelDelivery?: AgentChannelDeliveryWorkflowBinding
     runId: string
     sourceRunId: string
     workflowName: string

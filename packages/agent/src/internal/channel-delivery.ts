@@ -97,7 +97,13 @@ type AgentChannelDeliveryWorkflowOwnershipResolver = (
   agent: unknown,
   context: AgentRuntimeContext,
   binding: AgentChannelDeliveryWorkflowBinding,
+  options?: AgentChannelDeliveryWorkflowOwnershipOptions,
 ) => Promise<AgentChannelDeliveryWorkflowOwnership | undefined>
+
+export interface AgentChannelDeliveryWorkflowOwnershipOptions {
+  /** The Workflow run that owned the turn ended, so its execution lock has no holder left. */
+  ownerEnded?: boolean
+}
 
 export interface AgentChannelDeliveryWorkflowOwnership {
   abortSignal?: AbortSignal
@@ -583,8 +589,9 @@ export async function resumeAgentChannelDeliveryWorkflowOwnership(
   agent: unknown,
   context: AgentRuntimeContext,
   binding: AgentChannelDeliveryWorkflowBinding,
+  options?: AgentChannelDeliveryWorkflowOwnershipOptions,
 ): Promise<AgentChannelDeliveryWorkflowOwnership | undefined> {
-  return await workflowOwnershipResolver?.(agent, context, binding)
+  return await workflowOwnershipResolver?.(agent, context, binding, options)
 }
 
 export async function resumeWorkflowAgentChannelDelivery(

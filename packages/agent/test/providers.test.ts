@@ -62,6 +62,8 @@ import * as aiSdkAttachments from "../src/internal/ai-sdk-attachments.ts"
 import { restoreChatAttachments } from "../src/server/chat-attachment-references.ts"
 import { getMessageText, isAttachmentPart, resolveAttachmentData } from "../src/messages.ts"
 import { runAgentWorkflowDefinition } from "../src/runtime/workflow.ts"
+import { setAgentWorkflowRuntimeLoaders } from "../src/internal/workflow-runtime-loaders.ts"
+import { getAgentInvocationRecoveryWorkflowName } from "@vite-hub/internal/agent-workflow"
 import type { AgentWorkflowTurn } from "../src/runtime/workflow.ts"
 import { createDiscordGatewayRouteHandler, createTelegramPollingRouteHandler } from "../src/server.ts"
 import { postChatErrorFallback } from "../src/server/chat-delivery.ts"
@@ -12971,6 +12973,119 @@ describe("server helpers", () => {
     await vi.waitFor(() => expect(inputs).toHaveLength(4))
     expect(inputs[3]?.messages?.map((message) => message.id)).toEqual(["91122", "91123", "91124"])
   }, 10_000)
+
+  async function terminatedSteerTurn(journal = true) {
+    const state = Object.assign(await createChannelState(), { workflowCustody: true })
+    const adapter = createTestChatAdapter()
+    const turns: Array<{ id: string; params: Record<string, unknown> & { input?: AgentRunInput } }> = []
+    const recoveries: Array<NonNullable<AgentWorkflowTurn["payload"]>> = []
+    const createBatch = vi.fn(async ([turn]: typeof turns) => {
+      turns.push(turn!)
+      return [{ id: turn!.id, status: async () => ({ status: "queued" }) }]
+    })
+    const createRecoveryBatch = vi.fn(async ([recovery]: Array<{ id: string; params: NonNullable<AgentWorkflowTurn["payload"]> }>) => {
+      recoveries.push(recovery!.params)
+      return [{ id: recovery!.id, status: async () => ({ status: "queued" }) }]
+    })
+    const inputs: AgentRunInput[] = []
+    const agent = telegramAgent(
+      adapter,
+      ({ input }) => {
+        inputs.push(input as AgentRunInput)
+        return "internal output"
+      },
+      { concurrency: "steer", delivery: "manual", state },
+      { hooks: { "agent:finish": (event) => event.reply("Durable reply") }, invocations: journal ? defineAgentInvocations({ store: createMemoryAgentInvocationStore() }) : false },
+    )
+    const handler = createChannelWebhookRouteHandler(agent as never)
+    setWorkflowRuntimeConfig({ driver: "cloudflare" })
+    resetCloudflareAfterTest()
+    await state.connect()
+    const env = {
+      ...caloriesEnv(createBatch),
+      [getCloudflareWorkflowBindingName(getAgentInvocationRecoveryWorkflowName("calories"))]: { createBatch: createRecoveryBatch, get: vi.fn() },
+    }
+    const runtime = caloriesRuntime(env)
+    setActiveCloudflareEnv(env)
+    await handler(chatWebhookRequest(91_720), "telegram", runtime)
+    const terminated = runAgentWorkflowDefinition(agent as never, caloriesTurn(turns[0]!.id, turns[0]!.params), async (_agent, _context, input) => {
+      inputs.push(input)
+      return await new Promise(() => undefined)
+    })
+    terminated.catch(() => undefined)
+    await vi.waitFor(() => expect(inputs).toHaveLength(1))
+    await handler(chatWebhookRequest(91_721), "telegram", runtime)
+    expect(turns).toHaveLength(1)
+    expect(recoveries).toHaveLength(1)
+    const recover = async (status: "cancelled" | "failed" | "running") => {
+      const get = vi.fn(async () => [undefined, { driver: "cloudflare" as const, id: turns[0]!.id, status }])
+      setAgentWorkflowRuntimeLoaders({
+        state: () => import("@vite-hub/workflow/runtime/state"),
+        workflow: async () => ({ ...(await import("@vite-hub/workflow")), useWorkflow: () => ({ get }) }) as never,
+      })
+      onTestFinished(() => setAgentWorkflowRuntimeLoaders({ state: () => import("@vite-hub/workflow/runtime/state"), workflow: () => import("@vite-hub/workflow") }))
+      try {
+        await runAgentWorkflowDefinition(agent as never, { ...caloriesTurn("recovery", recoveries[0]), step: { do: async (_name: string, run: () => unknown) => await run(), sleep: async () => undefined } as never }, vi.fn())
+      } finally {
+        setAgentWorkflowRuntimeLoaders({ state: () => import("@vite-hub/workflow/runtime/state"), workflow: () => import("@vite-hub/workflow") })
+      }
+    }
+    const answer = async (turn: (typeof turns)[number]) =>
+      await runAgentWorkflowDefinition(agent as never, caloriesTurn(turn.id, turn.params), async (...turnInput) => {
+        await runAgentInline(...(turnInput as Parameters<typeof runAgentInline>))
+        return "answered"
+      })
+    const expireLock = async () => {
+      const steer = recoveries[0]?.invocationRecovery?.channelDelivery?.steer
+      await state.forceReleaseLock(steer!.lock.threadId)
+    }
+    return { adapter, answer, expireLock, inputs, recover, state, turns }
+  }
+
+  it("answers a waiting message once after the Workflow run of its turn is terminated", async () => {
+    const { adapter, answer, inputs, recover, turns } = await terminatedSteerTurn()
+
+    await recover("cancelled")
+    expect(turns).toHaveLength(2)
+    expect(turns[1]?.params.input?.messages?.map((message) => message.id)).toEqual(["91721"])
+
+    await recover("cancelled")
+    expect(turns).toHaveLength(2)
+
+    await answer(turns[1]!)
+    expect(inputs).toHaveLength(2)
+    expect(adapter.postMessage).toHaveBeenCalledOnce()
+
+    await recover("cancelled")
+    expect(turns).toHaveLength(2)
+    expect(adapter.postMessage).toHaveBeenCalledOnce()
+  }, 20_000)
+
+  it("closes the primary delivery and starts the waiting message with Invocations disabled", async () => {
+    const { recover, state, turns } = await terminatedSteerTurn(false)
+    await recover("cancelled")
+    expect(turns).toHaveLength(2)
+    const deliveries = await readAgentChannelDeliveries(state)
+    expect(deliveries.find(delivery => delivery.sourceId === "91720")?.status).toBe("failed")
+  }, 20_000)
+
+  it("starts only the waiting message after the failed turn loses its chat lock", async () => {
+    const { adapter, answer, expireLock, recover, turns } = await terminatedSteerTurn()
+    await expireLock()
+    await recover("failed")
+    expect(turns).toHaveLength(2)
+    expect(turns[1]?.params.input?.messages?.map((message) => message.id)).toEqual(["91721"])
+    await answer(turns[1]!)
+    expect(adapter.postMessage).toHaveBeenCalledOnce()
+  }, 20_000)
+
+  it("keeps a waiting message queued while the Workflow run of its turn is still active", async () => {
+    const { inputs, recover, turns } = await terminatedSteerTurn()
+
+    await recover("running")
+    expect(turns).toHaveLength(1)
+    expect(inputs).toHaveLength(1)
+  }, 20_000)
 
   it("hands a debounced burst to the durable Agent Workflow and queues a later burst behind it", async () => {
     const state = Object.assign(await createChannelState(), { workflowCustody: true })
