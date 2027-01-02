@@ -1396,20 +1396,25 @@ async function transformDiscoveredAgentDefinition(
 ): Promise<AgentTransformResult | undefined> {
   const output = new MagicString(code)
   const definition = bindings.get("default")
-  if ([...bindings.values()].every(item => item?.runner)) {
-    const lines = [`import { defineAgent } from ${JSON.stringify(agentRuntimeModule("index"))}`]
-    for (const [binding, item] of bindings) {
+  const remote = [...bindings].filter(([, item]) => item?.runner)
+  const onlyRemote = remote.length === bindings.size
+  if (!onlyRemote && bindings.size > 1) {
+    for (const { start, end, replacement = "" } of excludedAgentDeclarations(code, file, bindings)) output.overwrite(start, end, replacement)
+  }
+  if (remote.length) {
+    const lines = [
+      `import { defineAgent as vitehubDefineRunnerAgent } from ${JSON.stringify(agentRuntimeModule("index"))}`,
+      `import { withDiscoveredAgentName as vitehubRunnerIdentity } from ${JSON.stringify(agentRuntimeModule("server/internal"))}`,
+    ]
+    for (const [binding, item] of remote) {
       if (!item) continue
-      const identity = discoveredAgentIdentityDecorator(item)
-      if (lines.length === 1) lines.push(...identity.imports)
-      const agent = identity.decorate(`defineAgent(${JSON.stringify(runnerAgentOptions(item))})`)
-      const local = `runnerAgent${lines.length}`
+      const agent = `vitehubRunnerIdentity(vitehubDefineRunnerAgent(${JSON.stringify(runnerAgentOptions(item))}), ${discoveredAgentIdentityArguments(item)})`
+      const local = `vitehubRunnerAgent${lines.length}`
       lines.push(binding === "default" ? `export default ${agent}` : `const ${local} = ${agent}; export { ${local} as ${JSON.stringify(binding)} }`)
     }
-    return agentTransformResult(output.overwrite(0, code.length, lines.join("\n") + "\n"))
-  }
-  if (bindings.size > 1) {
-    for (const { start, end } of excludedAgentDeclarations(code, file, bindings)) output.remove(start, end)
+    const stubs = lines.join("\n") + "\n"
+    if (onlyRemote) return agentTransformResult(output.overwrite(0, code.length, stubs))
+    output.prepend(stubs)
   }
   if (runnerOnly || !definition || definition.runner || definition.handler.replaceAll("\\", "/") !== file.replaceAll("\\", "/")) return agentTransformResult(output)
   const skills = readColocatedAgentSkills(definition.handler)

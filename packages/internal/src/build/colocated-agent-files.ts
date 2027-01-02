@@ -4,7 +4,7 @@ import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "nod
 
 import { Minimatch } from "minimatch"
 
-import { argumentExpression, defaultExportExpression, dynamic, type Expression, findCalls, findProperty, objectProperties, scanModule, scanModuleText, staticValue, unwrapExpression, walk } from "./scan-module.ts"
+import { argumentExpression, defaultExportExpression, dynamic, exportNames, type Expression, findCalls, findProperty, objectProperties, scanModule, scanModuleText, staticValue, unwrapExpression, walk } from "./scan-module.ts"
 import { readSourceText } from "../source-files.ts"
 import { isRecord } from "../object.ts"
 
@@ -65,7 +65,7 @@ function agentTarget(file: string, specifier: string) {
   }
 }
 
-type AgentTarget = { file: string, name: string }
+type AgentTarget = { file: string, name: string, starSource?: string }
 
 /** Return one target per conditional leaf, in source order. Local or unresolved leaves have no target. */
 export function agentExportTargets(file: string, source: string, name = "default"): (AgentTarget | undefined)[] {
@@ -114,13 +114,28 @@ function agentExportTarget(file: string, module: ReturnType<typeof scanModuleTex
     }
   }
   if (!specifier && !exported && name !== "default") {
-    const stars = module.program.body.filter(statement => statement.type === "ExportAllDeclaration" && !statement.exported && statement.exportKind !== "type")
-    if (stars.length === 1 && stars[0]?.type === "ExportAllDeclaration") {
-      specifier = stars[0].source.value
-      imported = name
+    const origins = new Map<string, AgentTarget>()
+    const seen = new Set([file])
+    function visit(path: string, current: typeof module, first?: AgentTarget) {
+      for (const statement of current.program.body) {
+        if (statement.type !== "ExportAllDeclaration" || statement.exported || statement.exportKind === "type") continue
+        const target = resolveAgentTarget(path, statement.source.value, name)
+        if (!target || seen.has(target.file)) continue
+        target.starSource = statement.source.value
+        seen.add(target.file)
+        const source = readSourceText(target.file)
+        if (exportNames(source, target.file).includes(name)) origins.set(target.file, first ?? target)
+        else visit(target.file, scanModuleText(source, target.file), first ?? target)
+      }
     }
+    visit(file, module)
+    return origins.size === 1 ? origins.values().next().value : undefined
   }
-  const target = specifier && agentTarget(file, specifier)
+  return specifier ? resolveAgentTarget(file, specifier, imported) : undefined
+}
+
+function resolveAgentTarget(file: string, specifier: string, imported: string): AgentTarget | undefined {
+  const target = agentTarget(file, specifier)
   if (!target) return undefined
   const extensions = [".ts", ".mts", ".cts", ".js", ".mjs", ".cjs"]
   const sourceTarget = target.replace(/\.(?:c|m)?js$/i, "")

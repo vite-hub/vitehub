@@ -5,7 +5,7 @@
 import { readFileSync } from "node:fs"
 import { join } from "node:path"
 
-import { agentImplementationChain } from "@vite-hub/internal/build/colocated-agent-files"
+import { agentExportTargets, agentImplementationChain } from "@vite-hub/internal/build/colocated-agent-files"
 import { scanModuleText, walk } from "@vite-hub/internal/build/scan-module"
 import { resolveBuildRunner } from "@vite-hub/internal/deployment"
 
@@ -55,12 +55,22 @@ export function createAgentImportResolver(): (file: string, root: string, server
 }
 
 /** Only independent Agent declarations can share a file across hosts. */
-export function excludedAgentDeclarations(code: string, file: string, bindings: AgentImportBindings): { start: number, end: number }[] {
+export function excludedAgentDeclarations(code: string, file: string, bindings: AgentImportBindings): { start: number, end: number, replacement?: string }[] {
   const excluded = new Set([...bindings].filter(([, item]) => !item || item.runner).map(([name]) => name))
   if (!excluded.size) return []
   const removed = new Set(excluded)
   const ranges: { start: number, end: number }[] = []
   const { program } = scanModuleText(code, file)
+  if (program.body.every(statement => statement.type === "ExportAllDeclaration" && !statement.exported || statement.type === "EmptyStatement")) {
+    const lines: string[] = []
+    for (const name of bindings.keys()) {
+      if (excluded.has(name)) continue
+      const source = agentExportTargets(file, code, name)[0]?.starSource
+      if (!source) throw agentDiagnostics.AGENT_RUNNER_SHARED_MODULE({ file })
+      lines.push(`export { ${JSON.stringify(name)} } from ${JSON.stringify(source)}`)
+    }
+    return [{ start: 0, end: code.length, replacement: lines.join("\n") + "\n" }]
+  }
   for (const statement of program.body) {
     if (statement.type === "EmptyStatement") continue
     if (statement.type === "ImportDeclaration" && (statement.importKind === "type" || ["vite-hub/agent", "@vite-hub/agent"].includes(statement.source.value))) continue
@@ -99,7 +109,7 @@ export function createRunnerAgentImportCheck(root: string, serverDirs: string[] 
     if (!bindings || ![...bindings.values()].some(item => !item || item.runner)) return
     if ([...bindings.values()].every(item => !item || item.runner)) throw agentDiagnostics.AGENT_RUNNER_MISMATCH({ file, runner: resolveBuildRunner() })
     let code = readFileSync(file, "utf8")
-    for (const { start, end } of excludedAgentDeclarations(code, file, bindings).reverse()) code = code.slice(0, start) + code.slice(end)
+    for (const { start, end, replacement = "" } of excludedAgentDeclarations(code, file, bindings).reverse()) code = code.slice(0, start) + replacement + code.slice(end)
     return code
   }
 }

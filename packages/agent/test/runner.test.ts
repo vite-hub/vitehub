@@ -71,6 +71,43 @@ describe("Agent discovery with a runner", () => {
     expect(selected?.code).not.toContain('runner: "office"')
   })
 
+  it("finds the named runner through multiple star exports and a cycle", async () => {
+    const discover = await project({
+      "server/agents/learner.ts": 'export { learner as default } from "../../barrel"',
+      "server/agents/support.ts": 'export { support as default } from "../../barrel"',
+      "barrel.ts": 'export * from "./support"; export * from "./learner"',
+      "support.ts": 'export * from "./barrel"; export const support = defineAgent({})',
+      "learner.ts": learner.replace("export default", "export const learner ="),
+    })
+    expect(discover()[0]?.runner).toBe("home")
+    const file = join(discover.root, "barrel.ts")
+    const transform = hubAgent().vitehub!.agent!.transformAgentDefinition
+    const app = await transform(await readFile(file, "utf8"), file, { root: discover.root })
+    expect(app?.code).toContain('from "./support"')
+    expect(app?.code).toContain('"driver":"external"')
+    vi.stubEnv("VITEHUB_RUNNER", "home")
+    expect(discover().map(item => item.name)).toEqual(["learner"])
+  })
+
+  it.each(["default", "remote"])("keeps a %s runner stub beside a local Agent", async (binding) => {
+    const code = `export const local = defineAgent({ driver }); export ${binding === "default" ? "default" : "const remote ="} defineAgent({ runner: "home", driver: machineDriver })`
+    const { root } = await project({
+      "server/agents/local.ts": 'export { local as default } from "../../shared"',
+      "server/agents/remote.ts": `export { ${binding} as default } from "../../shared"`,
+      "shared.ts": code,
+    })
+    const file = join(root, "shared.ts")
+    const app = await hubAgent().vitehub!.agent!.transformAgentDefinition(code, file, { root })
+    expect(app?.code).toContain("export const local")
+    expect(app?.code).toContain(binding === "default" ? "export default" : 'as "remote"')
+    expect(app?.code).toContain('"driver":"external"')
+    expect(app?.code).not.toContain("machineDriver")
+    const retained = join(root, "retained.ts")
+    await writeFile(retained, code)
+    await prepareRunnerAgentSources({ resolve: path => path === file.replaceAll("\\", "/") ? retained : path }, root)
+    expect(await readFile(retained, "utf8")).toBe(app?.code)
+  })
+
   it("removes the remote export without the Agent plugin and rejects shared dependencies", async () => {
     const code = 'export const local = defineAgent({ driver }); export const remote = defineAgent({ runner: "home" })'
     const { root } = await project({
