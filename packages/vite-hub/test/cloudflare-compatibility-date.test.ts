@@ -51,7 +51,7 @@ it.each(["NITRO_COMPATIBILITY_DATE", "SERVER_COMPATIBILITY_DATE", "COMPATIBILITY
   expect(wrangler.compatibility_date).toBe("2025-10-01")
 }, 120_000)
 
-it("honors the nested Nitro date and Node.js compatibility opt-out in a Nuxt build", async () => {
+async function buildNuxtWrangler(config: string) {
   const cache = resolve(import.meta.dirname, "../.cache")
   await mkdir(cache, { recursive: true })
   const root = await mkdtemp(join(cache, "cloudflare-compatibility-date-"))
@@ -61,7 +61,7 @@ it("honors the nested Nitro date and Node.js compatibility opt-out in a Nuxt bui
     await writeFile(join(root, "nuxt.config.ts"), `export default defineNuxtConfig({
       modules: ["vite-hub/nuxt"],
       vitehub: { host: "cloudflare", env: false },
-      nitro: { compatibilityDate: "2025-12-01", cloudflare: { wrangler: { compatibility_flags: ["no_nodejs_compat"] } } },
+      ${config}
     })\n`)
     const { build, loadNuxt } = await import("nuxt")
     const nuxt = await loadNuxt({ cwd: root, overrides: { dev: false, logLevel: "silent" } })
@@ -71,15 +71,24 @@ it("honors the nested Nitro date and Node.js compatibility opt-out in a Nuxt bui
     finally {
       await nuxt.close()
     }
-    const wrangler = JSON.parse(await readFile(join(root, ".output", "server", "wrangler.json"), "utf8"))
-    expect(wrangler).toHaveProperty("compatibility_date", "2025-12-01")
-    expect(wrangler.compatibility_flags).toContain("no_nodejs_compat")
-    expect(wrangler.compatibility_flags).not.toContain("nodejs_compat")
+    return JSON.parse(await readFile(join(root, ".output", "server", "wrangler.json"), "utf8")) as { compatibility_date: string, compatibility_flags: string[] }
   }
   finally {
     await rm(root, { force: true, recursive: true, maxRetries: 3 })
   }
+}
+
+it("honors the nested Nitro date and Node.js compatibility opt-out in a Nuxt build", async () => {
+  const wrangler = await buildNuxtWrangler(`nitro: { compatibilityDate: "2025-12-01", cloudflare: { wrangler: { compatibility_flags: ["no_nodejs_compat"] } } },`)
+  expect(wrangler).toHaveProperty("compatibility_date", "2025-12-01")
+  expect(wrangler.compatibility_flags).toContain("no_nodejs_compat")
+  expect(wrangler.compatibility_flags).not.toContain("nodejs_compat")
 }, 300_000)
+
+it("honors the top-level Nuxt date, and ignores Nuxt's fallback when the app sets none", async () => {
+  expect(await buildNuxtWrangler(`compatibilityDate: "2025-11-01",`)).toHaveProperty("compatibility_date", "2025-11-01")
+  expect(await buildNuxtWrangler("")).toHaveProperty("compatibility_date", defaultCloudflareCompatibilityDate)
+}, 600_000)
 
 it.each(["inline", "project"])("keeps the Node.js compatibility opt-out in the %s Wrangler config", async (source) => {
   const wranglerConfig = { compatibility_flags: ["no_nodejs_compat"] }

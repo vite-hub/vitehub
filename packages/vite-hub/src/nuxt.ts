@@ -147,7 +147,7 @@ type NuxtLike = {
   }
   options: {
     _installedModules?: Array<{ meta: { name?: string } }>
-    _layers?: NuxtServerDirOptions["_layers"]
+    _layers?: ReadonlyArray<NonNullable<NuxtServerDirOptions["_layers"]>[number] & { config?: { compatibilityDate?: unknown } }>
     _nitroMajor?: number
     _prepare?: boolean
     alias?: Record<string, string>
@@ -156,6 +156,7 @@ type NuxtLike = {
     }
     build?: { transpile?: Array<string | RegExp | ((context: never) => unknown)> }
     buildDir: string
+    compatibilityDate?: unknown
     css?: string[]
     dev?: boolean
     experimental?: {
@@ -1425,6 +1426,7 @@ const viteHubNuxtModule: ViteHubNuxtModule = async function viteHubNuxtModule(in
   nuxt.hook?.("build:before", () => restoreGeneratedFiles(false))
   nuxt.hook?.("nitro:build:before", () => restoreGeneratedFiles(true))
   nuxt.hook?.("nitro:config", async (config) => {
+    if (config.compatibilityDate === undefined && nuxt.options._layers?.some(layer => layer.config?.compatibilityDate !== undefined)) config.compatibilityDate = nuxt.options.compatibilityDate
     if (consoleUrl !== undefined) config.replace = { ...isRecord(config.replace) ? config.replace : {}, ...consoleUrlDefine }
     const previousExternalList = nitro3ExternalLists.get(config)
     if (previousExternalList && config.noExternals === previousExternalList) config.noExternals = false
