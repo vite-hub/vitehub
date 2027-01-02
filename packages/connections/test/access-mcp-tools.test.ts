@@ -123,7 +123,7 @@ it("reloads the tool fingerprint before replay in the same runtime", async () =>
   let fingerprint = "version-1"
   const test = await connectMail(async () => connection(fingerprint))
   const client = test.runtime.client("mail", {})
-  await expect(client.fetch(mcp, write)).rejects.toMatchObject({ code: "CONNECTIONS_APPROVAL_REQUIRED" })
+  await expect(client.fetch(mcp, { ...write, headers: { "mcp-session-id": "old" } })).rejects.toMatchObject({ code: "CONNECTIONS_APPROVAL_REQUIRED" })
   const { approvals } = await test.runtime.approvals()
   fingerprint = "version-2"
   await expect(test.runtime.approve({ actor: "user:owner", id: approvals[0]!.id })).rejects.toMatchObject({ code: "CONNECTIONS_INVALID_APPROVAL" })

@@ -886,8 +886,9 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
       await (await getStore()).approvals.create(approval, legacyTool)
       throw connectionsErrorDiagnostics.CONNECTIONS_APPROVAL_REQUIRED({ action: providerRequest.action, approval: approval.id, connection: context.name })
     }
-    if (isMcpEndpoint(context.definition.provider.mcp, providerRequest.url) && isMcpRead(providerRequest.method, providerRequest.body)) {
-      return await send(context, { ...providerRequest, write: false }, init)
+    if (mcp && isMcpRead(providerRequest.method, providerRequest.body)) return await send(context, { ...providerRequest, write: false }, init)
+    if (context.approvedTool?.tool) {
+      init.headers = await liveMcpHeaders({ headers: init.headers, tool }, request => callFetch({ ...context, approvedTool: undefined, providerExecution: undefined }, providerRequest.url, { ...request, method: "POST", redirect: init.redirect, signal: init.signal }))
     }
     if (!providerRequest.write || context.approved) return await send(context, providerRequest, init)
     const providerExecution = { dispatched: false, rejected: false }
@@ -1526,8 +1527,7 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
       let result: unknown
       if (stored.kind === "fetch") {
         if (Date.parse(decidedAt) >= approval.createdAt.getTime() + TOOL_APPROVAL_TTL_MS && isMcpEndpoint(loaded.provider.mcp, stored.url) && mcpToolName(stored.method, stored.body) !== undefined) throw connectionsErrorDiagnostics.CONNECTIONS_INVALID_APPROVAL({ problem: "tool" })
-        const { body, method, redirect } = stored
-        const headers = await liveMcpHeaders(stored, init => callFetch({ ...context, approvedTool: undefined, providerExecution: undefined }, stored.url, { ...init, method: "POST", redirect, signal }))
+        const { body, headers, method, redirect } = stored
         const response = await callFetch(context, stored.url, { body, headers, method, redirect, signal })
         result = stored.tool ? context.approvedTool?.result : response && { status: response.status }
       }
