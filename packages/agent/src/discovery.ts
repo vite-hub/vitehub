@@ -451,6 +451,12 @@ const presetsWithoutDeclaredWebhookPaths = new Map<string, ReadonlySet<string>>(
   ["@vite-hub/presets/workspace", new Set(["workspace", "default"])],
   ["vite-hub/presets/workspace", new Set(["workspace", "default"])],
 ])
+const capabilitiesWithoutDeclaredWebhookPaths = new Set([
+  "access", "agentPlugins", "blob", "browser", "budget", "channelDelivery", "content", "db", "diagnostics", "email", "fetch", "forge", "forms",
+  "git", "gmail", "i18n", "inputCommands", "kv", "mcp", "memory", "openapi", "operations", "otlp", "page", "papercuts", "progressSummary",
+  "quotas", "rateLimit", "sandbox", "skills", "title", "transcribe", "usage", "webSearch", "workspaceShell",
+])
+const capabilityModules = new Set(["@vite-hub/agent/capabilities", "vite-hub/agent/capabilities"])
 const channelAdapterModules = new Set([
   "@vite-hub/agent/channels",
   "vite-hub/agent/channels",
@@ -524,6 +530,13 @@ function channelMayDeclareWebhookPaths(expression: Expression, scope: Scope, imp
   return webhooks !== undefined && webhookRegistrationMayDeclarePaths(webhooks)
 }
 
+function capabilityMayDeclareWebhookPaths(expression: Expression, scope: Scope, imports: ReadonlyMap<string, ImportedBinding>): boolean {
+  const node = unwrapExpression(expression)
+  if (node.type !== "CallExpression" || node.callee.type === "Super") return true
+  const imported = resolveImportedBinding(node.callee, scope, imports)
+  return !imported || !capabilityModules.has(imported.source) || !capabilitiesWithoutDeclaredWebhookPaths.has(imported.imported)
+}
+
 function isUndefinedExpression(node: Expression, scope: Scope): boolean {
   return node.type === "Identifier" && node.name === "undefined" && !lookupBinding(scope, "undefined")
 }
@@ -541,8 +554,9 @@ function agentOptionsMayDeclareWebhookPaths(options: ObjectExpression, scope: Sc
   }
   const capabilities = findProperty(options, "capabilities")?.value
   if (capabilities !== undefined) {
-    const empty = isUndefinedExpression(capabilities, scope) || (capabilities.type === "ArrayExpression" && capabilities.elements.length === 0)
-    if (!empty) return true
+    const pathless = isUndefinedExpression(capabilities, scope) || (capabilities.type === "ArrayExpression" && capabilities.elements.every(element =>
+      element && element.type !== "SpreadElement" && !capabilityMayDeclareWebhookPaths(element, scope, imports)))
+    if (!pathless) return true
   }
   const triggers = findProperty(options, "triggers")?.value
   if (triggers !== undefined) {
