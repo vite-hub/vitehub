@@ -91,14 +91,13 @@ describe("Auth tables", () => {
       accessTokenClaims: { type: "json" },
     }
     expected.oauthConsent!.indexes = [{ name: "oauthConsent_userId_clientId_idx", columns: ["userId", "clientId"] }]
-    expected.member!.indexes = [{ name: "member_userId_organizationId_idx", columns: ["userId", "organizationId"] }]
+    expected.member!.unique = [["userId", "organizationId"]]
+    expected.passkey!.unique = [["credentialID"]]
     expected.invitation!.fields = { ...expected.invitation!.fields, inviterId: { ...expected.invitation!.fields.inviterId!, index: true } }
     expected.session!.indexes = [
       { name: "session_active_organization_idx", columns: ["activeOrganizationId"], where: "active_organization_id IS NOT NULL" },
     ]
-    expected.account!.indexes = [
-      { name: "account_provider_account_idx", columns: ["providerId", "accountId"] },
-    ]
+    expected.account!.unique = [["providerId", "accountId"]]
     expected.invitation!.indexes = [
       { name: "invitation_email_status_idx", columns: ["email", "status"] },
       { name: "invitation_lower_email_status_expires_idx", columns: [{ expression: "lower(email)" }, "status", "expiresAt"] },
@@ -107,7 +106,7 @@ describe("Auth tables", () => {
     expect(normalized(authTableSpecs)).toEqual(normalized(expected))
   })
 
-  it("includes composite, partial, and expression lookup indexes on session, account, and invitation in both dialects", () => {
+  it("includes composite, partial, and expression lookup indexes on session and invitation in both dialects", () => {
     const sqliteNames = (table: typeof authSqliteSchema[keyof typeof authSqliteSchema]) =>
       getSqliteTableConfig(table).indexes.map(index => index.config.name)
     const postgresNames = (table: typeof authPostgresSchema[keyof typeof authPostgresSchema]) =>
@@ -115,8 +114,6 @@ describe("Auth tables", () => {
 
     expect(sqliteNames(authSqliteSchema.session)).toContain("session_active_organization_idx")
     expect(postgresNames(authPostgresSchema.session)).toContain("session_active_organization_idx")
-    expect(sqliteNames(authSqliteSchema.account)).toContain("account_provider_account_idx")
-    expect(postgresNames(authPostgresSchema.account)).toContain("account_provider_account_idx")
     expect(sqliteNames(authSqliteSchema.invitation)).toEqual(expect.arrayContaining([
       "invitation_lower_email_status_expires_idx",
       "invitation_org_status_expires_idx",
@@ -141,7 +138,6 @@ describe("Auth tables", () => {
     expect(getSqliteTableConfig(authSqliteSchema.oauthClient).name).toBe("oauth_client")
     expect(getSqliteTableConfig(authSqliteSchema.oauthClientResource).indexes.map(index => [index.config.name, index.config.unique])).toEqual([
       ["oauthClientResource_clientId_resourceId_uidx", true],
-      ["oauthClientResource_clientId_idx", false],
       ["oauthClientResource_resourceId_idx", false],
     ])
   })
@@ -329,6 +325,20 @@ it("keeps existing users unbackfilled when adding a nullable unique field", () =
   expect(user.indexes.find(index => index.config.name === "user_code_uidx")?.config.unique).toBe(true)
 })
 
+it("makes accounts, passkeys, and members unique without a redundant index in both dialects", () => {
+  for (const describe of [(model: "account" | "member" | "passkey") => getSqliteTableConfig(authSqliteSchema[model]), (model: "account" | "member" | "passkey") => getPostgresTableConfig(authPostgresSchema[model])]) {
+    const indexes = (model: Parameters<typeof describe>[0]) => describe(model).indexes.map(index => [index.config.name, index.config.unique])
+    expect(indexes("account")).toEqual([["account_providerId_accountId_uidx", true], ["account_userId_idx", false]])
+    expect(indexes("member")).toEqual([["member_userId_organizationId_uidx", true], ["member_organizationId_idx", false]])
+    expect(indexes("passkey")).toEqual([["passkey_credentialID_uidx", true], ["passkey_userId_idx", false]])
+  }
+  const slug = (columns: readonly { name: string, isUnique: boolean }[]) => columns.find(column => column.name === "slug")?.isUnique
+  const sqlite = getSqliteTableConfig(authSqliteSchema.organization)
+  expect([sqlite.indexes.map(index => index.config.name), slug(sqlite.columns)]).toEqual([["organization_slug_uidx"], false])
+  const postgres = getPostgresTableConfig(authPostgresSchema.organization)
+  expect([postgres.indexes, slug(postgres.columns)]).toEqual([[], true])
+})
+
 it("uses bigint elements for a Postgres number array marked bigint", () => {
   const schema = createAuthPostgresSchema({ additionalFields: { user: { counters: { type: "number[]", bigint: true } } } })
   expect(schema.user.counters?.getSQLType()).toBe("bigint")
@@ -339,7 +349,6 @@ it("emits all additive hot-path and sweep non-unique indexes in both dialects", 
   const sqlite = createAuthSqliteSchema({ plugins: ["stripe"] })
   const postgres = createAuthPostgresSchema({ plugins: ["stripe"] })
   const expected: Array<[keyof typeof sqlite & keyof typeof postgres, string, string[]]> = [
-    ["account", "account_provider_account_idx", ["provider_id", "account_id"]],
     ["session", "session_expiresAt_idx", ["expires_at"]],
     ["verification", "verification_expiresAt_idx", ["expires_at"]],
     ["oauthClient", "oauthClient_createdAt_idx", ["created_at"]],
@@ -347,7 +356,7 @@ it("emits all additive hot-path and sweep non-unique indexes in both dialects", 
     ["user", "user_createdAt_idx", ["created_at"]],
     ["invitation", "invitation_inviterId_idx", ["inviter_id"]],
     ["invitation", "invitation_email_status_idx", ["email", "status"]],
-    ["member", "member_userId_organizationId_idx", ["user_id", "organization_id"]],
+    ["member", "member_organizationId_idx", ["organization_id"]],
     ["subscription", "subscription_referenceId_idx", ["reference_id"]],
     ["subscription", "subscription_stripeCustomerId_idx", ["stripe_customer_id"]],
     ["subscription", "subscription_stripeSubscriptionId_idx", ["stripe_subscription_id"]],

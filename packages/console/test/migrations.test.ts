@@ -242,7 +242,7 @@ describe("Console migrations", () => {
       "invitation_lower_email_status_expires_idx",
       "invitation_org_status_expires_idx",
       "session_active_organization_idx",
-      "account_provider_account_idx",
+      "account_providerId_accountId_uidx",
       "console_site_grants_project_active_idx",
       "console_site_links_project_kind_active_idx",
     ]))
@@ -266,7 +266,7 @@ describe("Console migrations", () => {
     expect(sessionPlan).not.toContain("SCAN session")
 
     const accountPlan = await planOf("SELECT user_id FROM account WHERE provider_id = 'github' AND account_id = ?", ["42"])
-    expect(accountPlan).toContain("account_provider_account_idx")
+    expect(accountPlan).toContain("account_providerId_accountId_uidx")
     expect(accountPlan).not.toContain("SCAN account")
 
     const grantsPlan = await planOf("SELECT id FROM console_site_grants WHERE project_id = ? AND revoked_at IS NULL AND expires_at > ?", ["p1", now])
@@ -276,5 +276,28 @@ describe("Console migrations", () => {
     const linksPlan = await planOf("SELECT id FROM console_site_links WHERE project_id = ? AND kind = 'invite' AND revoked_at IS NULL AND expires_at > ?", ["p1", now])
     expect(linksPlan).toContain("console_site_links_project_kind_active_idx")
     expect(linksPlan).not.toContain("SCAN console_site_links")
+  })
+
+  it("reject duplicate accounts, passkeys, and members, and keep every existing row", async () => {
+    const added = "20270102083541_auth_unique_indexes"
+    const { client, db, count } = await openBefore(added, true)
+    const now = Date.now()
+    await seedConsole(client, { users: [["u1", "Ada"], ["u2", "Bob"]], teams: [["t1", "Acme", "acme"]], members: [["m1", "t1", "u1", "owner"]], now })
+    const insert = {
+      account: (id: string, userId: string) => `insert into account (id, account_id, provider_id, user_id, created_at, updated_at) values ('${id}', '42', 'github', '${userId}', ${now}, ${now})`,
+      member: (id: string, userId: string) => `insert into member (id, organization_id, user_id, role, created_at) values ('${id}', 't1', '${userId}', 'member', ${now})`,
+      passkey: (id: string, userId: string) => `insert into passkey (id, public_key, user_id, credential_id, counter, device_type, backed_up) values ('${id}', 'key', '${userId}', 'c1', 0, 'singleDevice', 0)`,
+    }
+    await client.execute(insert.account("a1", "u1"))
+    await client.execute(insert.passkey("p1", "u1"))
+
+    await migrate(db, { migrationsFolder: consoleMigrationsFolder })
+    expect([await count("account"), await count("member"), await count("passkey")]).toEqual([1, 1, 1])
+    await expect(client.execute(insert.account("a2", "u2"))).rejects.toThrow("UNIQUE constraint failed: account.provider_id, account.account_id")
+    await expect(client.execute(insert.member("m2", "u1"))).rejects.toThrow("UNIQUE constraint failed: member.user_id, member.organization_id")
+    await expect(client.execute(insert.passkey("p2", "u2"))).rejects.toThrow("UNIQUE constraint failed: passkey.credential_id")
+    expect((await client.execute("select name from pragma_index_list('organization') where \"unique\" = 1 and origin <> 'pk'")).rows.map(row => row.name)).toEqual(["organization_slug_uidx"])
+    const statements = (await readFile(resolve(consoleMigrationsFolder, added, "migration.sql"), "utf8")).split("--> statement-breakpoint").map(statement => statement.trim())
+    expect(statements.filter(statement => !/^(?:CREATE (?:UNIQUE )?INDEX|DROP INDEX) /.test(statement))).toEqual([])
   })
 })

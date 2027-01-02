@@ -72,6 +72,7 @@ const sqliteJson = /* @__PURE__ */ customType<{ data: unknown, driverData: strin
 })
 
 const sqliteDialect: Dialect<SQLiteColumn, AuthSqliteTable, SQLiteTableExtraConfigValue> = {
+  rebuildsConstraints: true,
   column(name, field) {
     const builder = field.type === "boolean"
       ? integer(name, { mode: "boolean" })
