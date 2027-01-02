@@ -3,7 +3,7 @@ import { readFile, writeFile } from "node:fs/promises"
 import { join, relative, resolve } from "node:path"
 
 import { argumentExpression, defaultExportExpression, dynamic, objectProperties, scanModule, staticString, staticValue, unwrapExpression } from "@vite-hub/internal/build/scan-module"
-import { getDeploymentHost, isProductionBuild, resolveViteHubProjectRoot, VITEHUB_PROJECT_ROOT, VITEHUB_SERVER_DIRS } from "@vite-hub/internal/build/vite"
+import { getDeploymentHost, isProductionBuild, resolveViteHubProjectRoot, viteHubNitroCodeDir, VITEHUB_PROJECT_ROOT, VITEHUB_SERVER_DIRS } from "@vite-hub/internal/build/vite"
 import { discoverDaemons } from "@vite-hub/internal/build/suffix-definitions"
 import { writeFileIfChangedSync } from "@vite-hub/internal/definition-catalog"
 import { resolveHost } from "@vite-hub/internal/hosting"
@@ -405,7 +405,7 @@ export function hubDaemon(options: HubDaemonOptions = {}): Plugin & {
         serverDirs = Array.isArray(dirs) ? dirs.filter((dir): dir is string => typeof dir === "string") : undefined
         const found = await collectDaemonContributions(config.plugins, { plugins: config.plugins, projectRoot, root: resolve(config.root ?? process.cwd()), serverDirs })
         contributed = found.map(daemon => ({ handler: daemon.definition.module, name: daemon.name, source: contributedDaemonSource, ...daemon.reason ? { reason: daemon.reason } : {} }))
-        const directory = resolve(projectRoot, ".vitehub/nitro/daemon")
+        const directory = resolve(projectRoot, viteHubNitroCodeDir(config), "nitro/daemon")
         host = resolveHost({ hosting: getDeploymentHost(config), nitro: Reflect.get(config, "nitro") })
         const vercel = env.command === "build" && host === "vercel"
         const cloudflare = env.command === "build" && host === "cloudflare"

@@ -6,6 +6,7 @@ import {
   resolveViteHubProjectRoot,
   VITEHUB_NITRO_CONFIG_CONTEXT,
   VITEHUB_SERVER_DIRS,
+  viteHubGeneratedOwner,
   viteHubNestedGeneratedOwners,
 } from "@vite-hub/internal/build/vite"
 import { typeModuleSpecifier, writeFileIfChanged } from "@vite-hub/internal/definition-catalog"
@@ -134,6 +135,7 @@ export function viteHubTypesPlugin(options: ViteHubTypesPluginOptions = {}): Plu
     }
   } {
   let projectRoot: string | undefined
+  let vitest = false
   let additionalProjectRoots = options.additionalProjectRoots
   let prepareSources = options.prepareSources
   let serverDirs: string[] | undefined
@@ -150,6 +152,7 @@ export function viteHubTypesPlugin(options: ViteHubTypesPluginOptions = {}): Plu
   }
 
   const prepareTypes: typeof writeViteHubTypes = async (typesOptions) => {
+    if (vitest) return
     await Promise.all((options.disabledTypeFiles ?? []).map(file => rm(resolve(typesOptions.projectRoot, ".vitehub", file), { force: true })))
     await writeViteHubTypes({ serverDirs, ...typesOptions })
   }
@@ -164,6 +167,7 @@ export function viteHubTypesPlugin(options: ViteHubTypesPluginOptions = {}): Plu
       },
     },
     config(config) {
+      vitest = viteHubGeneratedOwner(config) === "vitest"
       // SAFETY: Vite passes the mutable user config object, which this plugin augments through ViteHub's shared symbols.
       const viteConfig = config as ViteHubPluginConfig
       if (viteConfig[VITEHUB_NITRO_CONFIG_CONTEXT]) return
@@ -173,6 +177,7 @@ export function viteHubTypesPlugin(options: ViteHubTypesPluginOptions = {}): Plu
       serverDirs = viteConfig[VITEHUB_SERVER_DIRS]
     },
     async configResolved(config) {
+      vitest = viteHubGeneratedOwner(config) === "vitest"
       projectRoot = resolveViteHubProjectRoot(config.root)
       additionalProjectRoots = options.additionalProjectRoots?.map(root => resolve(config.root, root))
       // SAFETY: Vite's resolved config retains the ViteHub symbols added during the config hook.

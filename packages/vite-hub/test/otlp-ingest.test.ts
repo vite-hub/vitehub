@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs"
+import { join } from "node:path"
 import { gzipSync } from "node:zlib"
 
 import { createMemoryAgentInvocationStore, defineAgentInvocations } from "@vite-hub/agent/server"
@@ -7,6 +8,7 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 import { installConsoleDevelopment } from "../src/console/runtime/server/development.ts"
 import { installConsoleInvocations } from "../src/console/runtime/server/invocations.ts"
 import { createOtlpIngestHandler } from "../src/console/runtime/server/otlp-ingest.ts"
+import { tempDir } from "./support/slice-b/temp-dir.ts"
 import { otlpIngestVitePlugin } from "../src/otlp-ingest-vite.ts"
 
 import type { UserConfig } from "vite"
@@ -160,6 +162,14 @@ describe("observability.otlp.ingest handler", () => {
 })
 
 describe("otlpIngestVitePlugin", () => {
+  it("keeps the dev server authorization settings when Vitest starts", async () => {
+    const root = await tempDir("otlp-ingest-")
+    await otlpIngestVitePlugin({ token }).config({ root })
+    await otlpIngestVitePlugin({ token: "test-token" }).config({ root, plugins: [{ name: "vitest:config" }] })
+    expect(readFileSync(join(root, ".vitehub/nitro/otlp/ingest.mjs"), "utf8")).toContain(token)
+    expect(readFileSync(join(root, ".vitehub/vitest/nitro/otlp/ingest.mjs"), "utf8")).toContain("test-token")
+  })
+
   it("mounts the three routes below the app base and validates options", async () => {
     const config: UserConfig = {}
     await otlpIngestVitePlugin({ path: "/_vitehub/otlp", token }).config(config)

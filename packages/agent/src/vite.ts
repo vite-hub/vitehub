@@ -29,7 +29,7 @@ import type { DBVitePlugin } from "@vite-hub/database/vite"
 import type { DeploymentEnvContribution } from "@vite-hub/internal/build/deployment-plan-output"
 import type { DurabilityPluginMetadata } from "@vite-hub/internal/durability"
 import type { AgentProcessHostDurabilityInput, AgentRecoveryDurabilityInput, AgentStateDurabilityInput } from "./durability.ts"
-import { createNativePackageLoading, createNoExternalAddition, createProviderOutputEnvironmentOwner, hasNitroConfigContext, isServerEnvironment, generatedViteHubWatchIgnoredAddition, publishViteHubDevServer, renderNativePackageInstallPlugin, resolveViteHubGeneratedRoot, resolveViteHubProjectRoot, VITEHUB_PROJECT_ROOT, VITEHUB_SERVER_DIRS } from "@vite-hub/internal/build/vite"
+import { createNativePackageLoading, createNoExternalAddition, createProviderOutputEnvironmentOwner, hasNitroConfigContext, isServerEnvironment, generatedViteHubWatchIgnoredAddition, publishViteHubDevServer, renderNativePackageInstallPlugin, resolveViteHubGeneratedRoot, resolveViteHubProjectRoot, viteHubGeneratedCodeRoot, viteHubGeneratedOwner, VITEHUB_PROJECT_ROOT, VITEHUB_SERVER_DIRS } from "@vite-hub/internal/build/vite"
 import type { ProviderOutputEnvironmentOwner } from "@vite-hub/internal/build/vite"
 import { summarizeDefinitions } from "@vite-hub/internal/inspect"
 import { reportViteHubHint, startViteHubHints, VITEHUB_NUXT_HINTS, type ViteHubHintsConfig } from "@vite-hub/internal/hints"
@@ -2999,6 +2999,7 @@ export function hubAgent(options?: AgentOptions): AgentVitePlugin {
   const fallbackEnvironment = {}
   const buildEnvironment = (context: { environment?: object } | undefined): object =>
     context?.environment ?? context ?? fallbackEnvironment
+  let vitest = false
   let resolved: ResolvedConfig | undefined
   let nitroStateConfig: Record<string | symbol, unknown> | undefined
   let stateDurability: AgentStateDurabilityInput | undefined
@@ -3068,7 +3069,7 @@ export function hubAgent(options?: AgentOptions): AgentVitePlugin {
         "",
       ].join("\n"))
     }
-    await writeFileIfChanged(resolve(viteHubProjectRoot(config), generatedAgentNameTypes), renderAgentNameTypes(registryDefinitions, inlineAgentChannelNames(registryDefinitions, discoverHostedChannels(config, definitionServerDirs))))
+    if (!vitest) await writeFileIfChanged(resolve(viteHubProjectRoot(config), generatedAgentNameTypes), renderAgentNameTypes(registryDefinitions, inlineAgentChannelNames(registryDefinitions, discoverHostedChannels(config, definitionServerDirs))))
     if (normalized && config.command === "serve") {
       const registryEntry = agentRuntimeModule("server/registry")
       const appRootGlobal = [
@@ -3369,7 +3370,7 @@ export function hubAgent(options?: AgentOptions): AgentVitePlugin {
       },
       async queues(context) {
         const workflowModules = getWorkflowModules(agent, frameworkOptions)
-        return workflowModules && workflowModules.queue ? await contributeAgentTurnQueue(context.projectRoot, workflowModules.queue, agentRuntimeModule("server/internal"), workflowModules.turnQueueHost) : []
+        return workflowModules && workflowModules.queue ? await contributeAgentTurnQueue(viteHubGeneratedCodeRoot(context.projectRoot, vitest ? "vitest" : "app"), workflowModules.queue, agentRuntimeModule("server/internal"), workflowModules.turnQueueHost) : []
       },
       async daemons(context) {
         const channelRoot = frameworkOptions?.channelProjectRoot
@@ -3379,7 +3380,7 @@ export function hubAgent(options?: AgentOptions): AgentVitePlugin {
         const gatewayChannels = channels.filter(channel => channel.gateway)
         if (gatewayChannels.length > 1) throw agentDiagnostics.AGENT_DISCORD_GATEWAY_CHANNEL_CONFLICT({ channels: gatewayChannels.map(channel => channel.name) })
         return await Promise.all(gatewayChannels.map(async (channel) => {
-          const module = resolve(context.projectRoot, ".vitehub/nitro/agent/discord-gateway", `${channel.name}.mjs`)
+          const module = resolve(viteHubGeneratedCodeRoot(context.projectRoot, vitest ? "vitest" : "app"), "nitro/agent/discord-gateway", `${channel.name}.mjs`)
           await writeFileIfChanged(module, renderDiscordGatewayDaemon(channel.name))
           return {
             name: `discord-gateway/${channel.name}`,
@@ -3459,6 +3460,7 @@ export function hubAgent(options?: AgentOptions): AgentVitePlugin {
       },
     },
     async config(config, environment) {
+      vitest = viteHubGeneratedOwner(config) === "vitest"
       const resolved = normalizeAgentOptions(agent)
       serverDirs = (config as typeof config & { [VITEHUB_SERVER_DIRS]?: string[] })[VITEHUB_SERVER_DIRS] ?? serverDirs
       const root = resolve(config.root || process.cwd())
@@ -3684,6 +3686,7 @@ export function hubAgent(options?: AgentOptions): AgentVitePlugin {
       return result
     },
     async configResolved(config) {
+      vitest = viteHubGeneratedOwner(config) === "vitest"
       if (config.command === "build") startViteHubHints(config)
       resolved = config
       providerOutput = useProviderOutputCatalog(config)

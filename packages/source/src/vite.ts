@@ -4,6 +4,8 @@ import { pathToFileURL } from "node:url"
 
 import {
   resolveViteHubProjectRoot,
+  viteHubGeneratedCodeRoot,
+  viteHubGeneratedOwner,
   VITEHUB_APP_BASE_URL,
   VITEHUB_NITRO_CONFIG_CONTEXT,
   VITEHUB_PROJECT_ROOT,
@@ -33,25 +35,25 @@ import { sourceErrorDiagnostics } from "./error-diagnostics.ts"
 
 export { inspectCollectionDefinitions, type CollectionInspectionOptions } from "./inspect.ts"
 
-const collectionTypesEntry = ".vitehub/types/source/collections.d.ts"
-const sourceTypesEntry = ".vitehub/types/source/sources.d.ts"
-const sourceRegistryEntry = ".vitehub/source/registry.mjs"
-const collectionRoutesDirectory = ".vitehub/source/routes"
-const contentRouteEntry = ".vitehub/content/route.mjs"
-const contentPreviewEntry = ".vitehub/content/preview.mjs"
-const contentSitemapEntry = ".vitehub/content/sitemap.mjs"
-const contentRobotsEntry = ".vitehub/content/robots.mjs"
-const contentMarkdownEntry = ".vitehub/content/markdown.mjs"
-const contentRssEntry = ".vitehub/content/rss.mjs"
-const contentMcpEntry = ".vitehub/content/mcp.mjs"
-const contentLlmsEntry = ".vitehub/content/llms.mjs"
-const contentSqliteEntry = ".vitehub/content/sqlite.mjs"
-const contentGitHubWebhookEntry = ".vitehub/content/github-webhook.mjs"
-const contentPrewarmQueueEntry = ".vitehub/content/prewarm-queue.mjs"
+const collectionTypesEntry = "types/source/collections.d.ts"
+const sourceTypesEntry = "types/source/sources.d.ts"
+const sourceRegistryEntry = "source/registry.mjs"
+const collectionRoutesDirectory = "source/routes"
+const contentRouteEntry = "content/route.mjs"
+const contentPreviewEntry = "content/preview.mjs"
+const contentSitemapEntry = "content/sitemap.mjs"
+const contentRobotsEntry = "content/robots.mjs"
+const contentMarkdownEntry = "content/markdown.mjs"
+const contentRssEntry = "content/rss.mjs"
+const contentMcpEntry = "content/mcp.mjs"
+const contentLlmsEntry = "content/llms.mjs"
+const contentSqliteEntry = "content/sqlite.mjs"
+const contentGitHubWebhookEntry = "content/github-webhook.mjs"
+const contentPrewarmQueueEntry = "content/prewarm-queue.mjs"
 const contentPrewarmQueue = "vitehub-content-prewarm"
-const contentPreviewRoutesEntry = ".vitehub/content/preview-routes.mjs"
-const contentTypesPluginEntry = ".vitehub/content/types.mjs"
-const contentTypesEntry = ".vitehub/types/content.d.ts"
+const contentPreviewRoutesEntry = "content/preview-routes.mjs"
+const contentTypesPluginEntry = "content/types.mjs"
+const contentTypesEntry = "types/content.d.ts"
 const contentSnapshotEntries = [contentRouteEntry, contentPreviewEntry, contentSitemapEntry, contentRobotsEntry, contentMarkdownEntry, contentRssEntry, contentLlmsEntry, contentSqliteEntry, contentTypesPluginEntry, contentTypesEntry] as const
 const snapshotFixedEntries = [collectionTypesEntry, sourceTypesEntry, sourceRegistryEntry, ...contentSnapshotEntries] as const
 const contentArtifactEntries = [...contentSnapshotEntries, contentMcpEntry, contentGitHubWebhookEntry, contentPrewarmQueueEntry, contentPreviewRoutesEntry] as const
@@ -89,6 +91,8 @@ export interface GeneratedSourcePlugin {
   position?: "start" | "end"
   route?: never
 }
+
+type SourceOutputOptions = SourceGenerationOptions & { generatedRoot: string, vitest: boolean }
 
 export interface SourceGenerationOptions {
   /** Pass Auth's `withAuthorization` to generated Collection routes. Requires the Auth Vite plugin. */
@@ -176,7 +180,7 @@ function copyNitroConfig(value: unknown): NitroGeneratedConfig {
 
 function findContentTypesPlugin(handlers: GeneratedSourceHandler[]): GeneratedSourcePlugin | undefined {
   return handlers.find((handler): handler is GeneratedSourcePlugin =>
-    Boolean(handler.plugin) && handler.handler.replaceAll("\\", "/").endsWith(`/${contentTypesPluginEntry}`))
+    Boolean(handler.plugin) && handler.handler.replaceAll("\\", "/").endsWith(`/.vitehub/${contentTypesPluginEntry}`))
 }
 
 function enqueueByRoot<T>(queues: Map<string, Promise<unknown>>, root: string, task: () => Promise<T>): Promise<T> {
@@ -320,11 +324,11 @@ export function inspectCollectionModule(file: string, source: string, exportName
 }
 
 async function writeCollectionArtifacts(
-  options: SourceGenerationOptions,
+  options: SourceOutputOptions,
   collections: DiscoveredCollection[],
 ): Promise<GeneratedSourceHandler[]> {
-  const output = resolve(options.projectRoot, collectionTypesEntry)
-  const routesDirectory = resolve(options.projectRoot, collectionRoutesDirectory)
+  const output = resolve(options.generatedRoot, collectionTypesEntry)
+  const routesDirectory = resolve(options.generatedRoot, collectionRoutesDirectory)
   if (collections.length === 0) {
     await Promise.all([
       rm(output, { force: true }),
@@ -369,9 +373,9 @@ async function writeCollectionArtifacts(
   }))
 }
 
-async function writeSourceArtifacts(options: SourceGenerationOptions, sources: DiscoveredSource[]): Promise<GeneratedSourceHandler[]> {
-  const types = resolve(options.projectRoot, sourceTypesEntry)
-  const registry = resolve(options.projectRoot, sourceRegistryEntry)
+async function writeSourceArtifacts(options: SourceOutputOptions, sources: DiscoveredSource[]): Promise<GeneratedSourceHandler[]> {
+  const types = resolve(options.generatedRoot, sourceTypesEntry)
+  const registry = resolve(options.generatedRoot, sourceRegistryEntry)
   if (sources.length === 0) {
     await Promise.all([types, registry].map(path => rm(path, { force: true })))
     return []
@@ -679,10 +683,10 @@ async function writeOptionalArtifact(path: string, enabled: boolean, lines: () =
 }
 
 async function writeContentArtifact(
-  options: SourceGenerationOptions,
+  options: SourceOutputOptions,
   file: string | undefined,
 ): Promise<GeneratedSourceHandler[]> {
-  const artifact = (entry: string) => resolve(options.projectRoot, entry)
+  const artifact = (entry: string) => resolve(options.generatedRoot, entry)
   if (!file) {
     await Promise.all(contentArtifactEntries.map(entry => rm(artifact(entry), { force: true })))
     return []
@@ -743,9 +747,11 @@ async function writeContentArtifact(
   ])) {
     handlers.push({ handler: sqlite, plugin: true })
   }
-  await writeFileIfChanged(typesPlugin, renderContentTypesPlugin(importBase, contentModule))
-  handlers.push({ handler: typesPlugin, plugin: true })
-  if (!await readFile(types, "utf8").then(() => true, () => false)) await writeFileIfChanged(types, "export {}\n")
+  if (!options.vitest) {
+    await writeFileIfChanged(typesPlugin, renderContentTypesPlugin(importBase, contentModule))
+    handlers.push({ handler: typesPlugin, plugin: true })
+    if (!await readFile(types, "utf8").then(() => true, () => false)) await writeFileIfChanged(types, "export {}\n")
+  }
   if (features.route) handlers.push({ handler: output, route: "/api/content/**" })
   if (await writeOptionalArtifact(githubWebhook, features.github, () => [
     `import { defineContentGitHubWebhookHandler } from ${importBase}`,
@@ -804,16 +810,17 @@ async function writeContentArtifact(
   return handlers
 }
 
-async function prepareSourceArtifacts(options: SourceGenerationOptions): Promise<{ content?: ContentDefinitionFile, handlers: GeneratedSourceHandler[] }> {
+async function prepareSourceArtifacts(options: SourceGenerationOptions, vitest = false): Promise<{ content?: ContentDefinitionFile, handlers: GeneratedSourceHandler[] }> {
   const [collections, content, sources] = await Promise.all([
     discoverCollections(options),
     findContentEntry(options),
     discoverSources(options),
   ])
+  const output = { ...options, generatedRoot: viteHubGeneratedCodeRoot(options.projectRoot, vitest ? "vitest" : "app"), vitest }
   const handlers = [
-    ...await writeSourceArtifacts(options, sources),
-    ...await writeCollectionArtifacts(options, collections),
-    ...await writeContentArtifact(options, content),
+    ...await writeSourceArtifacts(output, sources),
+    ...await writeCollectionArtifacts(output, collections),
+    ...await writeContentArtifact(output, content),
   ].sort((left, right) => (left.route ?? "").localeCompare(right.route ?? ""))
   return { handlers, ...(content ? { content: { handler: content } } : {}) }
 }
@@ -884,6 +891,8 @@ export function hubSource(options: SourceVitePluginOptions = {}): Plugin & {
   let nitroHost: SourceNitroHost | undefined
   let nitroHostContribution: NitroGeneratedConfig | undefined
   const nitroHandlers: GeneratedSourceHandler[] = []
+  let vitest = false
+  const generatedRoot = (root: string) => viteHubGeneratedCodeRoot(root, vitest ? "vitest" : "app")
   let latestProjectRoot: string | undefined
   const configuredStateByRoot = new Map<string, {
     handlerKey: string
@@ -931,7 +940,7 @@ export function hubSource(options: SourceVitePluginOptions = {}): Plugin & {
         importBase: options.importBase,
         contentImportBase: options.contentImportBase,
         ...options.queue ? { queue: true, ...options.queueImport ? { queueImport: options.queueImport } : {} } : {},
-      })
+      }, vitest)
       if (content) contentDefinitionByRoot.set(root, content)
       else contentDefinitionByRoot.delete(root)
       return handlers
@@ -1036,7 +1045,7 @@ export function hubSource(options: SourceVitePluginOptions = {}): Plugin & {
         const projectRoot = resolve(context.projectRoot)
         const file = await findContentEntry({ projectRoot, ...context.serverDirs ? { serverDirs: [...context.serverDirs] } : {} })
         if (!file || !(await inspectContentEntry(file, options.contentImportBase)).github) return []
-        const module = resolve(projectRoot, contentPrewarmQueueEntry)
+        const module = resolve(generatedRoot(projectRoot), contentPrewarmQueueEntry)
         await writeFileIfChanged(module, [
           `import { defineQueue } from ${JSON.stringify(options.queueImport ?? "@vite-hub/queue")}`,
           `import { prewarmContentPage } from ${JSON.stringify(options.contentImportBase ?? "@vite-hub/content")}`,
@@ -1067,6 +1076,7 @@ export function hubSource(options: SourceVitePluginOptions = {}): Plugin & {
       },
     },
     async config(config, env) {
+      vitest = viteHubGeneratedOwner(config) === "vitest"
       // SAFETY: Vite passes its user config with ViteHub's shared symbols attached.
       const viteConfig = config as SourcePluginConfig
       if (viteConfig[VITEHUB_NITRO_CONFIG_CONTEXT]) {
@@ -1122,6 +1132,7 @@ export function hubSource(options: SourceVitePluginOptions = {}): Plugin & {
       return transition as Promise<Omit<UserConfig, "plugins"> | undefined>
     },
     async configResolved(config) {
+      vitest = viteHubGeneratedOwner(config) === "vitest"
       startViteHubHints(config)
       resolvedConfig = config
       // SAFETY: Vite's resolved config retains the ViteHub symbols added during the config hook.
@@ -1236,14 +1247,14 @@ export function hubSource(options: SourceVitePluginOptions = {}): Plugin & {
         hostRefreshRetryDelay = Math.min(hostRefreshRetryDelay * 2, maximumHostRefreshRetryDelay)
       }
       const rollbackAndRetry = async (file: string, previousArtifacts: GeneratedSourceArtifactsSnapshot) => {
-        await restoreGeneratedSourceArtifacts(root, previousArtifacts)
+        await restoreGeneratedSourceArtifacts(generatedRoot(root), previousArtifacts)
         scheduleHostRefreshRetry(file)
       }
       function queueHostRefresh(file: string) {
         if (!root || !sourceDefinitionPath(file, root, lifecycleServerDirs) || haltRefresh(file)) return
         const result = refreshQueue.then(async () => {
           if (haltRefresh(file)) return
-          const previousArtifacts = await snapshotGeneratedSourceArtifacts(root)
+          const previousArtifacts = await snapshotGeneratedSourceArtifacts(generatedRoot(root))
           const handlers = await prepareSources({ projectRoot: root, serverDirs: lifecycleServerDirs })
           if (haltRefresh(file)) return
           const handlerKey = await generatedHandlerKey(handlers)

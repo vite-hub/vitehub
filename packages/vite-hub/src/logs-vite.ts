@@ -1,6 +1,6 @@
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import { isProductionBuild, resolveViteHubProjectRoot, VITEHUB_PROJECT_ROOT } from "@vite-hub/internal/build/vite";
+import { isProductionBuild, resolveViteHubProjectRoot, viteHubNitroCodeDir, VITEHUB_PROJECT_ROOT } from "@vite-hub/internal/build/vite";
 import { writeFileIfChanged } from "@vite-hub/internal/definition-catalog";
 import { createNitroServerKit } from "@vite-hub/internal/nitro-kit";
 import type { Plugin } from "vite";
@@ -49,7 +49,7 @@ export function logsVitePlugin(options: LogsOptions): Plugin {
       const kit = createNitroServerKit(
         nitroValue instanceof Object ? Object.fromEntries(Object.entries(nitroValue)) : undefined,
       );
-      const file = resolve(root, ".vitehub/nitro/logs/plugin.mjs");
+      const file = resolve(root, viteHubNitroCodeDir(config), "nitro/logs/plugin.mjs");
       await writeFileIfChanged(
         file,
         renderLogsPlugin(

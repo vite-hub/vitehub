@@ -1,6 +1,7 @@
 import { existsSync, readdirSync } from "node:fs"
 import { isAbsolute, join, resolve } from "node:path"
 import { pathToFileURL } from "node:url"
+import { viteHubGeneratedCodeDir, viteHubGeneratedOwner } from "./build/vite.ts"
 import { isDefinitionSourceFile, writeFileIfChanged } from "./definition-catalog.ts"
 import { addViteHubDevPeerDevHandler } from "./dev-peer.ts"
 import { createNitroServerKit, ownAccessRouteMeta } from "./nitro-kit.ts"
@@ -64,7 +65,7 @@ export async function installStandaloneOperationRpc(config: { root?: string, plu
   const owner = contributions.find(source => owners.has(source.plugin))
   if (!owner || !contributions.some(source => source.module === module && owners.has(source.plugin))) return
   const root = resolve(config.root ?? process.cwd())
-  const handler = resolve(root, ".vitehub/nitro/operations/rpc.mjs")
+  const handler = resolve(root, viteHubGeneratedCodeDir(viteHubGeneratedOwner(config)), "nitro/operations/rpc.mjs")
   const source = [
     `import { createStandaloneOperationHandler } from ${JSON.stringify(owner.module)}`,
     ...contributions.map((entry, index) => `import * as source${index} from ${JSON.stringify(entry.module)}`),

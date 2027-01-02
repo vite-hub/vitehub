@@ -2,7 +2,7 @@ import { readFile } from "node:fs/promises"
 import { resolve } from "node:path"
 
 import { readBuildRevision } from "@vite-hub/internal/build/revision"
-import { resolveViteHubProjectRoot, VITEHUB_PROJECT_ROOT } from "@vite-hub/internal/build/vite"
+import { resolveViteHubProjectRoot, viteHubNitroCodeDir, VITEHUB_PROJECT_ROOT } from "@vite-hub/internal/build/vite"
 import { writeFileIfChanged } from "@vite-hub/internal/definition-catalog"
 import { createNitroServerKit } from "@vite-hub/internal/nitro-kit"
 
@@ -135,7 +135,7 @@ export function healthVitePlugin(options: HealthOptions, available: HealthTarget
       const projectRoot = typeof viteConfig[VITEHUB_PROJECT_ROOT] === "string"
         ? resolve(viteConfig[VITEHUB_PROJECT_ROOT])
         : resolveViteHubProjectRoot(config.root || process.cwd())
-      const handler = resolve(projectRoot, ".vitehub/nitro/health.mjs")
+      const handler = resolve(projectRoot, viteHubNitroCodeDir(config), "nitro/health.mjs")
       const [{ commit }, version] = await Promise.all([readBuildRevision(projectRoot), readAppVersion(projectRoot)])
       await writeFileIfChanged(handler, renderHealthHandler({ ...(version ? { version } : {}), commit: commit ?? null, vitehub: readViteHubVersion(), ...targets }))
       const kit = createNitroServerKit(viteConfig.nitro)

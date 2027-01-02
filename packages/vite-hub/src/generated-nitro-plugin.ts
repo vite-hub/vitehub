@@ -82,7 +82,7 @@ export function generatedNitroPlugin(name: string, file: string, render: RenderG
       const context = { env, config: viteConfig, projectRoot }
       const kit = createNitroServerKit(viteConfig.nitro)
       await writeGenerated(kit.config, plugin, render, context, options.renderOnBuild && env.command === "serve")
-      if (options.types) {
+      if (options.types && viteHubGeneratedOwner(config) !== "vitest") {
         const declaration = resolve(viteHubGeneratedCodeRoot(projectRoot), "nitro", file.replace(/\.mjs$/, "-types.d.ts"))
         await writeFileIfChanged(declaration, options.types(config))
       }

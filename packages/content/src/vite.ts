@@ -6,7 +6,7 @@ import { join, resolve } from "node:path"
 import { pathToFileURL } from "node:url"
 import { gzipSync } from "node:zlib"
 
-import { resolveViteHubProjectRoot, VITEHUB_PROJECT_ROOT, VITEHUB_SERVER_DIRS } from "@vite-hub/internal/build/vite"
+import { resolveViteHubProjectRoot, viteHubNitroCodeDir, VITEHUB_PROJECT_ROOT, VITEHUB_SERVER_DIRS } from "@vite-hub/internal/build/vite"
 import { writeFileIfChanged } from "@vite-hub/internal/definition-catalog"
 import { findContentEntry, inspectContentEntry, inspectContentModule } from "@vite-hub/source/vite"
 import { relativeDefinitionFile } from "@vite-hub/internal/inspect"
@@ -53,8 +53,8 @@ const CONTENT_NITRO_PLUGIN_NAME = "@vite-hub/content/nitro"
 
 type BuiltSnapshots = { file: string, snapshots: Record<string, BuiltContentSnapshot> }
 
-async function writeContentOperationsModule(projectRoot: string, file: string): Promise<string> {
-  const module = join(projectRoot, ".vitehub/nitro/content/operations.mjs")
+async function writeContentOperationsModule(projectRoot: string, file: string, codeDir: string): Promise<string> {
+  const module = join(projectRoot, codeDir, "nitro/content/operations.mjs")
   const code = [
     `import { contentOperations, installContentModule, installContentRender } from ${JSON.stringify(ownModule(import.meta.url, "operations"))}`,
     `import { serverFetch } from "nitro"`,
@@ -158,6 +158,7 @@ function importsGitHubSource(source: string, file: string, parse: typeof parseAs
  * parsed documents, so a cold server does not parse Markdown on its first Content request. `vite dev` parses live.
  */
 export function hubContent(options: HubContentOptions = {}): ContentVitePlugin {
+  let codeDir = ".vitehub"
   let projectRoot: string | undefined
   let serverDirs: string[] | undefined
   let alias: NonNullable<UserConfig["resolve"]>["alias"]
@@ -264,7 +265,7 @@ export function hubContent(options: HubContentOptions = {}): ContentVitePlugin {
       operations: async () => {
         const file = await discover()
         if (!file) return []
-        const module = await writeContentOperationsModule(projectRoot ?? process.cwd(), file)
+        const module = await writeContentOperationsModule(projectRoot ?? process.cwd(), file, codeDir)
         return [{ export: "contentOperations", load: async () => (await import(/* @vite-ignore */ import.meta.url.endsWith(".ts") ? "./operations.ts" : "./operations.js")).contentOperations, module }]
       },
       cli: async () => {
@@ -298,6 +299,7 @@ export function hubContent(options: HubContentOptions = {}): ContentVitePlugin {
     config: {
       order: "pre",
       handler(config) {
+        codeDir = viteHubNitroCodeDir(config)
         // SAFETY: Vite passes its user config with ViteHub's shared keys attached.
         const viteConfig = config as ContentPluginConfig
         projectRoot = viteConfig[VITEHUB_PROJECT_ROOT]

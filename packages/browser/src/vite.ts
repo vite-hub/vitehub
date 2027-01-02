@@ -21,6 +21,7 @@ import {
   isProductionBuild,
   isServerEnvironment,
   resolveViteHubProjectRoot,
+  viteHubGeneratedOwner,
   shouldSkipViteProviderBuild,
   VITEHUB_SERVER_DIRS,
 } from "@vite-hub/internal/build/vite"
@@ -297,6 +298,7 @@ export function hubBrowser(options?: BrowserOptions | false): BrowserVitePlugin 
   }
 
   async function refreshRegistryTypes(root: string) {
+    if (resolved && viteHubGeneratedOwner(resolved) === "vitest") return
     const definitions = enabled ? discoverDefinitions(root) : []
     const typesFile = resolve(projectRoot, ".vitehub", "types", "browser.d.ts")
     await writeFileIfChanged(typesFile, renderBrowserRegistryTypes(typesFile, definitions))

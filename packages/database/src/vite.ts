@@ -8,7 +8,7 @@ import { databaseDurabilityUrl } from "./durability.ts"
 import { writeFileIfChangedSync } from "@vite-hub/internal/definition-catalog"
 import { getHostingProvider, resolveHost, resolveHostPreset } from "@vite-hub/internal/hosting"
 import { contributeProviderRuntime, createProviderDeploymentOutputGenerationState, resetProviderOutputRuntime, shouldSkipViteProviderBuild, useProviderOutputCatalog } from "@vite-hub/internal/build/deployment-output"
-import { contributeServerEnv, createNoExternalAddition, deferServerEnv, getDeploymentHost, getResolvedFeatureOptions, isServerEnvironment, markViteConfigPlugin, resolveNitroVercelFunctionName, resolveViteHubProjectRoot, VITEHUB_PROJECT_ROOT, VITEHUB_SERVER_DIRS } from "@vite-hub/internal/build/vite"
+import { contributeServerEnv, createNoExternalAddition, deferServerEnv, getDeploymentHost, getResolvedFeatureOptions, isServerEnvironment, markViteConfigPlugin, resolveNitroVercelFunctionName, resolveViteHubProjectRoot, viteHubGeneratedCodeRoot, viteHubGeneratedOwner, VITEHUB_PROJECT_ROOT, VITEHUB_SERVER_DIRS } from "@vite-hub/internal/build/vite"
 import { isRecord } from "@vite-hub/internal/object"
 import { normalize } from "pathe"
 import { computePackageDir, resolveRuntimeModule } from "@vite-hub/internal/build/paths"
@@ -342,6 +342,9 @@ export function hubDatabase(options?: DatabaseOptions): DBVitePlugin {
   let contributedTablesChecked: Promise<void> | undefined
   let runtimeConfig: ResolvedDBViteConfig | undefined
   let configReady: Promise<void> | undefined
+  let vitest = false
+  const generatedRoot = (root: string) => viteHubGeneratedCodeRoot(root, vitest ? "vitest" : "app")
+  const generatedFile = (root: string, file: string) => resolve(generatedRoot(root), file.slice(".vitehub/".length))
   let generatedArtifacts: Promise<unknown> = Promise.resolve()
   let serverDirs: string[] | undefined
   let contributions: CollectedDatabaseContributions = { definitions: [], tables: [], uses: [] }
@@ -394,6 +397,7 @@ export function hubDatabase(options?: DatabaseOptions): DBVitePlugin {
 
   async function resolveConfig(config: ResolvedConfig) {
     resolved = config
+    vitest = viteHubGeneratedOwner(config) === "vitest"
     providerOutput = useProviderOutputCatalog(config)
     const scope = getDiscoveryScope(config.root)
     contributions = scope.database === false
@@ -452,16 +456,17 @@ export function hubDatabase(options?: DatabaseOptions): DBVitePlugin {
     if (!resolved) return
     runtimeConfig = resolveDBViteConfig(resolvedOptions(), databaseRoot(), {
       contributions,
+      generatedRoot: generatedRoot(databaseRoot()),
       implicitDefault: true,
       provisionRoot: resolved.root,
       serverDirs: databaseServerDirs(),
     })
     const config = runtimeConfig
     const root = databaseRoot()
-    const schemaOptions = { ...tableNameOptions(options.strict), dev: resolved.command === "serve" }
+    const schemaOptions = { ...tableNameOptions(options.strict), skipTypes: vitest, dev: resolved.command === "serve" }
     generatedArtifacts = generatedArtifacts.catch(() => {}).then(() => config
       ? writeGeneratedDatabaseArtifacts(config, schemaOptions)
-      : removeGeneratedDatabaseTypes(root))
+      : vitest ? undefined : removeGeneratedDatabaseTypes(root))
     await waitForGeneratedArtifacts()
     return runtimeConfig
   }
@@ -494,7 +499,7 @@ export function hubDatabase(options?: DatabaseOptions): DBVitePlugin {
   }
 
   function writeNitroModule(file: string, source: string) {
-    const path = resolve(databaseRoot(), file)
+    const path = generatedFile(databaseRoot(), file)
     writeFileIfChangedSync(path, source)
     return path.split(sep).join("/")
   }
@@ -669,13 +674,13 @@ export function hubDatabase(options?: DatabaseOptions): DBVitePlugin {
           : context.projectRoot
         const directories = databaseServerDirs(database, root) ?? context.serverDirs ?? ["server"]
         if (!findEventListeners(directories.map(directory => resolve(root, directory))).length && !await discoverPackageEvents(context)) return []
-        const module = resolve(root, eventsSweepScheduleFile)
+        const module = generatedFile(root, eventsSweepScheduleFile)
         writeFileIfChangedSync(module, renderEventsSweepSchedule())
         return [{ definition: { module }, name: "events/sweep", reason: "Runs the due Events deliveries again, so a retry does not wait for the next emit." }]
       },
       durability: () => {
         if (!runtimeConfig) return []
-        const module = resolve(databaseRoot(), ".vitehub/database/durability.mjs")
+        const module = generatedFile(databaseRoot(), ".vitehub/database/durability.mjs")
         writeFileIfChangedSync(module, renderDatabaseDurabilityModule(runtimeConfig, resolved?.command === "serve"))
         return [{ export: "databaseDurability", input: {}, module, primitive: "database" }]
       },
@@ -719,6 +724,7 @@ export function hubDatabase(options?: DatabaseOptions): DBVitePlugin {
     config: {
       order: "pre",
       handler(config, env) {
+        vitest = viteHubGeneratedOwner(config) === "vitest"
         markViteConfigPlugin(env, DB_VITE_PLUGIN_NAME)
         serverDirs = (config as typeof config & { [VITEHUB_SERVER_DIRS]?: string[] })[VITEHUB_SERVER_DIRS] ?? serverDirs
         deferServerEnv(config, application => {
@@ -728,7 +734,7 @@ export function hubDatabase(options?: DatabaseOptions): DBVitePlugin {
           const implicitDefault = !(database && "nuxtHostResource" in database)
           let definitions: ResolvedDBViteConfig | undefined
           try {
-            definitions = resolveDBViteConfig(database, root, { implicitDefault, provisionState: {}, serverDirs: databaseServerDirs(database, root) })
+            definitions = resolveDBViteConfig(database, root, { generatedRoot: generatedRoot(root), implicitDefault, provisionState: {}, serverDirs: databaseServerDirs(database, root) })
           }
           catch {
             // Defer database configuration errors until configResolved runs.
@@ -815,7 +821,7 @@ export function hubDatabase(options?: DatabaseOptions): DBVitePlugin {
         resetRuntimeContribution()
         return
       }
-      const runtimeDir = resolve(databaseRoot(), HOSTED_RUNTIME_DIR)
+      const runtimeDir = generatedFile(databaseRoot(), HOSTED_RUNTIME_DIR)
       if (!supportsHostedDatabaseRuntime(provider, runtimeConfig, readProvisionStateSync(resolved.root))) {
         resetRuntimeContribution()
         const database = resolvedOptions()

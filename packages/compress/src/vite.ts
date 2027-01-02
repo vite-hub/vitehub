@@ -9,7 +9,7 @@
 import { resolve } from "node:path"
 
 import { ownModule } from "@vite-hub/internal/build/paths"
-import { createNoExternalAddition, getDeploymentHost, isServerEnvironment, resolveViteHubProjectRoot } from "@vite-hub/internal/build/vite"
+import { createNoExternalAddition, getDeploymentHost, isServerEnvironment, resolveViteHubProjectRoot, viteHubGeneratedCodeDir, viteHubGeneratedOwner, viteHubNitroCodeDir } from "@vite-hub/internal/build/vite"
 import { writeFileIfChanged } from "@vite-hub/internal/definition-catalog"
 import { detectHost } from "@vite-hub/internal/deployment"
 import { resolveHost } from "@vite-hub/internal/hosting"
@@ -34,7 +34,7 @@ import type { CompressMode, CompressOption, CompressOptions, CompressPolicy, Enc
 
 const packageName = "@vite-hub/compress"
 const pluginName = "@vite-hub/compress/vite"
-const generatedNitroPlugin = ".vitehub/nitro/compress/plugin.mjs"
+const generatedNitroPlugin = "nitro/compress/plugin.mjs"
 const mergeNoExternal = createNoExternalAddition(packageName)
 const operationsModule = ownModule(import.meta.url, "operations")
 
@@ -101,7 +101,7 @@ export function compressOperationsPlugin(options: CompressOption, explicitHost?:
   let file: string | undefined
   async function configure(config: CompressViteConfig) {
     host = resolveCompressHost(config, explicitHost)
-    file = resolve(resolveViteHubProjectRoot(config.root || process.cwd()), ".vitehub/nitro/compress/operations.mjs")
+    file = resolve(resolveViteHubProjectRoot(config.root || process.cwd()), viteHubGeneratedCodeDir(viteHubGeneratedOwner(config)), "nitro/compress/operations.mjs")
     await writeFileIfChanged(file, [
       `import { createCompressOperations } from ${JSON.stringify(operationsModule)}`,
       `export { createStandaloneOperationHandler } from ${JSON.stringify(operationsModule)}`,
@@ -180,7 +180,7 @@ export function hubCompress(options: CompressOption = true, context?: HubCompres
         if (!shouldInstall(builtPlan) && !shouldInstall(devPlan)) return
 
         const projectRoot = resolveViteHubProjectRoot(config.root || process.cwd())
-        const file = resolve(projectRoot, generatedNitroPlugin)
+        const file = resolve(projectRoot, viteHubNitroCodeDir(config), generatedNitroPlugin)
         await writeFileIfChanged(file, renderCompressNitroPlugin(host, builtPlan, devPlan))
         writtenFile = file
         writtenHost = host
