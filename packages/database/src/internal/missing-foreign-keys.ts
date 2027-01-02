@@ -48,7 +48,7 @@ function findLinkedTable(column: string, tables: readonly string[]): string | un
     ?? tables.find(table => forms.some(form => nameKey(table).endsWith(form)))
 }
 
-function collectModules(file: string, alias: Record<string, string>, matchPaths: ReturnType<typeof createPathsMatcher>, modules: Map<string, ScannedModule>): void {
+function collectModules(file: string, alias: Record<string, string>, matchPaths: ReturnType<typeof createPathsMatcher>, modules: Map<string, ScannedModule>, imports: WeakMap<Node, ScannedModule>): void {
   if (modules.has(file) || file.includes("/node_modules/") || !/\.[cm]?[jt]sx?$/.test(file)) return
   const module = scanSourceFile(file)
   modules.set(file, module)
@@ -61,7 +61,9 @@ function collectModules(file: string, alias: Record<string, string>, matchPaths:
     for (const path of paths) {
       const imported = resolveSourceImport(path, file, createRequire(file))
       if (!imported) continue
-      collectModules(normalize(imported), alias, matchPaths, modules)
+      collectModules(normalize(imported), alias, matchPaths, modules, imports)
+      const dependency = modules.get(normalize(imported))
+      if (dependency) imports.set(statement, dependency)
       break
     }
   }
@@ -88,9 +90,56 @@ function columnName(value: Expression | undefined, constants: Constants): string
 
 type Factory = Extract<Node, { params: unknown, body: unknown, async: boolean }>
 
-function readSchemaColumns(modules: Iterable<ScannedModule>): Map<string, SchemaColumn> {
+function exportedValues(module: ScannedModule) {
+  const values = new Map<string, Expression>()
+  const exported = new Map<string, Expression>()
+  for (const statement of module.program.body) {
+    const declaration = statement.type === "ExportNamedDeclaration" ? statement.declaration : statement
+    if (declaration?.type !== "VariableDeclaration" || declaration.kind !== "const") continue
+    for (const { id, init } of declaration.declarations) {
+      if (id.type !== "Identifier" || !init) continue
+      const value = localValue(init, values)
+      if (!value) continue
+      values.set(id.name, value)
+      if (statement.type === "ExportNamedDeclaration") exported.set(id.name, value)
+    }
+  }
+  for (const statement of module.program.body) {
+    if (statement.type === "ExportDefaultDeclaration") {
+      const value = statement.declaration
+      if (value.type === "ObjectExpression") exported.set("default", value)
+      if (value.type === "Identifier" && values.has(value.name)) exported.set("default", values.get(value.name)!)
+    }
+    if (statement.type !== "ExportNamedDeclaration" || statement.source) continue
+    for (const { local, exported: name } of statement.specifiers) {
+      if (local.type !== "Identifier" || name.type !== "Identifier") continue
+      const value = values.get(local.name)
+      if (value) exported.set(name.name, value)
+    }
+  }
+  return { exported, values }
+}
+
+function readSchemaColumns(modules: Iterable<ScannedModule>, imports: WeakMap<Node, ScannedModule>): Map<string, SchemaColumn> {
   const columns = new Map<string, SchemaColumn>()
-  for (const { comments, file, program, source } of modules) {
+  const owners = new WeakMap<Node, { module: ScannedModule, values: Constants }>()
+  for (const module of modules) {
+    const { program } = module
+    const imported = new Map<string, Expression>()
+    for (const statement of program.body) {
+      if (statement.type !== "ImportDeclaration") continue
+      const dependency = imports.get(statement)
+      if (!dependency) continue
+      const { exported, values } = exportedValues(dependency)
+      for (const specifier of statement.specifiers) {
+        if (specifier.type === "ImportNamespaceSpecifier") continue
+        const name = specifier.type === "ImportDefaultSpecifier" ? "default" : specifier.imported.type === "Identifier" ? specifier.imported.name : specifier.imported.value
+        const value = exported.get(name)
+        if (!value) continue
+        imported.set(specifier.local.name, value)
+        owners.set(value, { module: dependency, values })
+      }
+    }
     const active = new Set<Factory>()
     const visit = (root: Node, bindings: Constants, factories: ReadonlyMap<string, Factory>) => {
       const scopes = new WeakMap<Node, { constants: Constants, functions: ReadonlyMap<string, Factory> }>()
@@ -140,6 +189,8 @@ function readSchemaColumns(modules: Iterable<ScannedModule>): Map<string, Schema
         const table = staticString(localValue(node.arguments[0], constants))
         const object = table === undefined ? undefined : columnsObject(node.arguments[1], constants)
         if (!object) return
+        const owner = owners.get(object)
+        const { comments, source, file } = owner?.module ?? module
         let previousEnd = object.start
         const properties = objectProperties(object)
         for (const [index, property] of properties.entries()) {
@@ -149,12 +200,12 @@ function readSchemaColumns(modules: Iterable<ScannedModule>): Map<string, Schema
             && (comment.start >= start ? !source.slice(end, comment.start).includes("\n") : index === 0 || source.slice(previousEnd, comment.start).includes("\n"))
             && reason.test(source.slice(comment.start, comment.end)))
           previousEnd = end
-          const name = columnName(property.value, constants) ?? property.key
+          const name = columnName(property.value, owner?.values ?? constants) ?? property.key
           if (name) columns.set(JSON.stringify([table, nameKey(name)]), { explained, file, line: source.slice(0, start).split("\n").length })
         }
       })
     }
-    visit(program, new Map(), new Map())
+    visit(program, imported, new Map())
   }
   return columns
 }
@@ -177,12 +228,13 @@ export function findMissingForeignKeys({ alias = {}, configDir, ddl, newTables, 
     return target && target !== table ? [{ column: name, table, target }] : []
   })
   if (!links.length) return []
+  const imports = new WeakMap<Node, ScannedModule>()
   const modules = new Map<string, ScannedModule>()
   const config = readInheritedTsconfig(configDir)
   const matchPaths = config && createPathsMatcher(config)
   const aliases = Object.fromEntries(hostAliases(alias))
-  for (const file of schemaFiles) collectModules(normalize(resolve(file)), aliases, matchPaths, modules)
-  const columns = readSchemaColumns(modules.values())
+  for (const file of schemaFiles) collectModules(normalize(resolve(file)), aliases, matchPaths, modules, imports)
+  const columns = readSchemaColumns(modules.values(), imports)
   return links.flatMap((link) => {
     const column = columns.get(JSON.stringify([link.table, nameKey(link.column)]))
     return column && !column.explained ? [{ ...link, file: column.file, line: column.line }] : []

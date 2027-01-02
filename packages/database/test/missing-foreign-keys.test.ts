@@ -245,6 +245,24 @@ describe("links without a foreign key in new tables", { timeout: 60_000 }, () =>
     expect(await project.folders()).toEqual([])
   })
 
+  it("checks imported columns and reads the reason in their source file", async () => {
+    const project = await createProject("sqlite")
+    const write = (comment: string) => project.write("server/schema/columns.ts", [
+      "export const feedbackColumns = {",
+      `  customerId: text('customer_id'),${comment}`,
+      "}",
+    ])
+    await write("")
+    await project.define([
+      "import { feedbackColumns as columns } from '../../schema/columns'",
+      customers,
+      "const feedback = table('feedback', columns)",
+    ], "customers, feedback")
+    expect((await project.generate()).stderr).toContain("server/schema/columns.ts:3 feedback.customer_id")
+    await write(" // No foreign key: feedback survives account deletion.")
+    expect((await project.generate()).exitCode).toBe(0)
+  })
+
   it("reads tables that the Definition imports by path or alias", async () => {
     const alias: Record<string, string> = {}
     const project = await createProject("sqlite", { alias })
