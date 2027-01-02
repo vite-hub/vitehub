@@ -211,7 +211,7 @@
       "name": "motion",
       "type": "registry:component",
       "title": "Motion",
-      "description": "Text that morphs, a number that rolls, an icon that swaps, and a list whose items move into place. The motion engine comes from @vite-hub/ui/motion."
+      "description": "Text that morphs, a number that rolls, an icon that swaps, and a list whose items move into place. It brings its own motion engine, so it needs no ViteHub package."
     },
     {
       "name": "sync-status",

@@ -76,7 +76,25 @@ const sharedTypes = new Set(["registry:base", "registry:theme", "registry:file"]
 
 const companionFiles: Record<string, string[]> = {
   "filter-search": ["src/headless/choices-input.ts", "src/internal/choices-input-core.ts", "src/error-diagnostics.ts"],
-  "hold-to-delete": ["src/motion/hold-to-delete.ts", "src/motion/helpers/tween.ts", "src/motion/helpers/visual-copy.ts"],
+  "drop-field": ["src/motion/create-drop-field.ts"],
+  "hold-to-delete": ["src/motion/hold-to-delete.ts"],
+  "inline-edit": ["src/motion/helpers/shake.ts"],
+  motion: [
+    "src/motion/list.ts",
+    "src/motion/opt-out.ts",
+    "src/motion/reduced-motion.ts",
+    "src/motion/registry.ts",
+    "src/motion/settings.ts",
+    "src/motion/spring.ts",
+    "src/motion/effects/icon-shape.ts",
+    "src/motion/helpers/frame.ts",
+    "src/motion/helpers/icon.ts",
+    "src/motion/helpers/number.ts",
+    "src/motion/helpers/text.ts",
+    "src/motion/helpers/tween.ts",
+    "src/motion/helpers/visual-copy.ts",
+  ],
+  progress: ["src/motion/create-progress.ts"],
   "relative-time": ["src/headless/relative-time.ts", "src/internal/describe-time.ts", "src/internal/relative-now.ts", "src/internal/relative-time-core.ts", "src/error-diagnostics.ts"],
   chat: ["src/headless/message-scroller.ts", "src/internal/message-scroller-core.ts", "src/error-diagnostics.ts"],
   "tool-list": ["../internal/src/payload-text.ts"],
@@ -86,10 +104,7 @@ const companionFiles: Record<string, string[]> = {
 
 const installedImports: Record<string, string> = {
   "src/internal/announce.ts": "../core/announce.ts",
-  "src/motion/layer.ts": "@vite-hub/ui/motion",
-  "src/motion/reduced-motion.ts": "@vite-hub/ui/motion",
-  "src/motion/registry.ts": "@vite-hub/ui/motion",
-  "src/motion/spring.ts": "./frame.ts",
+  ...Object.fromEntries((companionFiles.motion ?? []).map((file) => [file, `../motion/${posix.basename(file)}`])),
 };
 
 const comarkUIPeers = ["comark", "markshape"];

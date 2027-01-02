@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import "../core/vitehub.css";
 import "./inline-edit.css";
-import { shake } from "@vite-hub/ui/motion/core";
+import { shake } from "../../src/motion/helpers/shake.ts";
 import { LoaderCircle, RefreshCw } from "@lucide/vue";
 import { nextTick, onBeforeUnmount, onMounted, ref, useId, useTemplateRef, watch } from "vue";
 import { announce, prepareAnnouncer } from "../core/announce.ts";

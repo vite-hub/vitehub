@@ -1,6 +1,6 @@
 <script lang="ts">
   import "../motion.css";
-  import { swapIcon } from "@vite-hub/ui/motion";
+  import { swapIcon } from "../../../src/motion/helpers/icon.ts";
   import { tick, untrack } from "svelte";
   import type { NoEmits } from "../../core/contract.ts";
   import type { SvelteProps } from "../../core/svelte/props.ts";

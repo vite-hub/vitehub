@@ -1,14 +1,16 @@
 "use client";
 
 import "../motion.css";
-import { createMotionList, morphText, swapIcon } from "@vite-hub/ui/motion/core";
-import type { MotionList as MotionListHandle } from "@vite-hub/ui/motion/core";
 import { Component, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { ComponentProps, ReactNode, Ref } from "react";
 import type { NoEmits } from "../../core/contract.ts";
 import { renderSlot } from "../../core/react/props.ts";
 import type { ReactProps } from "../../core/react/props.ts";
 import { assignRef } from "../../core/react/refs.ts";
+import { swapIcon } from "../../../src/motion/helpers/icon.ts";
+import { morphText } from "../../../src/motion/helpers/text.ts";
+import { createMotionList } from "../../../src/motion/list.ts";
+import type { MotionList as MotionListHandle } from "../../../src/motion/list.ts";
 import type { MorphTextProps as MorphTextContract, MorphTextSlots, MotionListProps as MotionListContract, MotionListSlots, SwapIconProps as SwapIconContract, SwapIconSlots } from "../types.ts";
 
 type Attributes = Omit<ComponentProps<"span">, "children">;

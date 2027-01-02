@@ -1,7 +1,7 @@
 import { announce } from "../internal/announce.ts";
 import { cubicBezier, playTween } from "./helpers/tween.ts";
 import { visualCopy } from "./helpers/visual-copy.ts";
-import { isMotionOff } from "./layer.ts";
+import { isMotionOff } from "./opt-out.ts";
 import { onReducedMotionChange, prefersReducedMotion } from "./reduced-motion.ts";
 import { writeMotionStyle } from "./registry.ts";
 import { createSpring, getMotionSlowFactor, onEachFrame } from "./spring.ts";

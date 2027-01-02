@@ -1,3 +1,5 @@
+import { motionSettings } from "./settings.ts";
+
 type ReducedMotionListener = (reduced: boolean) => void;
 
 const listeners = new Set<ReducedMotionListener>();
@@ -6,7 +8,7 @@ let forced: boolean | undefined;
 let current = false;
 
 function read(): boolean {
-  return forced ?? query?.matches ?? false;
+  return forced ?? motionSettings.reduced ?? query?.matches ?? false;
 }
 
 function update(): void {
@@ -20,6 +22,7 @@ function watch(): void {
   if (query || typeof matchMedia !== "function") return;
   query = matchMedia("(prefers-reduced-motion: reduce)");
   query.addEventListener?.("change", update);
+  motionSettings.listeners.add(update);
   current = read();
 }
 
@@ -41,10 +44,13 @@ export function onReducedMotionChange(listener: ReducedMotionListener): () => vo
 
 /**
  * Sets reduced motion on or off whatever the system setting is, such as from an app setting or a test page. `undefined`
- * follows the system setting again.
+ * follows the system setting again. Every other copy of this module on the page follows it too, such as the one that a
+ * registry item installs, unless that copy has a setting of its own.
  */
 export function forceReducedMotion(reduced: boolean | undefined): void {
   watch();
   forced = reduced;
+  motionSettings.reduced = reduced;
+  for (const listener of motionSettings.listeners) listener();
   update();
 }

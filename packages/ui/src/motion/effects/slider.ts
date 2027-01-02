@@ -1,4 +1,4 @@
-import { isMotionOff } from "../layer.ts";
+import { isMotionOff } from "../opt-out.ts";
 import type { MotionEffect } from "../registry.ts";
 import { writeMotionStyle } from "../registry.ts";
 import { prefersReducedMotion } from "../reduced-motion.ts";

@@ -117,12 +117,12 @@ describe("the helpers with no motion", () => {
 });
 
 describe("RollNumber lazy motion loading", () => {
-  it("does not load @vite-hub/ui/motion on SSR, initial mount, or updates under data-motion=\"none\"", async () => {
+  it("does not load the number helper on SSR, initial mount, or updates under data-motion=\"none\"", async () => {
     vi.resetModules();
     const loaded = vi.fn();
-    vi.doMock("../src/motion.ts", () => {
+    vi.doMock("../src/motion/helpers/number.ts", () => {
       loaded();
-      throw new Error("RollNumber must not load @vite-hub/ui/motion before an animated value change");
+      throw new Error("RollNumber must not load the number helper before an animated value change");
     });
     try {
       const { default: FreshRollNumber } = await import("../registry/motion/RollNumber.vue");
@@ -145,12 +145,12 @@ describe("RollNumber lazy motion loading", () => {
       wrapper.unmount();
     }
     finally {
-      vi.doUnmock("../src/motion.ts");
+      vi.doUnmock("../src/motion/helpers/number.ts");
       vi.resetModules();
     }
   });
 
-  it("loads @vite-hub/ui/motion on value change, coalesces rapid updates, and ignores resolution after unmount", async () => {
+  it("loads the number helper on value change, coalesces rapid updates, and ignores resolution after unmount", async () => {
     vi.resetModules();
     const deferred = Promise.withResolvers<{ rollNumber: typeof rollNumber }>();
     const motionCalls: Array<{ text: string; value: number }> = [];
@@ -159,7 +159,7 @@ describe("RollNumber lazy motion loading", () => {
       motionCalls.push({ text: next, value });
       element.textContent = next;
     });
-    vi.doMock("../src/motion.ts", () => deferred.promise);
+    vi.doMock("../src/motion/helpers/number.ts", () => deferred.promise);
     try {
       const { default: FreshRollNumber } = await import("../registry/motion/RollNumber.vue");
       const value = ref(10);
@@ -193,7 +193,7 @@ describe("RollNumber lazy motion loading", () => {
       wrapper.unmount();
     }
     finally {
-      vi.doUnmock("../src/motion.ts");
+      vi.doUnmock("../src/motion/helpers/number.ts");
       vi.resetModules();
     }
   });
@@ -207,7 +207,7 @@ describe("RollNumber lazy motion loading", () => {
       motionCalls.push({ text: next, value });
       element.textContent = next;
     });
-    vi.doMock("../src/motion.ts", () => {
+    vi.doMock("../src/motion/helpers/number.ts", () => {
       attempt++;
       if (attempt === 1) return Promise.reject(new Error("chunk failed"));
       return { rollNumber: mockRollNumber };
@@ -247,7 +247,7 @@ describe("RollNumber lazy motion loading", () => {
     }
     finally {
       process.off("unhandledRejection", onUnhandled);
-      vi.doUnmock("../src/motion.ts");
+      vi.doUnmock("../src/motion/helpers/number.ts");
       vi.resetModules();
     }
   });

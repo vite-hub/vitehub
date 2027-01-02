@@ -2,7 +2,7 @@
 
 import "../../core/vitehub.css";
 import "../drop-field.css";
-import { createDropField } from "@vite-hub/ui/motion/core";
+import { createDropField } from "../../../src/motion/create-drop-field.ts";
 import { useEffect, useRef, useState } from "react";
 import type { ChangeEvent, LabelHTMLAttributes, Ref } from "react";
 import { renderSlot } from "../../core/react/props.ts";
