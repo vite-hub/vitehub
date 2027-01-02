@@ -13,7 +13,7 @@ for (const copy of ["a", "b"]) {
   cpSync(join(source, "motion"), join(root, copy, "motion"), { recursive: true })
   cpSync(join(source, "motion.ts"), join(root, copy, "motion.ts"))
   cpSync(join(source, "motion-core.ts"), join(root, copy, "motion-core.ts"))
-  cpSync(join(source, "internal", "announce.ts"), join(root, copy, "internal", "announce.ts"))
+  cpSync(join(source, "../registry/core/announce.ts"), join(root, copy, "internal", "announce.ts"))
 }
 writeFileSync(join(root, "index.html"), `<!doctype html>
 <meta charset="utf-8">

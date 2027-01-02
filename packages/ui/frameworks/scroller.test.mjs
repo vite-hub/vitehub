@@ -57,6 +57,15 @@ async function open(page, url) {
   await page.waitForFunction(() => document.querySelectorAll('[data-slot="chat-message"]').length === 12, undefined, { timeout: 60_000 })
   await settled(page)
   await page.locator(viewport).waitFor()
+  await page.evaluate(() => {
+    window.afterScrollerLayout = node => new Promise(resolve => requestAnimationFrame(() => {
+      const observer = new ResizeObserver(() => {
+        observer.disconnect()
+        resolve()
+      })
+      observer.observe(node)
+    }))
+  })
   await page.waitForFunction(selector => document.querySelector(selector).hasAttribute("data-at-end"), viewport)
   const box = await page.locator(viewport).boundingBox()
   await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
@@ -182,12 +191,7 @@ for (const [name, url] of cases) {
         const node = document.querySelector('[data-slot="message-scroller-viewport"]')
         const start = { height: node.scrollHeight, top: node.scrollTop }
         window.scroller.prepend(5)
-        const painted = () => new Promise(resolve => requestAnimationFrame(() => {
-          const channel = new MessageChannel()
-          channel.port1.onmessage = resolve
-          channel.port2.postMessage(null)
-        }))
-        for (let index = 0; index < 30 && node.scrollHeight === start.height; index += 1) await painted()
+        for (let index = 0; index < 30 && node.scrollHeight === start.height; index += 1) await window.afterScrollerLayout(node)
         return { height: node.scrollHeight - start.height, top: node.scrollTop - start.top }
       })
       assert.ok(grown.height > 400, `turn ${turn}: the older messages did not render`)
@@ -264,14 +268,9 @@ for (const [name, url] of cases) {
       const samples = []
       const start = node.scrollHeight
       let running = true
-      const afterPaint = () => new Promise(resolve => requestAnimationFrame(() => {
-        const channel = new MessageChannel()
-        channel.port1.onmessage = resolve
-        channel.port2.postMessage(null)
-      }))
       const run = (async () => {
         while (running) {
-          await afterPaint()
+          await window.afterScrollerLayout(node)
           const item = node.querySelector('[data-message-id="tall"]')
           if (item) samples.push({ height: node.scrollHeight, offset: item.getBoundingClientRect().top - node.getBoundingClientRect().top })
         }

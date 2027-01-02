@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { createMotionList, type MotionList } from "@vite-hub/ui/motion";
+import { createMotionList, type MotionList } from "../../src/motion/list.ts";
 import { type ComponentPublicInstance, Fragment, h, onBeforeUnmount, onBeforeUpdate, onUpdated, useSlots, type VNode } from "vue";
 import { elementOf } from "./element.ts";
 import type { MotionListProps, MotionListSlots } from "./types.ts";

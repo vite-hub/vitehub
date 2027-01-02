@@ -16,6 +16,7 @@ import { agentInvocationRecoveryTasks } from "../internal/invocation-recovery.ts
 import { bindAgentInvocations, inheritedAgentInvocationClaim } from "../invocations.ts"
 import { bytesToBase64 } from "@vite-hub/internal/base64"
 import { cloneWorkflowJsonValue } from "../internal/workflow-portability.ts"
+import { finalChannelOutputSelectedSymbol } from "../internal/final-channel-output.ts"
 import { restoreResolvedAgentInvokerInput } from "../invoker.ts"
 import { hasParsedAgentMessageMeta, restoreParsedAgentMessageMeta } from "../internal/message-meta.ts"
 import type { AgentWorkflowPayloadFields } from "../invocation/workflow-binding.ts"
@@ -301,7 +302,9 @@ async function portableWorkflowResult(result: unknown): Promise<unknown> {
       )
         unsupportedWorkflowResult()
     }
-    if (!isAiSdkTextResult && !providerResultMarkerKeys.some(key => Object.hasOwn(result, key)) && !normalizedAgentResultKeys.every(key => Object.hasOwn(result, key)))
+    const isSelectedStringOutput = Object.getOwnPropertyDescriptor(result, finalChannelOutputSelectedSymbol)?.value === true
+      && typeof Object.getOwnPropertyDescriptor(result, "raw")?.value === "string"
+    if (!isAiSdkTextResult && !isSelectedStringOutput && !providerResultMarkerKeys.some(key => Object.hasOwn(result, key)) && !normalizedAgentResultKeys.every(key => Object.hasOwn(result, key)))
       unsupportedWorkflowResult()
     const normalizedResult = toAgentRunResult(result)
     if (Object.hasOwn(result, "initialResponseMessages")) {

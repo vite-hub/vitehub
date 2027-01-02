@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { morphText } from "@vite-hub/ui/motion";
+import { morphText } from "../../src/motion/helpers/text.ts";
 import { type ComponentPublicInstance, createTextVNode, type VNode, watch } from "vue";
 import { elementOf } from "./element.ts";
 import type { MorphTextProps, MorphTextSlots } from "./types.ts";

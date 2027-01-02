@@ -1,4 +1,5 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { posix } from "node:path";
 import { Validator } from "@cfworker/json-schema";
 import type { Schema } from "@cfworker/json-schema";
 import { describe, expect, it } from "vitest";
@@ -77,7 +78,7 @@ describe("@vitehub registry", () => {
     expect(item("example-copy-button")?.registryDependencies).toEqual(["@vitehub/copy-button"]);
     expect(item("base")?.registryDependencies).toEqual(["@vitehub/theme", "@vitehub/core"]);
     const ui = "@vite-hub/ui@>=0.19.1 <1.0.0";
-    expect(item("motion")?.dependencies).toEqual([ui]);
+    expect(item("motion")?.dependencies).toBeUndefined();
     expect(item("avatar-stack")?.registryDependencies).toEqual(["@vitehub/core", "@vitehub/motion"]);
     expect(item("code-block")?.registryDependencies).toEqual(["@vitehub/copy-button", "@vitehub/core"]);
     expect(item("code-block")?.dependencies).toBeUndefined();
@@ -129,6 +130,30 @@ import { ref } from "vue";
   it("writes one file for each item and the index", () => {
     expect(Object.keys(built).sort()).toEqual(["registry.json", ...index.items.map((entry) => `${entry.name}.json`)].sort());
     expect(buildRegistry(source)).toEqual(built);
+  });
+
+  it.each(["vue", "react", "svelte"] as const)("installs motion and the items on it without @vite-hub/ui in %s", (framework) => {
+    const { items: ported } = registryItems(source, framework);
+    const find = (name: string) => ported.find((entry) => entry.name === name);
+    const installed = (name: string, seen = new Set<string>()): Set<string> => {
+      if (seen.has(name)) return seen;
+      seen.add(name);
+      for (const dependency of find(name)?.registryDependencies ?? []) installed(dependency.replace("@vitehub/", ""), seen);
+      return seen;
+    };
+    for (const name of ["motion", "copy-button", "progress", "drop-field", "hold-to-delete", "inline-edit", "avatar-stack"]) {
+      const files = [...installed(name)].flatMap((entry) => find(entry)?.files ?? []);
+      const paths = new Set(files.map((file) => file.path.replace(/\.tsx?$/, "")));
+      expect([...installed(name)].flatMap((entry) => find(entry)?.dependencies ?? []).filter((dependency) => dependency.startsWith("@vite-hub/")), name).toEqual([]);
+      for (const file of files) {
+        for (const specifier of importsOf(file.content ?? "").filter((value) => value.startsWith("."))) {
+          expect(paths, `${file.path} imports ${specifier}`).toContain(posix.join(posix.dirname(file.path), specifier).replace(/\.tsx?$/, ""));
+        }
+      }
+    }
+    const roll = find("motion")?.files?.find((file) => /\/(?:RollNumber|roll-number)\./.test(file.path))?.content ?? "";
+    expect(roll).toMatch(/import\("\.\/number(?:\.ts)?"\)\.then/);
+    expect(roll).not.toMatch(/from "\.\/number/);
   });
 
   it("uses the installed core announcer in HoldToDelete", () => {

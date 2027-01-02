@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { morphText } from "@vite-hub/ui/motion";
+  import { morphText } from "../../../src/motion/helpers/text.ts";
   import { untrack } from "svelte";
   import type { Snippet } from "svelte";
   import { createAttachmentKey } from "svelte/attachments";

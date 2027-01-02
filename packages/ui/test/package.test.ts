@@ -318,7 +318,7 @@ describe("@vite-hub/ui package contract", () => {
     expect(readFileSync(new URL(lazyMatch, dist), "utf8")).toMatch(/from\s*"@ui-sdk\/vue\/tooltip"/);
   });
 
-  it("keeps @vite-hub/ui/motion out of the RollNumber static import graph", async () => {
+  it("keeps the number helper out of the RollNumber static import graph", async () => {
     const dist = new URL("../dist/", import.meta.url);
     const motionPart = readFileSync(new URL("parts/components/motion.js", dist), "utf8");
     const rollChunk = motionPart.match(/from\s*"\.\.\/\.\.\/(RollNumber-[\w-]+\.js)"/)?.[1];
@@ -341,9 +341,9 @@ describe("@vite-hub/ui package contract", () => {
       expect(source, file).not.toMatch(/from\s*"@vite-hub\/ui\/motion/);
     }
     for (const file of seen) {
-      expect(file, "RollNumber static graph").not.toMatch(/motion/);
+      expect(file, "RollNumber static graph").not.toMatch(/^(?:motion|number|frame|tween)[.-]/);
     }
-    expect(readFileSync(new URL(rollChunk, dist), "utf8")).toMatch(/import\("\.\/motion\.js"\)/);
+    expect(readFileSync(new URL(rollChunk, dist), "utf8")).toMatch(/import\("\.\/number-[\w-]+\.js"\)/);
 
     const entry = "\0roll-number-consumer";
     const result = await build({

@@ -2,8 +2,8 @@
 
 import "../../core/vitehub.css";
 import "../progress.css";
-import { createProgress } from "@vite-hub/ui/motion/core";
-import type { Progress as ProgressController } from "@vite-hub/ui/motion/core";
+import { createProgress } from "../../../src/motion/create-progress.ts";
+import type { Progress as ProgressController } from "../../../src/motion/create-progress.ts";
 import { useCallback, useEffect, useRef } from "react";
 import type { HTMLAttributes } from "react";
 import type { ReactProps } from "../../core/react/props.ts";

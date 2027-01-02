@@ -1,7 +1,7 @@
 <script lang="ts">
   import "../../core/vitehub.css";
   import "../drop-field.css";
-  import { createDropField } from "@vite-hub/ui/motion/core";
+  import { createDropField } from "../../../src/motion/create-drop-field.ts";
   import type { Attachment } from "svelte/attachments";
   import type { HTMLLabelAttributes } from "svelte/elements";
   import type { SvelteProps } from "../../core/svelte/props.ts";
