@@ -106,7 +106,7 @@ const portCompanionFiles = new Map([["code-block", ["src/internal/highlight-core
 
 const installedImports: Record<string, string> = {
   "src/internal/announce.ts": "../core/announce.ts",
-  ...Object.fromEntries((companionFiles.motion ?? []).map((file) => [file, `../motion/${posix.basename(file)}`])),
+  ...Object.fromEntries((companionFiles.get("motion") ?? []).map((file) => [file, `../motion/${posix.basename(file)}`])),
 };
 
 const comarkUIPeers = ["comark", "markshape"];
