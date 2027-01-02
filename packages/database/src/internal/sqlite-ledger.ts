@@ -1,6 +1,7 @@
 import { d1MigrationNamesFile, readRowValue } from "./d1-ledger.ts"
 import { findRenumbered, hubMigrationIdentitiesTable, hubMigrationsTable, matchHubMigrations, matchRecordedNames, nameLedgerTables } from "./migration-ledger.ts"
 import { quoteIdentifier } from "./sql-identifier.ts"
+import { splitSqlStatements } from "./sql-split.ts"
 
 import type { LedgerMigration, NamedMigration } from "./migration-ledger.ts"
 import type { DataLossMigration } from "./migration-sql.ts"
@@ -19,7 +20,8 @@ export function recordedLedgerTables(table?: string): string[] {
 export async function isEmptySqlite(query: (sql: string) => Promise<ArrayLike<unknown>>, migrationsTables: ReadonlyArray<string | undefined>, d1 = false): Promise<boolean> {
   const ledgers = new Set<unknown>([sqliteMigrationsTable, hubMigrationIdentitiesTable, ...nameLedgerTables, ...migrationsTables])
   try {
-    const [found] = Array.from(await query("SELECT json_group_array(name) AS names FROM sqlite_master WHERE type IN ('table', 'view') AND name NOT GLOB 'sqlite_*'"))
+    const catalog = "SELECT json_group_array(name) AS names FROM sqlite_master WHERE type IN ('table', 'view') AND name NOT GLOB 'sqlite_*'"
+    const [found] = Array.from(await query(d1 ? catalog : `${catalog} HAVING NOT EXISTS (SELECT 1 FROM pragma_database_list WHERE name <> 'main')`))
     const names: unknown = JSON.parse(String(readRowValue(found, "names", 0)))
     if (!Array.isArray(names)) return false
     for (const name of names) {
@@ -41,6 +43,7 @@ export async function isEmptySqlite(query: (sql: string) => Promise<ArrayLike<un
 /** Removes the data loss that `withoutNewTableDataLoss()` kept when the database was empty before the run. It asks only when some is left. */
 export async function withoutEmptyDatabaseDataLoss<T extends DataLossMigration>(migrations: T[], isEmpty: () => Promise<boolean>): Promise<T[]> {
   if (migrations.every(migration => !migration.dataLoss.length) || !await isEmpty()) return migrations
+  if (migrations.some(migration => migration.statements.some(sql => splitSqlStatements(sql).some(statement => /^ATTACH\b/i.test(statement))))) return migrations
   return migrations.map(migration => ({ ...migration, dataLoss: [] }))
 }
 

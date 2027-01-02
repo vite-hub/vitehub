@@ -175,3 +175,15 @@ it("plans the loss of a SQLite file that does not exist, and does not create it"
   expect(error).toBeUndefined()
   expect(plan!.pending.map(migration => migration.dataLoss)).toEqual([[], [], []])
 })
+
+it("keeps the data loss check when a migration attaches another database", async () => {
+  const project = await createProject(["ATTACH DATABASE ':memory:' AS other;", "DROP TABLE other.notes;"], "")
+  await expect(planLosses(project, false)).resolves.toEqual([expect.stringContaining("drops table")])
+  await expect(startLosses(project, false)).resolves.toEqual([expect.stringContaining("drops table")])
+})
+
+it("keeps the data loss check for a database already attached to the client", async () => {
+  const project = await createProject(["DROP TABLE other.notes;"], "ATTACH DATABASE ':memory:' AS other; CREATE TABLE other.notes (id INTEGER);")
+  await expect(startLosses(project, false)).resolves.toEqual([expect.stringContaining("drops table")])
+  await expect(project.client.execute("SELECT id FROM other.notes")).resolves.toMatchObject({ rows: [] })
+})
