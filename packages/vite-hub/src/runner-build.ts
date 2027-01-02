@@ -52,7 +52,7 @@ function runnerFeatures(options: ViteHubOptions): ViteHubOptions {
   const off = Object.fromEntries(featureConfigKeys.map(key => [key, false]))
   const { channels, execution, models, preparation, shutdown } = typeof options.agent === "object" ? options.agent : {}
   const { environment, ...systemd } = typeof options.systemd === "object" ? options.systemd : {}
-  const { projectRoot, retention, runtime } = typeof options.schedule === "object" ? options.schedule : {}
+  const { cron, projectRoot, retention, runtime } = typeof options.schedule === "object" ? options.schedule : {}
   return {
     ...off,
     agent: options.agent && { channels, execution, models, preparation, shutdown },
@@ -62,7 +62,7 @@ function runnerFeatures(options: ViteHubOptions): ViteHubOptions {
     name: options.name,
     node: options.node,
     sandbox: options.sandbox && { driver: options.sandbox.driver },
-    schedule: typeof options.schedule === "object" ? { projectRoot, retention, runtime } : options.schedule,
+    schedule: typeof options.schedule === "object" ? { cron, projectRoot, retention, runtime } : options.schedule,
     systemd: options.systemd !== false && { ...systemd, environment: { HOST: "127.0.0.1", ...environment } },
     workspace: options.workspace,
   }
@@ -92,12 +92,7 @@ export function agentPlacementPlugin(): Plugin {
     configResolved(config) {
       // SAFETY: ViteHub sets the shared server directories during configuration.
       const serverDirs = (config as typeof config & { [VITEHUB_SERVER_DIRS]?: string[] })[VITEHUB_SERVER_DIRS]
-      const dirs = (serverDirs ?? [resolve(config.root, "server")]).map(dir => resolve(dir, "agents").replace(/\\/g, "/") + "/")
-      checkImport = (file) => {
-        if (/\.agent\.[cm]?[jt]s$/i.test(file) || dirs.some(dir => file.startsWith(dir))) {
-          ownerModules.agentVite?.assertRunnerAgentImport(file, config.root, serverDirs)
-        }
-      }
+      checkImport = ownerModules.agentVite?.createRunnerAgentImportCheck(config.root, serverDirs)
     },
     load(id) {
       checkImport?.(id.split(/[?#]/, 1)[0]!.replace(/\\/g, "/"))

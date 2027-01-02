@@ -17,7 +17,7 @@ import {
   sortDefinitions,
 } from "@vite-hub/internal/definition-catalog"
 import { createModuleSuffixDefinitionSource } from "@vite-hub/internal/build/suffix-definitions"
-import { findProperty, maskLiterals, scanModuleText, unwrapExpression, walk } from "@vite-hub/internal/build/scan-module"
+import { argumentExpression, defaultExportExpression, findProperty, maskLiterals, scanModuleText, unwrapExpression } from "@vite-hub/internal/build/scan-module"
 import { deriveFromSource, readSourceText } from "@vite-hub/internal/source-files"
 
 import type { Expression } from "@vite-hub/internal/build/scan-module"
@@ -33,7 +33,6 @@ const stepFilePattern = /^\d+[.-].*\.(?:c|m)?[jt]s$/i
 const folderAgentFilePattern = /^agent\.(?:c|m)?[jt]s$/i
 const folderAgentIndexFilePattern = /^index\.(?:c|m)?[jt]s$/i
 const agentEvalFilePattern = /\.eval\.(?:c|m)?[jt]s$/i
-const optionsIdentifierPattern = /([A-Za-z_$][\w$]*)\b/y
 const driverExternalPattern = /(?:driver|(["'])driver\1)\s*:\s*(["'`])external\2\s*(?:,|})/y
 const runtimeShorthandPattern = /runtime\s*(?:,|})/y
 const runtimePropertyPattern = /runtime\s*:/y
@@ -82,39 +81,28 @@ function isSourceFile(file: string) {
   return sourceFilePattern.test(file) && isDefinitionSourceFile(file)
 }
 
-function findDefineAgentObjectStart(source: string, file: string, masked: string, start: number): number | undefined {
-  let index = start
-  while (index < masked.length && isWhitespaceCode(masked.charCodeAt(index))) index++
-  if (masked[index] === "<") {
-    let depth = 0
-    do {
-      if (masked[index] === "<") depth++
-      else if (masked[index] === ">" && masked[index - 1] !== "=") depth--
-      index++
-    } while (index < masked.length && depth > 0)
-  }
-  while (index < masked.length && isWhitespaceCode(masked.charCodeAt(index))) index++
-  if (masked[index++] !== "(") return undefined
-  while (index < masked.length && isWhitespaceCode(masked.charCodeAt(index))) index++
-  if (masked[index] === "{") return index
-  optionsIdentifierPattern.lastIndex = index
-  let options = optionsIdentifierPattern.exec(masked)?.[1]
-  if (!options) return
+function agentOptionsObject(source: string, file: string) {
+  const module = scanModuleText(source, file)
   const bindings = new Map<string, Expression>()
-  for (const statement of scanModuleText(source, file).program.body) {
+  for (const statement of module.program.body) {
     const declaration = statement.type === "ExportNamedDeclaration" ? statement.declaration : statement
     if (declaration?.type !== "VariableDeclaration") continue
     for (const binding of declaration.declarations) {
       if (binding.id.type === "Identifier" && binding.init) bindings.set(binding.id.name, unwrapExpression(binding.init))
     }
   }
-  while (options) {
-    const value = bindings.get(options)
-    bindings.delete(options)
-    if (value?.type === "ObjectExpression") return value.start
-    options = value?.type === "Identifier" ? value.name : undefined
+  function resolveBinding(value: Expression | undefined) {
+    const seen = new Set<string>()
+    while (value?.type === "Identifier" && bindings.has(value.name) && !seen.has(value.name)) {
+      seen.add(value.name)
+      value = bindings.get(value.name)
+    }
+    return value
   }
-  return undefined
+  const call = resolveBinding(defaultExportExpression(module))
+  if (call?.type !== "CallExpression" || call.callee.type !== "Identifier" || !agentFactoryNames(source).includes(call.callee.name)) return
+  const options = resolveBinding(argumentExpression(call.arguments[0]))
+  return options?.type === "ObjectExpression" ? options : undefined
 }
 
 function agentFactoryNames(source: string): string[] {
@@ -126,21 +114,6 @@ function agentFactoryNames(source: string): string[] {
     }
   }
   return [...names]
-}
-
-function findAgentObjectStart(source: string, file: string, masked: string): number | undefined {
-  for (const factory of agentFactoryNames(source)) {
-    const inline = new RegExp(`\\bexport\\s+default\\s+${factory}\\b`).exec(masked)
-    if (inline) return findDefineAgentObjectStart(source, file, masked, inline.index + inline[0].length)
-  }
-
-  const exported = /\bexport\s+default\s+([A-Za-z_$][\w$]*)\b/.exec(masked)
-  if (!exported) return undefined
-  for (const factory of agentFactoryNames(source)) {
-    const declaration = new RegExp(`\\b(?:const|let|var)\\s+${exported[1]}\\s*(?::(?:=>|[^=])*?)?=\\s*${factory}\\b`).exec(masked)
-    if (declaration) return findDefineAgentObjectStart(source, file, masked, declaration.index + declaration[0].length)
-  }
-  return undefined
 }
 
 function hasExportedDefineAgent(source: string, masked: string): boolean {
@@ -195,23 +168,15 @@ function extractAgentRuntime(file: string, seen = new Set<string>()): { masked?:
   seen.add(file)
   const source = readSourceText(file)
   const masked = maskSourceLiterals(source, file)
-  const start = findAgentObjectStart(source, file, masked)
-  if (start === undefined) {
+  const options = agentOptionsObject(source, file)
+  if (!options) {
     const target = resolveAgentReExport(file, source)
     if (target) return extractAgentRuntime(target, seen)
     if (hasExportedDefineAgent(source, masked)) return {}
     return /\bexport\s+default\s+[A-Za-z_$][\w$]*Agent\b/.test(masked) ? {} : undefined
   }
-  if (source.includes("runner")) {
-    let placed = false
-    walk(scanModuleText(source, file).program, (node) => {
-      if (node.type === "ObjectExpression" && node.start === start) {
-        placed = !!findProperty(node, "runner")
-        return false
-      }
-    })
-    if (placed) return undefined
-  }
+  if (findProperty(options, "runner")) return undefined
+  const start = options.start
   const uncommented = sourceWithoutComments(source, file)
   let depth = 0
   let previous = ""

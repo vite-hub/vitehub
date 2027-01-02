@@ -56,7 +56,7 @@ import {
 import { discoverAgentChannelHandlers, discoverBuiltInChannelUses } from "./channel-env-discovery.ts"
 import { agentStateAuthTokenEnvNames, normalizeAgentOptions } from "./config.ts"
 import { agentDeploymentEnv } from "./deployment-env.ts"
-import { agentDefinitionForTransform, discoverProjectAgentDefinitions } from "./project-agent-definitions.ts"
+import { createAgentImportResolver, discoverProjectAgentDefinitions } from "./project-agent-definitions.ts"
 import { agentsMayDeclareWebhookPaths, assertAgentDefaultExport, discoverAgentDefinitions, discoverAgentEvalFiles, discoverAgentOptionsStarts, discoverOpenChannelAuthority, discoverProcessHostAgentNames, isFolderAgentDefinition, runnerAgentOptions } from "./discovery.ts"
 import { generatedAgentNameTypes, renderAgentNameTypes } from "./internal/agent-name-types.ts"
 import { removeAgentEvaliteConfig, resolveAgentEvalOptions, writeAgentEvaliteConfig } from "./internal/evalite-config.ts"
@@ -614,7 +614,7 @@ function generatedAgentRouteCapabilities(options: AgentGeneratedImportOptions) {
   }
 }
 
-export { assertRunnerAgentImport } from "./project-agent-definitions.ts"
+export { createRunnerAgentImportCheck } from "./project-agent-definitions.ts"
 
 /** Lists each discovered Agent Definition with its name and file. Vite Doctor rules read it. */
 export function listAgentDefinitionFiles(root: string, serverDirs?: string[]): { name: string, handler: string }[] {
@@ -2976,6 +2976,7 @@ export function hubAgent(options?: AgentOptions): AgentVitePlugin {
   let recoveryDurability: AgentRecoveryDurabilityInput | undefined
   let processHostDurability: AgentProcessHostDurabilityInput | undefined
   let closeDiscoveryWatcher: (() => Promise<void>) | undefined
+  let agentDefinitionForTransform = createAgentImportResolver()
   let serverDirs: string[] | undefined
 
   function discoverHostedChannels(config: { root?: string }, agentServerDirs?: string[]) {
@@ -3186,6 +3187,9 @@ export function hubAgent(options?: AgentOptions): AgentVitePlugin {
       if (id.startsWith(excludedGatewayProviderPrefix)) return excludedGatewayProviderSources.get(id.slice(excludedGatewayProviderPrefix.length))
       return packageLoading.load(id, this.environment?.name)
     },
+    watchChange() {
+      agentDefinitionForTransform = createAgentImportResolver()
+    },
     async configureServer(server) {
       publishViteHubDevServer(server)
       let discoveryRefresh: Promise<void> | undefined
@@ -3296,16 +3300,8 @@ export function hubAgent(options?: AgentOptions): AgentVitePlugin {
         const normalizedId = id.split(/[?#]/, 1)[0]!.replace(/\\/g, "/")
         const typescriptModule = /\.(?:c|m)?[jt]s$/i.test(normalizedId)
         const definitionServerDirs = serverDirs ?? [join(resolved.root, "server")]
-        const serverProjectModule = definitionServerDirs.some(directory =>
-          normalizedId.startsWith(`${resolve(directory).replace(/\\/g, "/")}/`),
-        )
-        const projectModule = typescriptModule
-          && (serverProjectModule
-            || (!normalizedId.includes("/node_modules/") && normalizedId.startsWith(`${resolve(resolved.root).replace(/\\/g, "/")}/`)))
-        if (projectModule) {
-          const agentModule = /\.agent\.(?:c|m)?[jt]s$/i.test(normalizedId)
-            || definitionServerDirs.some(directory => normalizedId.startsWith(`${resolve(directory, "agents").replace(/\\/g, "/")}/`))
-          const definition = agentModule && agentDefinitionForTransform(normalizedId, resolved.root, definitionServerDirs)
+        if (typescriptModule) {
+          const definition = agentDefinitionForTransform(normalizedId, resolved.root, definitionServerDirs)
           if (definition) {
             const transformed = await transformDiscoveredAgentDefinition(code, value => this.parse(value), normalizedId, definition,
               discoverAgentChannelModules(definitionServerDirs), namedChannelModuleResolver(resolved!))
@@ -3365,8 +3361,6 @@ export function hubAgent(options?: AgentOptions): AgentVitePlugin {
         async transformAgentDefinition(code, id, { root, projectRoot = root, serverDirs, resolve: resolveId }) {
           const file = id.split(/[?#]/, 1)[0]!.replace(/\\/g, "/")
           const roots = serverDirs ?? [join(root, "server")]
-          if (!/\.agent\.(?:c|m)?[jt]s$/i.test(file)
-            && !roots.some(directory => file.startsWith(`${resolve(directory, "agents").replace(/\\/g, "/")}/`))) return
           const definition = agentDefinitionForTransform(file, root, roots)
           if (!definition) return
           return await transformDiscoveredAgentDefinition(code, await parseTypeScript(), file, definition,

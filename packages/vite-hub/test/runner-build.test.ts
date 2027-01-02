@@ -127,6 +127,16 @@ export default defineConfig({
     await expect(build(root, { options: { agent: false, console: false, observability: false } })).rejects.toThrow("app build imports an Agent assigned elsewhere")
   }, 180_000)
 
+  it.each([true, false])("rejects a direct implementation import on another runner with agent %s", async (agent) => {
+    const root = await project({
+      "server/agents/learner.ts": 'export { default } from "../../lib/learner"',
+      "lib/learner.ts": files["server/agents/learner.ts"].replace('"home"', '"office"'),
+      "server/schedules/learn.ts": files["server/schedules/learn.ts"].replace("../agents/", "../../lib/"),
+    })
+    vi.stubEnv("VITEHUB_RUNNER", "home")
+    await expect(build(root, { options: { agent } })).rejects.toThrow("imports an Agent assigned elsewhere")
+  }, 180_000)
+
   it("checks Agent placement even without the Agent plugin", async () => {
     const root = await project({
       "server/agents/learner.ts": files["server/agents/learner.ts"].replace('"home"', '"office"'),
@@ -164,7 +174,7 @@ export default defineConfig({
     const options = runnerOptions({ ...appOptions, auth: true, blob: true, console: true, database: true, mcp: true, sandbox: { driver: "container", tasks: { driver: "cloudflare" } }, schedule: { cron: { learn: "0 0 * * *" }, retention: "7d", runtime: { driver: "process", catchUp: "6h" } }, systemd: { environment: { HOST: "0.0.0.0" } } } as never, { projectRoot: root, viteRoot: root })
     expect(options.sandbox).toEqual({ driver: "container" })
     expect(options.kv).toEqual({ driver: "fs-lite" })
-    expect(options.schedule).toEqual({ projectRoot: undefined, retention: "7d", runtime: { driver: "process", catchUp: "6h" } })
+    expect(options.schedule).toEqual({ cron: { learn: "0 0 * * *" }, projectRoot: undefined, retention: "7d", runtime: { driver: "process", catchUp: "6h" } })
     expect(options).toMatchObject({ auth: false, blob: false, console: false, database: false, docker: false, mcp: false, systemd: { environment: { HOST: "0.0.0.0" } } })
   })
 })

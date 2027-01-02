@@ -1062,6 +1062,18 @@ describe("Vite schedule integration", () => {
       expect(nitro).toMatchObject(vercelCronConfig([cleanupCron()]))
     })
 
+    it.each([undefined, "home"])("splits cron overrides across builds for %s", async (runner) => {
+      vi.stubEnv("VITEHUB_RUNNER", runner)
+      onTestFinished(() => { vi.unstubAllEnvs() })
+      const root = await scheduleProject("vitehub-schedule-placement-", {
+        "server/schedules/cleanup.ts": scheduleSource("{ cron: '0 * * * *', run: () => {} }"),
+        "server/schedules/learn.ts": scheduleSource("{ cron: '0 * * * *', runner: 'home', run: () => {} }"),
+      }, ["dist/client"])
+      const cron = { cleanup: "0 1 * * *", learn: "0 2 * * *" }
+      const config = await createScheduleNitroConfig({ command: "build", cron, nitro: { preset: "cloudflare" }, root })
+      expect(config).toMatchObject(cloudflareTriggers([runner ? cron.learn : cron.cleanup]))
+    })
+
     it("registers the build's cron with Nitro's Cloudflare wake and matches triggers to it", async () => {
       const root = await createHourlyCleanup("vitehub-schedule-cron-override-nitro-cloudflare-")
       const { userConfig } = await runNitroPlugin(root, { cron: { cleanup: "0 0 * * *" } }, { [VITEHUB_NITRO_CONFIG_CONTEXT]: true })

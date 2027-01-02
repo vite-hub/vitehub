@@ -421,8 +421,7 @@ function isWorkspaceAgentDefinition(source: string, file: string): boolean {
   })
 }
 
-function agentLiteral(definition: DiscoveredAgentDefinition, name: string): { value: unknown } | undefined {
-  let file = definition.handler
+export function agentImplementationFiles(file: string): string[] {
   const seen = new Set<string>()
   while (!seen.has(file)) {
     seen.add(file)
@@ -430,6 +429,11 @@ function agentLiteral(definition: DiscoveredAgentDefinition, name: string): { va
     if (!target) break
     file = target
   }
+  return [...seen]
+}
+
+function agentLiteral(definition: DiscoveredAgentDefinition, name: string): { value: unknown } | undefined {
+  const file = agentImplementationFiles(definition.handler).at(-1)!
   const source = readSourceText(file)
   if (!source.includes(name)) return
   const agentModule = readAgentModule(source, file)
@@ -445,7 +449,7 @@ function agentLiteral(definition: DiscoveredAgentDefinition, name: string): { va
   return declared
 }
 
-function selectRunnerAgents(definitions: DiscoveredAgentDefinition[]): DiscoveredAgentDefinition[] {
+export function selectRunnerAgents(definitions: DiscoveredAgentDefinition[]): DiscoveredAgentDefinition[] {
   const target = resolveBuildRunner()
   return definitions.flatMap((definition) => {
     const declared = agentLiteral(definition, "runner")

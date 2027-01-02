@@ -270,7 +270,13 @@ function discoveryRoot(options: DiscoverScheduleDefinitionsOptions): string | un
 
 /** Discovers the Schedule Definitions that run on a cron. `discoverStartableScheduleDefinitions()` lists the others. */
 export function discoverScheduleDefinitions(options: DiscoverScheduleDefinitionsOptions): DiscoveredScheduleDefinition[] {
-  return discoverBuildScheduleDefinitions(options).filter(definition => !definition.startable)
+  return discoverCronCatalog(options).definitions
+}
+
+export function discoverCronCatalog(options: DiscoverScheduleDefinitionsOptions): { all: DiscoveredScheduleDefinition[], definitions: DiscoveredScheduleDefinition[] } {
+  const runner = resolveBuildRunner()
+  const all = discoverAllScheduleDefinitions(options).filter(definition => !definition.startable)
+  return { all, definitions: all.filter(definition => definition.runner === runner) }
 }
 
 /** Discovers the Schedule Definitions without `cron`. Only `useSchedule(name).start()` runs them. */
