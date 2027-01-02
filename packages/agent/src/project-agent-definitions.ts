@@ -6,7 +6,7 @@ import { readFileSync } from "node:fs"
 import { join } from "node:path"
 
 import { agentImplementationChain } from "@vite-hub/internal/build/colocated-agent-files"
-import { scanModuleText } from "@vite-hub/internal/build/scan-module"
+import { scanModuleText, walk } from "@vite-hub/internal/build/scan-module"
 import { resolveBuildRunner } from "@vite-hub/internal/deployment"
 
 import { agentDiagnostics } from "./agent-diagnostics.ts"
@@ -58,8 +58,10 @@ export function createAgentImportResolver(): (file: string, root: string, server
 export function excludedAgentDeclarations(code: string, file: string, bindings: AgentImportBindings): { start: number, end: number }[] {
   const excluded = new Set([...bindings].filter(([, item]) => !item || item.runner).map(([name]) => name))
   if (!excluded.size) return []
-  const ranges = []
-  for (const statement of scanModuleText(code, file).program.body) {
+  const removed = new Set(excluded)
+  const ranges: { start: number, end: number }[] = []
+  const { program } = scanModuleText(code, file)
+  for (const statement of program.body) {
     if (statement.type === "EmptyStatement") continue
     if (statement.type === "ImportDeclaration" && (statement.importKind === "type" || ["vite-hub/agent", "@vite-hub/agent"].includes(statement.source.value))) continue
     const declaration = statement.type === "ExportNamedDeclaration" && statement.declaration
@@ -77,6 +79,15 @@ export function excludedAgentDeclarations(code: string, file: string, bindings: 
     throw agentDiagnostics.AGENT_RUNNER_SHARED_MODULE({ file })
   }
   if (excluded.size) throw agentDiagnostics.AGENT_RUNNER_SHARED_MODULE({ file })
+  for (const statement of program.body) {
+    if (ranges.some(range => range.start === statement.start)) continue
+    walk(statement, (node, parent) => {
+      if (node.type !== "Identifier" || !removed.has(node.name)) return
+      if (parent?.type === "MemberExpression" && !parent.computed && parent.property === node) return
+      if (parent?.type === "Property" && !parent.computed && !parent.shorthand && parent.key === node) return
+      throw agentDiagnostics.AGENT_RUNNER_SHARED_MODULE({ file })
+    })
+  }
   return ranges
 }
 

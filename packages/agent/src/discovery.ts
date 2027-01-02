@@ -435,6 +435,7 @@ function agentLiteral(definition: DiscoveredAgentDefinition, name: string): { va
     if (values.every(value => value !== undefined)) return values.flat()
     const agentModule = readAgentModule(source, file)
     const calls = defaultAgentCalls(agentModule, binding) ?? (binding === "default" ? agentModule.calls : [])
+    if (!calls.length) return [undefined]
     return calls.flatMap((call, index) => {
       if (values[index]) return values[index]
       const options = call && agentOptions(call)

@@ -82,10 +82,22 @@ describe("Agent discovery with a runner", () => {
     const check = createRunnerAgentImportCheck(root)
     expect(check(file)).toContain("export const local")
     expect(check(file)).not.toContain("remote")
+    await writeFile(file, code.replace("{ driver }", "{ driver: () => remote }"))
+    expect(() => check(file)).toThrow("cannot separate Agents")
     await writeFile(file, 'import "node:os"; ' + code)
     expect(() => check(file)).toThrow("cannot separate Agents")
     vi.stubEnv("VITEHUB_RUNNER", "home")
     expect(() => check(file)).toThrow("cannot separate Agents")
+  })
+
+  it("keeps unresolved named branches in placement checks", async () => {
+    const discover = await project({
+      "server/agents/learner.ts": 'import first from "../../first"; import { second } from "../../barrel"; export default flag ? first : second',
+      "first.ts": learner,
+      "barrel.ts": 'export * from "./other"',
+      "other.ts": "export const unrelated = 1",
+    })
+    expect(discover).toThrow("one literal runner")
   })
 
   it.each(["home", "office", undefined])("checks imported conditional branches with %s", async (other) => {
@@ -116,6 +128,8 @@ describe("Agent discovery with a runner", () => {
   })
 
   it.each([
+    'import * as agents from "../../lib/learner"; export default agents.learner',
+    'import * as agents from "../../lib/learner"; export default agents["learner"]',
     'export { learner as default } from "../../lib/learner"',
     'import { learner as selected } from "../../lib/learner"; export default selected',
   ])("selects only the named Agent in %s", async (entry) => {

@@ -95,14 +95,29 @@ function agentExportTarget(file: string, module: ReturnType<typeof scanModuleTex
         specifier = statement.source.value
       }
     }
-    if (exported?.type !== "Identifier" || statement.type !== "ImportDeclaration" || statement.importKind === "type") continue
+    if (statement.type !== "ImportDeclaration" || statement.importKind === "type") continue
     for (const item of statement.specifiers) {
-      if (item.local.name !== exported.name || item.type === "ImportNamespaceSpecifier") continue
+      if (item.type === "ImportNamespaceSpecifier") {
+        if (exported?.type !== "MemberExpression" || exported.object.type !== "Identifier" || exported.object.name !== item.local.name) continue
+        if (!exported.computed && exported.property.type === "Identifier") imported = exported.property.name
+        else if (exported.computed && exported.property.type === "Literal" && typeof exported.property.value === "string") imported = exported.property.value
+        else continue
+        specifier = statement.source.value
+        continue
+      }
+      if (exported?.type !== "Identifier" || item.local.name !== exported.name) continue
       if (item.type === "ImportSpecifier") {
         if (item.importKind === "type") continue
         imported = item.imported.type === "Identifier" ? item.imported.name : String(item.imported.value)
       }
       specifier = statement.source.value
+    }
+  }
+  if (!specifier && !exported && name !== "default") {
+    const stars = module.program.body.filter(statement => statement.type === "ExportAllDeclaration" && !statement.exported && statement.exportKind !== "type")
+    if (stars.length === 1 && stars[0]?.type === "ExportAllDeclaration") {
+      specifier = stars[0].source.value
+      imported = name
     }
   }
   const target = specifier && agentTarget(file, specifier)
