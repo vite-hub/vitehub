@@ -16,7 +16,7 @@ import type {
 } from "./operations-core/types.ts"
 
 export type * from "./operations-core/types.ts"
-export type { CommentActionEvent, CommentWriter } from "./operations-core/actions.ts"
+export type { CommentActionEvent, CommentChange, CommentWriter, CommentWrites } from "./operations-core/actions.ts"
 export type {
   CommentAction,
   CommentMentionEvent,

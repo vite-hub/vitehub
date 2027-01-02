@@ -10,6 +10,7 @@ import { nameSearchTerms } from "../fold-name.ts"
 import { guestIdPrefix } from "../identity.ts"
 import { commentsErrorDiagnostics } from "./errors.ts"
 import { commentCounters, commentMessages, commentThreads } from "./database.ts"
+import type { CommentWrites } from "./actions.ts"
 import type {
   CommentActor,
   CommentAnchor,
@@ -298,12 +299,12 @@ export interface CommentsStore {
    * A message id that is already stored fails with `COMMENTS_R0022`.
    */
   addMessage: (threadId: string, input: NewMessage, options?: { allowResolved?: boolean, scope?: string }) => Promise<CommentThread>
-  editMessage: (threadId: string, messageId: string, input: Pick<NewMessage, "body" | "mentions" | "mentionNames" | "now">) => Promise<CommentThread>
-  deleteMessage: (threadId: string, messageId: string, now: number) => Promise<CommentThread>
+  editMessage: (threadId: string, messageId: string, input: Pick<NewMessage, "body" | "mentions" | "mentionNames" | "now">, writes?: CommentWrites) => Promise<CommentThread>
+  deleteMessage: (threadId: string, messageId: string, now: number, writes?: CommentWrites) => Promise<CommentThread>
   /** With `ownerId`, delete only if every message still belongs to that owner at mutation time. */
-  deleteThread: (threadId: string, ownerId?: string) => Promise<boolean>
+  deleteThread: (threadId: string, ownerId?: string, writes?: CommentWrites) => Promise<boolean>
   /** `actor`: the agent that resolves it for `by`. Reopening clears both. */
-  setStatus: (threadId: string, status: CommentStatus, by: CommentUser, now: number, actor?: CommentActor, ifUpdatedAt?: number) => Promise<CommentThread>
+  setStatus: (threadId: string, status: CommentStatus, by: CommentUser, now: number, actor?: CommentActor, ifUpdatedAt?: number, writes?: CommentWrites) => Promise<CommentThread>
   /** Deletes every thread of a scope with its messages, and returns their ids. Numbers of the scope are never reused. */
   deleteScope: (scope: string) => Promise<string[]>
   /**
@@ -463,6 +464,9 @@ export function createCommentsStore(database: CommentsDatabase, tables: Comments
     const updatedAt = newer(now)
     return target.update(threads).set({ ...values, updatedAt, ...(values.status === "resolved" ? { resolvedAt: updatedAt } : {}) }).where(and(eq(threads.id, id), only))
   }
+
+  /** A write that changes nothing and holds the thread until the batch or transaction ends, which Postgres needs. */
+  const locked = (target: CommentsDatabase, id: string) => target.update(threads).set({ id }).where(eq(threads.id, id))
 
   function messageRow(threadId: string, input: NewMessage): typeof messages.$inferInsert {
     return {
@@ -694,36 +698,51 @@ export function createCommentsStore(database: CommentsDatabase, tables: Comments
       if (!written(results)) throw commentsErrorDiagnostics.COMMENTS_R0022()
       return after
     },
-    async editMessage(threadId, messageId, input) {
+    async editMessage(threadId, messageId, input, writes) {
       const found = await one(threadId)
       if (!found.messages.some(message => message.id === messageId)) throw commentsErrorDiagnostics.COMMENTS_R0003({ messageId })
+      const message = and(eq(messages.id, messageId), eq(messages.threadId, threadId))
+      const mentions = encodeMentions(input)
+      const changed = sql`exists (select 1 from ${messages} where ${and(message, or(ne(messages.body, input.body), ne(messages.mentions, mentions)))})`
       await together(target => [
-        touching(target, threadId, input.now, {}, sql`exists (select 1 from ${messages} where ${messages.id} = ${messageId} and ${messages.threadId} = ${threadId})`),
-        target.update(messages).set({ body: input.body, editedAt: input.now, mentions: encodeMentions(input) }).where(and(eq(messages.id, messageId), eq(messages.threadId, threadId))),
+        touching(target, threadId, input.now, {}, sql`exists (select 1 from ${messages} where ${message})`),
+        ...writes?.(changed, target) ?? [],
+        target.update(messages).set({ body: input.body, editedAt: input.now, mentions }).where(message),
       ])
       const after = await one(threadId)
       if (!after.messages.some(message => message.id === messageId)) throw commentsErrorDiagnostics.COMMENTS_R0003({ messageId })
       return after
     },
-    async deleteMessage(threadId, messageId, now) {
-      await together(target => [touching(target, threadId, now), target.delete(messages).where(and(eq(messages.id, messageId), eq(messages.threadId, threadId)))])
+    async deleteMessage(threadId, messageId, now, writes) {
+      const message = and(eq(messages.id, messageId), eq(messages.threadId, threadId))
+      const changed = sql`exists (select 1 from ${messages} where ${message})`
+      await together(target => [touching(target, threadId, now), ...writes?.(changed, target) ?? [], target.delete(messages).where(message)])
       return one(threadId)
     },
-    async deleteThread(threadId, ownerId) {
+    async deleteThread(threadId, ownerId, writes) {
+      const deletable = and(eq(threads.id, threadId), ownerId === undefined ? undefined
+        : sql`not exists (select 1 from ${messages} where ${messages.threadId} = ${threadId} and ${messages.authorId} <> ${ownerId})`)
+      const changed = sql`exists (select 1 from ${threads} where ${deletable})`
       await together(target => [
-        target.update(threads).set({ id: threadId }).where(eq(threads.id, threadId)),
-        target.delete(threads).where(and(eq(threads.id, threadId), ownerId === undefined ? undefined
-          : sql`not exists (select 1 from ${messages} where ${messages.threadId} = ${threadId} and ${messages.authorId} <> ${ownerId})`)),
+        locked(target, threadId),
+        ...writes?.(changed, target) ?? [],
+        target.delete(threads).where(deletable),
         target.delete(messages).where(and(eq(messages.threadId, threadId),
           sql`not exists (select 1 from ${threads} where ${threads.id} = ${threadId})`)),
       ])
       return await find(threadId) === null
     },
-    async setStatus(threadId, status, by, now, actor, ifUpdatedAt) {
+    async setStatus(threadId, status, by, now, actor, ifUpdatedAt, writes) {
       const match = ifUpdatedAt === undefined ? undefined : eq(threads.updatedAt, ifUpdatedAt)
-      const [updated] = await touching(db, threadId, now, status === "resolved"
+      const update = (target: CommentsDatabase) => touching(target, threadId, now, status === "resolved"
         ? { resolvedBy: JSON.stringify(actor ? { ...by, actor } : by), status }
         : { resolvedAt: null, resolvedBy: null, status }, match).returning({ id: threads.id })
+      const changed = sql`exists (select 1 from ${threads} where ${and(eq(threads.id, threadId), ne(threads.status, status), match)})`
+      const results = writes
+        ? await together(target => [locked(target, threadId), ...writes(changed, target), update(target)])
+        : [await update(db)]
+      // SAFETY: the last statement is the update, which returns the ids of the rows that it changed.
+      const [updated] = results.at(-1) as Array<{ id: string }>
       const thread = await one(threadId)
       if (!updated) throw commentsErrors.COMMENTS_THREAD_CHANGED()
       return thread

@@ -18,6 +18,7 @@ import type {
   CommentSubject,
   CommentThread,
   CommentUser,
+  CommentChange,
   CommentWriter,
   CreateCommentThreadInput,
   CommentsErrorCode,
@@ -59,15 +60,15 @@ export interface Comments {
   /** Adds a message to an open thread. Runs `onComment`. */
   reply(threadId: string, input: ReplyInput, options?: ReplyOptions): Promise<Result<CommentMessage, Codes<"COMMENTS_NOT_INSTALLED" | "COMMENTS_NOT_FOUND" | "COMMENTS_INVALID_INPUT" | "COMMENTS_RESOLVED">>>
   /** Pass the thread's `updatedAt` as `ifUpdatedAt` to resolve only the version you read. */
-  resolve(threadId: string, options: CommentWriter & { ifUpdatedAt?: number }): Promise<Result<CommentThread, Codes<"COMMENTS_NOT_INSTALLED" | "COMMENTS_NOT_FOUND" | "COMMENTS_THREAD_CHANGED">>>
+  resolve(threadId: string, options: CommentChange & { ifUpdatedAt?: number }): Promise<Result<CommentThread, Codes<"COMMENTS_NOT_INSTALLED" | "COMMENTS_NOT_FOUND" | "COMMENTS_THREAD_CHANGED">>>
   /** Opens a resolved thread again. */
-  reopen(threadId: string, writer?: CommentWriter): Promise<Result<CommentThread, Codes<"COMMENTS_NOT_INSTALLED" | "COMMENTS_NOT_FOUND">>>
+  reopen(threadId: string, writer?: CommentChange): Promise<Result<CommentThread, Codes<"COMMENTS_NOT_INSTALLED" | "COMMENTS_NOT_FOUND">>>
   /** Deletes a thread and all its messages. */
-  remove(threadId: string, writer?: CommentWriter): Promise<Result<void, Codes<"COMMENTS_NOT_INSTALLED" | "COMMENTS_NOT_FOUND">>>
+  remove(threadId: string, writer?: CommentChange): Promise<Result<void, Codes<"COMMENTS_NOT_INSTALLED" | "COMMENTS_NOT_FOUND">>>
   /** Deletes one message. Deleting the first message deletes the thread. */
-  removeMessage(messageId: string, writer?: CommentWriter): Promise<Result<void, Codes<"COMMENTS_NOT_INSTALLED" | "COMMENTS_NOT_FOUND">>>
+  removeMessage(messageId: string, writer?: CommentChange): Promise<Result<void, Codes<"COMMENTS_NOT_INSTALLED" | "COMMENTS_NOT_FOUND">>>
   /** Changes the text of a message and sets `editedAt`. */
-  edit(messageId: string, input: EditCommentInput, writer?: CommentWriter): Promise<Result<CommentMessage, Codes<"COMMENTS_NOT_INSTALLED" | "COMMENTS_NOT_FOUND" | "COMMENTS_INVALID_INPUT">>>
+  edit(messageId: string, input: EditCommentInput, writer?: CommentChange): Promise<Result<CommentMessage, Codes<"COMMENTS_NOT_INSTALLED" | "COMMENTS_NOT_FOUND" | "COMMENTS_INVALID_INPUT">>>
   /** Deletes every thread of a numbering scope, such as when app code deletes the document that the scope names. */
   removeScope(scope: string, writer?: CommentWriter): Promise<Result<{ removed: number }, Codes<"COMMENTS_NOT_INSTALLED">>>
   /**
@@ -195,11 +196,11 @@ export function defineComments(options: DefineCommentsOptions = {}): Comments {
         return [resultError(error, threadId), undefined]
       }
     }),
-    resolve: (threadId, { by, actor, session, ifUpdatedAt }) => withRuntime(async (current) => {
+    resolve: (threadId, { by, actor, session, ifUpdatedAt, writes }) => withRuntime(async (current) => {
       if (!await current.store.getById(threadId)) return notFound(threadId)
       let thread: CommentThread
       try {
-        thread = await current.store.setStatus(threadId, "resolved", by, Date.now(), actor, ifUpdatedAt)
+        thread = await current.store.setStatus(threadId, "resolved", by, Date.now(), actor, ifUpdatedAt, writes)
       }
       catch (error) {
         if (commentsErrors.COMMENTS_THREAD_CHANGED.is(error)) return [error, undefined]
@@ -211,7 +212,7 @@ export function defineComments(options: DefineCommentsOptions = {}): Comments {
     }),
     reopen: (threadId, writer) => withRuntime(async (current) => {
       if (!await current.store.getById(threadId)) return notFound(threadId)
-      const thread = await current.store.setStatus(threadId, "open", { id: "" }, Date.now()).catch(gone)
+      const thread = await current.store.setStatus(threadId, "open", { id: "" }, Date.now(), undefined, undefined, writer?.writes).catch(gone)
       if (!thread) return notFound(threadId)
       await threadChanged(current, thread, "thread.reopened", writer)
       return [undefined, thread]
@@ -219,7 +220,7 @@ export function defineComments(options: DefineCommentsOptions = {}): Comments {
     remove: (threadId, writer) => withRuntime(async (current) => {
       const found = await current.store.getById(threadId)
       if (!found) return notFound(threadId)
-      await current.store.deleteThread(threadId)
+      await current.store.deleteThread(threadId, undefined, writer?.writes)
       await threadChanged(current, found, "thread.deleted", writer)
       return [undefined, undefined]
     }),
@@ -227,7 +228,7 @@ export function defineComments(options: DefineCommentsOptions = {}): Comments {
       const thread = await current.store.getByMessage(messageId)
       if (!thread) return notFound(messageId)
       if (thread.messages[0]?.id === messageId) return comments.remove(thread.id, writer)
-      const next = await current.store.deleteMessage(thread.id, messageId, Date.now()).catch(gone)
+      const next = await current.store.deleteMessage(thread.id, messageId, Date.now(), writer?.writes).catch(gone)
       if (!next) return notFound(messageId)
       await threadChanged(current, next, "message.deleted", writer, messageId)
       return [undefined, undefined]
@@ -237,7 +238,7 @@ export function defineComments(options: DefineCommentsOptions = {}): Comments {
       if (!thread) return notFound(messageId)
       const author = thread.messages.find(message => message.id === messageId)!.author
       try {
-        const next = await editMessage(current, thread, messageId, input, { writer, user: author.guest ? null : { ...author } })
+        const next = await editMessage(current, thread, messageId, input, { writer, writes: writer?.writes, user: author.guest ? null : { ...author } })
         return [undefined, next.messages.find(message => message.id === messageId)!]
       }
       catch (error) {

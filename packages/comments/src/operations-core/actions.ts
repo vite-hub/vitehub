@@ -7,7 +7,9 @@ import { defineActions } from "whoacted"
 
 import { personOf } from "../identity.ts"
 
+import type { SQL } from "drizzle-orm"
 import type { Action, Agent } from "whoacted"
+import type { CommentsDatabase } from "./store.ts"
 import type { CommentActor, CommentUser } from "./types.ts"
 
 const actions = defineActions({
@@ -32,6 +34,16 @@ export interface CommentWriter {
   /** Private origin of this write. Never copied to a message or the public actor. */
   session?: Agent["session"]
 }
+
+/**
+ * Statements of your app that save in the same write as a comment change. `changed` is true in the Database only when
+ * this call changes the comment, so filter your statements with it: a retry or a second request then saves nothing
+ * twice. Build them on `database` and return them without `await`, so that they join the change.
+ */
+export type CommentWrites = (changed: SQL, database: CommentsDatabase) => PromiseLike<unknown>[]
+
+/** The writer of a change to stored comments, with the statements of your app that belong to it. */
+export type CommentChange = CommentWriter & { writes?: CommentWrites }
 
 interface Change {
   threadId: string

@@ -17,6 +17,7 @@ import { commentsTables } from "../src/tables.ts"
 import { ada } from "./harness.ts"
 
 import type { BatchItem } from "drizzle-orm/batch"
+import type { CommentWrites } from "../src/index.ts"
 import type { CommentsDatabase, CommentsTables } from "../src/operations-core/store.ts"
 
 const tables = {
@@ -75,6 +76,25 @@ describe("comments on the Postgres db.batch()", () => {
     expect(thread?.n).toBe(1)
     expect(await count("vitehub_comment_threads")).toBe(1)
     expect(await count("vitehub_comment_messages")).toBe(1)
+  })
+
+  it.each([["db.batch()", withBatch()], ["a transaction", pglite as unknown as CommentsDatabase]])("saves the app's writes with a change through %s, or keeps both out", async (_, database) => {
+    await client.exec("create table if not exists history (kind text not null)")
+    await client.exec("delete from history")
+    const comments = open(database)
+    const [, thread] = await comments.create({ subject: { kind: "doc", id: "writes" }, body: "first", author: ada })
+    const line: CommentWrites = (changed, target) => [(target as unknown as typeof pglite).execute(sql`insert into history select 'reopen' where ${changed}`)]
+    await comments.resolve(thread!.id, { by: ada })
+    await expect(comments.reopen(thread!.id, { by: ada, writes: (changed, target) => [...line(changed, target), (target as unknown as typeof pglite).execute(sql`select 1 / 0`)] })).rejects.toThrow()
+    expect(await count("history")).toBe(0)
+    expect((await comments.get(thread!.id))[1]?.status).toBe("resolved")
+    await comments.reopen(thread!.id, { by: ada, writes: line })
+    await comments.reopen(thread!.id, { by: ada, writes: line })
+    expect(await count("history")).toBe(1)
+    expect((await comments.get(thread!.id))[1]?.status).toBe("open")
+    await comments.edit(thread!.messages[0]!.id, { body: "second" }, { by: ada, writes: line })
+    await comments.remove(thread!.id, { by: ada, writes: line })
+    expect(await count("history")).toBe(3)
   })
 
   it("checks the thread timestamp on Postgres even when an edit keeps the message id", async () => {
