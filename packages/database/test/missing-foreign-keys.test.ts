@@ -101,6 +101,20 @@ describe("links without a foreign key in new tables", { timeout: 60_000 }, () =>
     expect((await project.generate()).stderr).toContain("index.ts:5 feedback.customer_id")
   })
 
+  it("checks columns passed to a local factory that shadows a module constant", async () => {
+    const project = await createProject("sqlite")
+    await project.define([
+      customers,
+      "const columns = { id: text('id') }",
+      "function makeFeedback(columns) { return table('feedback', columns) }",
+      "const feedback = makeFeedback({ customerId: text('customer_id') })",
+    ], "customers, feedback")
+    const result = await project.generate()
+    expect(result.exitCode).toBe(1)
+    expect(result.stderr).toContain("index.ts:6 feedback.customer_id")
+    expect(await project.folders()).toEqual([])
+  })
+
   it("uses the columns in the schema factory when they shadow a module constant", async () => {
     const project = await createProject("sqlite")
     await project.define([

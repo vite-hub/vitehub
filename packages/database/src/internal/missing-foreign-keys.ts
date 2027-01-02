@@ -86,43 +86,75 @@ function columnName(value: Expression | undefined, constants: Constants): string
   return call?.type === "CallExpression" ? staticString(localValue(call.arguments[0], constants)) : undefined
 }
 
+type Factory = Extract<Node, { params: unknown, body: unknown, async: boolean }>
+
 function readSchemaColumns(modules: Iterable<ScannedModule>): Map<string, SchemaColumn> {
   const columns = new Map<string, SchemaColumn>()
   for (const { comments, file, program, source } of modules) {
-    const scopes = new WeakMap<Node, Map<string, Expression>>()
-    walk(program, (node, parent) => {
-      const inherited = parent && scopes.get(parent)
-      const constants = !inherited || node.type === "BlockStatement" ? new Map(inherited) : inherited
-      scopes.set(node, constants)
-      if (node.type === "Program" || node.type === "BlockStatement") {
-        for (const statement of node.body) {
-          const declaration = statement.type === "ExportNamedDeclaration" ? statement.declaration : statement
-          if (declaration?.type !== "VariableDeclaration") continue
-          for (const { id, init } of declaration.declarations) {
-            if (id.type !== "Identifier") continue
-            const value = declaration.kind === "const" ? localValue(init ?? undefined, constants) : undefined
-            if (value) constants.set(id.name, value)
-            else constants.delete(id.name)
+    const active = new Set<Factory>()
+    const visit = (root: Node, bindings: Constants, factories: ReadonlyMap<string, Factory>) => {
+      const scopes = new WeakMap<Node, { constants: Constants, functions: ReadonlyMap<string, Factory> }>()
+      walk(root, (node, parent) => {
+        const scope = parent && scopes.get(parent)
+        let constants = scope?.constants ?? bindings
+        let functions = scope?.functions ?? factories
+        if (node.type === "Program" || node.type === "BlockStatement") {
+          const values = new Map(constants)
+          const local = new Map(functions)
+          for (const statement of node.body) {
+            const declaration = statement.type === "ExportNamedDeclaration" ? statement.declaration : statement
+            if (declaration?.type === "FunctionDeclaration" && declaration.id) local.set(declaration.id.name, declaration)
+            if (declaration?.type !== "VariableDeclaration") continue
+            for (const { id, init } of declaration.declarations) {
+              if (id.type !== "Identifier") continue
+              const value = declaration.kind === "const" ? localValue(init ?? undefined, values) : undefined
+              if (value) values.set(id.name, value)
+              else values.delete(id.name)
+              if (value?.type === "ArrowFunctionExpression" || value?.type === "FunctionExpression") local.set(id.name, value)
+              else local.delete(id.name)
+            }
           }
+          constants = values
+          functions = local
         }
-      }
-      if (node.type !== "CallExpression") return
-      const table = staticString(localValue(node.arguments[0], constants))
-      const object = table === undefined ? undefined : columnsObject(node.arguments[1], constants)
-      if (!object) return
-      let previousEnd = object.start
-      const properties = objectProperties(object)
-      for (const [index, property] of properties.entries()) {
-        const { end, start } = property.node
-        const next = properties[index + 1]?.node.start ?? object.end
-        const explained = comments.some(comment => comment.start >= previousEnd && comment.end <= next
-          && (comment.start >= start ? !source.slice(end, comment.start).includes("\n") : index === 0 || source.slice(previousEnd, comment.start).includes("\n"))
-          && reason.test(source.slice(comment.start, comment.end)))
-        previousEnd = end
-        const name = columnName(property.value, constants) ?? property.key
-        if (name) columns.set(JSON.stringify([table, nameKey(name)]), { explained, file, line: source.slice(0, start).split("\n").length })
-      }
-    })
+        scopes.set(node, { constants, functions })
+        if (node.type === "FunctionDeclaration" || node.type === "ArrowFunctionExpression" || node.type === "FunctionExpression") {
+          const values = new Map(constants)
+          for (const param of node.params) if (param.type === "Identifier") values.delete(param.name)
+          scopes.set(node, { constants: values, functions })
+        }
+        if (node.type !== "CallExpression") return
+        const factory = node.callee.type === "Identifier" && functions.get(node.callee.name)
+        if (factory && factory.body && factory.params.length && !active.has(factory)) {
+          const values = new Map(constants)
+          for (const [index, param] of factory.params.entries()) {
+            if (param.type !== "Identifier") continue
+            const value = localValue(node.arguments[index], constants)
+            if (value) values.set(param.name, value)
+            else values.delete(param.name)
+          }
+          active.add(factory)
+          visit(factory.body, values, functions)
+          active.delete(factory)
+        }
+        const table = staticString(localValue(node.arguments[0], constants))
+        const object = table === undefined ? undefined : columnsObject(node.arguments[1], constants)
+        if (!object) return
+        let previousEnd = object.start
+        const properties = objectProperties(object)
+        for (const [index, property] of properties.entries()) {
+          const { end, start } = property.node
+          const next = properties[index + 1]?.node.start ?? object.end
+          const explained = comments.some(comment => comment.start >= previousEnd && comment.end <= next
+            && (comment.start >= start ? !source.slice(end, comment.start).includes("\n") : index === 0 || source.slice(previousEnd, comment.start).includes("\n"))
+            && reason.test(source.slice(comment.start, comment.end)))
+          previousEnd = end
+          const name = columnName(property.value, constants) ?? property.key
+          if (name) columns.set(JSON.stringify([table, nameKey(name)]), { explained, file, line: source.slice(0, start).split("\n").length })
+        }
+      })
+    }
+    visit(program, new Map(), new Map())
   }
   return columns
 }
