@@ -75,6 +75,9 @@ function writeGenerateUsage(context: ViteHubCliContext): void {
     "Without a terminal, or with CI set, it never asks. A question that has no hint fails",
     "with DATABASE_GENERATE_AMBIGUOUS_CHANGE and exit code 2.",
     "",
+    "In a new table, a column such as customer_id beside a customers table needs a",
+    "foreign key, or a comment on the column: // No foreign key: <reason>",
+    "",
     "  -h, --help         Show this help.",
     "",
   ].join("\n"))
@@ -677,77 +680,157 @@ async function runDrizzleKit(
     const dropped = await reset.drop()
     if (dropped !== 0) return dropped
   }
-  let postgresMigrated = false
-  for (const run of runs) {
-    const { configFile, database } = run
-    if (usesD1Http(database)) {
-      const result = await migrateD1Database(database, projectRoot, context)
-      if (result !== 0) return result
-      continue
-    }
-    if (usesPostgres(database)) {
-      if (postgresMigrated) continue
-      postgresMigrated = true
-      const result = await migratePostgresDatabases(runs.map(run => run.database).filter(usesPostgres), projectRoot, context, allowDataLoss)
-      if (result !== 0) return result
-      continue
-    }
-    if (feature === "migrate" && run.database?.dialect === "sqlite") {
-      const result = await adoptSqliteMigrations(run.database, projectRoot, context)
-      if (result !== 0) return result
-    }
-    const plan = database && upToDate.get(database)
-    if (plan) {
-      writeMigrationPlan(plan, context)
-      continue
-    }
-    if (feature === "migrate" && database) await ensureLocalDatabaseDirectory(database, projectRoot, context)
-    if (feature === "migrate" && run.database?.dialect === "sqlite") {
-      const result = await migrateSplitSqliteDatabase(run.database, args, context, { bin: drizzleKitBin, configFile: toConfigPath(projectRoot, configFile), projectRoot })
-      if (result === 0) continue
-      if (result !== undefined) return result
-    }
-    const migrationsDir = run.database?.migrationsDir ? resolve(projectRoot, run.database.migrationsDir) : undefined
-    if (feature === "generate" && migrationsDir && run.database?.dialect === "sqlite" && await hasUnrecordedUniques(migrationsDir)) {
-      await recordConvertedUniques(context, { bin: drizzleKitBin, configFile: resolve(projectRoot, configFile), database: run.database.name, migrationsDir, projectRoot })
-    }
-    if (feature === "generate" && migrationsDir && run.database?.dialect === "postgresql") {
-      const tables = (config?.tableContributionsByDatabase[run.database.name] ?? []).flatMap(contribution => Object.values(contribution.tables ?? {}))
-      if (!args.includes("--custom") && tables.length && !await checkPostgresContributedTableBaseline(context, drizzleKitBin, run.database.name, migrationsDir, tables)) return 1
-      await markConvertedCasedUniques(context, run.database.name, migrationsDir)
-    }
-    const foldersBefore = feature === "generate" && migrationsDir ? await listMigrationFolders(migrationsDir) : []
-    const kit = { bin: drizzleKitBin, configFile: toConfigPath(projectRoot, configFile), database: run.database?.name ?? "default", projectRoot }
-    const protectedResult = feature === "generate" && migrationsDir && !args.includes("--custom")
-      ? await generateWithKeptTables(args, context, { ...kit, migrationsDir })
-      : undefined
-    const result = protectedResult ?? await runDrizzleKitWithConfig(feature, args, context, kit)
-    if (result !== 0) return result
-    if (feature === "generate" && migrationsDir) {
-      const { orderGeneratedMigrations } = await import("./internal/contributed-migrations.ts")
-      orderGeneratedMigrations(migrationsDir, foldersBefore)
-    }
-    if (schemaSnapshot) {
-      if (!migrationsDir) {
-        context.stderr.write("[vitehub] --schema-snapshot needs a resolved Database config. Run the command in a project that uses `hubDatabase()`.\n")
-        return 1
+  const generated: { database: ResolvedDrizzleDatabaseConfig, migrationsDir: string, destination: string, foldersBefore: string[] }[] = []
+  const stagingDirs: string[] = []
+  const published: string[] = []
+  try {
+    let postgresMigrated = false
+    for (const run of runs) {
+      const { configFile, database } = run
+      if (usesD1Http(database)) {
+        const result = await migrateD1Database(database, projectRoot, context)
+        if (result !== 0) return result
+        continue
       }
-      const folder = (await listMigrationFolders(migrationsDir)).find(name => !foldersBefore.includes(name))
-      const snapshot = await writeSchemaSnapshot(context, { bin: drizzleKitBin, configFile: resolve(projectRoot, configFile), folder, migrationsDir, projectRoot })
-      if (snapshot !== 0) return snapshot
-    }
-    if (feature === "generate" && migrationsDir && run.database) {
-      await addContributedMigrations(config, run.database, migrationsDir, context, foldersBefore)
-      if (run.database.dialect === "sqlite" && run.database.cloudflare) {
-        const { recordD1MigrationNames } = await import("./internal/d1-migrations.ts")
-        recordD1MigrationNames(migrationsDir)
+      if (usesPostgres(database)) {
+        if (postgresMigrated) continue
+        postgresMigrated = true
+        const result = await migratePostgresDatabases(runs.map(run => run.database).filter(usesPostgres), projectRoot, context, allowDataLoss)
+        if (result !== 0) return result
+        continue
       }
+      if (feature === "migrate" && run.database?.dialect === "sqlite") {
+        const result = await adoptSqliteMigrations(run.database, projectRoot, context)
+        if (result !== 0) return result
+      }
+      const plan = database && upToDate.get(database)
+      if (plan) {
+        writeMigrationPlan(plan, context)
+        continue
+      }
+      if (feature === "migrate" && database) await ensureLocalDatabaseDirectory(database, projectRoot, context)
+      if (feature === "migrate" && run.database?.dialect === "sqlite") {
+        const result = await migrateSplitSqliteDatabase(run.database, args, context, { bin: drizzleKitBin, configFile: toConfigPath(projectRoot, configFile), projectRoot })
+        if (result === 0) continue
+        if (result !== undefined) return result
+      }
+      let migrationsDir = run.database?.migrationsDir ? resolve(projectRoot, run.database.migrationsDir) : undefined
+      if (feature === "generate" && migrationsDir && run.database?.dialect === "sqlite" && await hasUnrecordedUniques(migrationsDir)) {
+        await recordConvertedUniques(context, { bin: drizzleKitBin, configFile: resolve(projectRoot, configFile), database: run.database.name, migrationsDir, projectRoot })
+      }
+      if (feature === "generate" && migrationsDir && run.database?.dialect === "postgresql") {
+        const tables = (config?.tableContributionsByDatabase[run.database.name] ?? []).flatMap(contribution => Object.values(contribution.tables ?? {}))
+        if (!args.includes("--custom") && tables.length && !await checkPostgresContributedTableBaseline(context, drizzleKitBin, run.database.name, migrationsDir, tables)) return 1
+        await markConvertedCasedUniques(context, run.database.name, migrationsDir)
+      }
+      const destination = migrationsDir
+      const displayConfig = toConfigPath(projectRoot, configFile)
+      const kit = { bin: drizzleKitBin, configFile: displayConfig, displayConfig, database: run.database?.name ?? "default", projectRoot }
+      if (feature === "generate" && destination && config && !args.includes("--custom")) {
+        const parent = resolve(projectRoot, ".vitehub/database")
+        await mkdir(parent, { recursive: true })
+        const stage = await mkdtemp(join(parent, "generate-"))
+        stagingDirs.push(stage)
+        migrationsDir = join(stage, "migrations")
+        if (existsSync(destination)) await cp(destination, migrationsDir, { recursive: true })
+        kit.configFile = join(stage, "drizzle.config.ts")
+        await writeFile(kit.configFile, generationConfig(resolve(projectRoot, configFile), migrationsDir))
+      }
+      const foldersBefore = feature === "generate" && migrationsDir ? await listMigrationFolders(migrationsDir) : []
+      const protectedResult = feature === "generate" && migrationsDir && !args.includes("--custom")
+        ? await generateWithKeptTables(args, context, { ...kit, migrationsDir })
+        : undefined
+      const result = protectedResult ?? await runDrizzleKitWithConfig(feature, args, context, kit)
+      if (result !== 0) return result
+      if (feature === "generate" && migrationsDir) {
+        const { orderGeneratedMigrations } = await import("./internal/contributed-migrations.ts")
+        orderGeneratedMigrations(migrationsDir, foldersBefore)
+      }
+      if (schemaSnapshot) {
+        if (!migrationsDir) {
+          context.stderr.write("[vitehub] --schema-snapshot needs a resolved Database config. Run the command in a project that uses `hubDatabase()`.\n")
+          return 1
+        }
+        const folder = (await listMigrationFolders(migrationsDir)).find(name => !foldersBefore.includes(name))
+        const snapshot = await writeSchemaSnapshot(context, { bin: drizzleKitBin, configFile: resolve(projectRoot, configFile), folder, migrationsDir, projectRoot })
+        if (snapshot !== 0) return snapshot
+      }
+      if (feature === "generate" && migrationsDir && destination && run.database) {
+        generated.push({ database: run.database, migrationsDir, destination, foldersBefore })
+        if (config && !args.includes("--custom")) {
+          const candidates = (await listMigrationFolders(migrationsDir)).filter(name => !foldersBefore.includes(name)
+            && existsSync(join(migrationsDir, name, "migration.sql")) && existsSync(join(migrationsDir, name, "snapshot.json")))
+          if (candidates.length > 1) {
+            writeDiagnostic(context, databaseErrorDiagnostics.DATABASE_GENERATE_SNAPSHOT_FAILED({ problem: `Several migrations appeared in ${migrationsDir} during generation. Check them before continuing.` }))
+            return 1
+          }
+          const [folder] = candidates
+          if (!folder) continue
+          const dir = join(migrationsDir, folder)
+          if (!await checkNewTableForeignKeys(config, run.database, context, { alias: getAlias?.(), bin: drizzleKitBin, dir, migrationsDir })) return 1
+        }
+      }
+    }
+    for (const { database, migrationsDir, destination, foldersBefore } of generated) {
+      await addContributedMigrations(config, database, migrationsDir, context, foldersBefore, destination)
+      if (destination === migrationsDir) continue
+      const additions = (await listMigrationFolders(migrationsDir)).filter(folder => !foldersBefore.includes(folder))
+      if (!additions.length) continue
+      const current = await listMigrationFolders(destination)
+      if (current.length !== foldersBefore.length || current.some(folder => !foldersBefore.includes(folder))) {
+        throw databaseErrorDiagnostics.DATABASE_GENERATE_SNAPSHOT_FAILED({ problem: `Migration folders changed in ${destination} during generation. Run generate again.` })
+      }
+      for (const folder of additions) {
+        const target = join(destination, folder)
+        await mkdir(destination, { recursive: true })
+        await mkdir(target)
+        published.push(target)
+        const source = join(migrationsDir, folder)
+        for (const entry of await readdir(source)) {
+          await cp(join(source, entry), join(target, entry), { recursive: true, force: false, errorOnExist: true })
+        }
+      }
+    }
+  }
+  catch (error) {
+    await Promise.all(published.map(path => rm(path, { recursive: true, force: true })))
+    throw error
+  }
+  finally {
+    for (const path of stagingDirs) await rm(path, { recursive: true, force: true })
+  }
+  for (const { database, destination: migrationsDir } of generated) {
+    if (database.dialect === "sqlite" && database.cloudflare) {
+      const { recordD1MigrationNames } = await import("./internal/d1-migrations.ts")
+      recordD1MigrationNames(migrationsDir)
     }
   }
   return 0
 }
 
-async function addContributedMigrations(config: ResolvedDBViteConfig | undefined, database: ResolvedDrizzleDatabaseConfig, migrationsDir: string, context: ViteHubCliContext, foldersBefore: readonly string[]): Promise<void> {
+async function checkNewTableForeignKeys(config: ResolvedDBViteConfig, database: ResolvedDrizzleDatabaseConfig, context: ViteHubCliContext,
+  { alias, bin, dir, migrationsDir }: { alias?: Record<string, string>, bin: string, dir: string, migrationsDir: string },
+): Promise<boolean> {
+  const { tablesCreatedBySql } = await import("./internal/migration-sql.ts")
+  const newTables = tablesCreatedBySql(await readFile(join(dir, "migration.sql"), "utf8"), database.dialect)
+  if (!newTables.length) return true
+  const { findMissingForeignKeys } = await import("./internal/missing-foreign-keys.ts")
+  const missing = findMissingForeignKeys({
+    alias,
+    ddl: await readMigrationDdl(bin, migrationsDir, join(dir, "snapshot.json")),
+    newTables,
+    configDir: dirname(config.generatedDrizzleConfigFile),
+    schemaFiles: config.definitions.filter(definition => definition.name === database.name).flatMap(definition => definition.schemaSources.map(source => source.handler)),
+  })
+  if (!missing.length) return true
+  writeDiagnostic(context, databaseErrorDiagnostics.DATABASE_GENERATE_FOREIGN_KEY_MISSING({
+    columns: missing.map(({ column, file, line, table, target }) => `${relative(config.rootDir, file)}:${line} ${table}.${column}, which looks like a link to ${target}`),
+    database: database.name,
+  }))
+  return false
+}
+
+async function addContributedMigrations(config: ResolvedDBViteConfig | undefined, database: ResolvedDrizzleDatabaseConfig, migrationsDir: string, context: ViteHubCliContext, foldersBefore: readonly string[], destination: string): Promise<void> {
   const contributed = config?.migrationContributionsByDatabase?.[database.name] ?? []
   if (!config || !contributed.length) return
   const { describeContributedMigration, orderGeneratedMigrations, planContributedMigrations, writeExtensionMigrations, writeContributedMigrations } = await import("./internal/contributed-migrations.ts")
@@ -758,7 +841,7 @@ async function addContributedMigrations(config: ResolvedDBViteConfig | undefined
   const folders = writeContributedMigrations(migrationsDir, pending, database.dialect)
   for (const folder of [...early, ...folders]) {
     const migration = plan.pending.find(item => item.key === folder.slice(15))!
-    context.stdout.write(`[vitehub] Database "${database.name}": added the migration ${relative(config.rootDir, join(migrationsDir, folder))} from ${describeContributedMigration(migration)}.\n`)
+    context.stdout.write(`[vitehub] Database "${database.name}": added the migration ${relative(config.rootDir, join(destination, folder))} from ${describeContributedMigration(migration)}.\n`)
   }
 }
 
@@ -1185,6 +1268,11 @@ async function reconstructPostgresSnapshot(bin: string, out: string, id: string)
   return reconstruct(Object.fromEntries(files), id)
 }
 
+async function readMigrationDdl(bin: string, migrationsDir: string, file: string): Promise<readonly SnapshotEntity[]> {
+  const snapshot = await readGenerationSnapshot(file)
+  return snapshot.type === "diff" ? (await reconstructPostgresSnapshot(bin, migrationsDir, snapshot.id)).ddl : snapshotDdl(snapshot)
+}
+
 async function checkPostgresContributedTableBaseline(context: ViteHubCliContext, bin: string, database: string, migrationsDir: string, tables: string[]): Promise<boolean> {
   const declared = new Set(tables)
   const found = new Set<string>()
@@ -1203,9 +1291,7 @@ async function checkPostgresContributedTableBaseline(context: ViteHubCliContext,
       }
     }
     if (found.size && latestSnapshot) {
-      const snapshot = await readGenerationSnapshot(latestSnapshot)
-      const ddl = snapshot.type === "diff" ? (await reconstructPostgresSnapshot(bin, migrationsDir, snapshot.id)).ddl : snapshotDdl(snapshot)
-      for (const entity of ddl) {
+      for (const entity of await readMigrationDdl(bin, migrationsDir, latestSnapshot)) {
         if (entity.entityType === "tables" && entity.name && (!entity.schema || entity.schema === "public")) found.delete(entity.name)
       }
     }
@@ -1218,10 +1304,14 @@ async function checkPostgresContributedTableBaseline(context: ViteHubCliContext,
   return false
 }
 
+function generationConfig(configFile: string, out: string): string {
+  return `import config from ${JSON.stringify(configFile)}\n\nexport default { ...config, out: ${JSON.stringify(out)} }\n`
+}
+
 async function generateWithKeptTables(
   args: string[],
   context: ViteHubCliContext,
-  { bin, configFile, database, migrationsDir, projectRoot }: { bin: string, configFile: string, database: string, migrationsDir: string, projectRoot: string },
+  { bin, configFile, database, displayConfig, migrationsDir, projectRoot }: { bin: string, configFile: string, database: string, displayConfig: string, migrationsDir: string, projectRoot: string },
 ): Promise<number | undefined> {
   const folders = (await listMigrationFolders(migrationsDir)).filter(folder => existsSync(join(migrationsDir, folder, "snapshot.json"))).sort()
   const latest = folders.at(-1)
@@ -1235,9 +1325,8 @@ async function generateWithKeptTables(
     const historyDir = join(dir, "history")
     const diffDir = join(dir, "diff")
     const config = join(dir, "drizzle.config.ts")
-    const configSource = (out: string) => `import config from ${JSON.stringify(resolve(projectRoot, configFile))}\n\nexport default { ...config, out: ${JSON.stringify(out)} }\n`
     await cp(migrationsDir, historyDir, { recursive: true })
-    await writeFile(config, configSource(historyDir))
+    await writeFile(config, generationConfig(resolve(projectRoot, configFile), historyDir))
     const result = await context.spawn(process.execPath, [bin, "generate", "--config", config, "--custom", "--name", "vitehub_predecessor"], {
       cwd: projectRoot,
       env: withDrizzleKitErrorExit(context.env ?? process.env),
@@ -1260,8 +1349,8 @@ async function generateWithKeptTables(
     const baseline = postgres ? { ...root, type: "base", footprints: [] } : { ...root, renames: [] }
     await mkdir(join(diffDir, latest), { recursive: true })
     await writeFile(join(diffDir, latest, "snapshot.json"), JSON.stringify(baseline, null, 2))
-    await writeFile(config, configSource(diffDir))
-    const exit = await runDrizzleKitWithConfig("generate", args, context, { bin, configFile: config, database, projectRoot })
+    await writeFile(config, generationConfig(resolve(projectRoot, configFile), diffDir))
+    const exit = await runDrizzleKitWithConfig("generate", args, context, { bin, configFile: config, database, displayConfig, projectRoot })
     if (exit !== 0) return exit
     for (const folder of (await listMigrationFolders(diffDir)).filter(folder => folder !== latest)) {
       const file = join(diffDir, folder, "snapshot.json")
@@ -1530,7 +1619,7 @@ async function runDrizzleKitWithConfig(
   feature: "generate" | "migrate",
   args: string[],
   context: ViteHubCliContext,
-  { bin, configFile, database, projectRoot }: { bin: string, configFile: string, database: string, projectRoot: string },
+  { bin, configFile, database, displayConfig, projectRoot }: { bin: string, configFile: string, database: string, displayConfig: string, projectRoot: string },
 ): Promise<number> {
   const drizzleArgs = [
     bin,
@@ -1554,7 +1643,7 @@ async function runDrizzleKitWithConfig(
     return exitCode
   }
   if (exitCode !== 0) {
-    context.stderr.write(`[vitehub] drizzle-kit ${feature} failed for ${configFile} (exit code ${exitCode}). See the drizzle-kit output above.\n`)
+    context.stderr.write(`[vitehub] drizzle-kit ${feature} failed for ${displayConfig} (exit code ${exitCode}). See the drizzle-kit output above.\n`)
   }
   return exitCode
 }
@@ -1590,7 +1679,7 @@ export function createDbCliContributor(
       usage,
     })
   }
-  addFeature(options?.generate !== false, "generate", "Generate database migrations from Database Definitions.", generateUsage, writeGenerateUsage, (args, context) => runDrizzleKit("generate", args, context, getConfig))
+  addFeature(options?.generate !== false, "generate", "Generate database migrations from Database Definitions.", generateUsage, writeGenerateUsage, (args, context) => runDrizzleKit("generate", args, context, getConfig, undefined, getAlias))
   addFeature(options?.migrate !== false, "migrate", "Apply database migrations. Refuses migrations that lose data.", "vitehub database migrate [--local | --remote] [--dry-run] [--allow-data-loss]", writeMigrateUsage, (args, context) => runDrizzleKit("migrate", args, context, getConfig, undefined, getAlias))
   addFeature(options?.up !== false, "up", "Convert migrations folders of Drizzle Kit 0.x to the Drizzle Kit 1.0 layout.", upUsage, writeUpUsage, (args, context) => runUp(args, context, getConfig))
   addFeature(options?.export !== false, "export", "Export databases to SQL dump files.", exportUsage, writeExportUsage, (args, context) => runExport(args, context, getConfig))

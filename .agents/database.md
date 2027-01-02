@@ -16,11 +16,13 @@ Read [README.md](README.md) for the purpose of this doc and its rules. Paths are
 
 **`migrateOnDeploy` fails a build that has a D1 name and no id.** Only CLI discovery skips the check, so the first `vitehub deploy` can provision D1 before it migrates (`src/internal/migrate-on-deploy.ts:75-76`, #5617).
 
-**`generate` keeps `vitehub_` tables that no Definition declares.** `selectKeptTables` removes them before Drizzle Kit runs and adds them back to the snapshot (`src/cli.ts:1290`, #6053, `test/cli.test.ts:268`). Drizzle Kit otherwise drops tables that other ViteHub packages or the app's SQL create, or offers them as the old name of a rename.
+**`generate` keeps `vitehub_` tables that no Definition declares.** `selectKeptTables` removes them before Drizzle Kit runs and adds them back to the snapshot (`src/cli.ts:1292`, #6053, `test/cli.test.ts:268`). Drizzle Kit otherwise drops tables that other ViteHub packages or the app's SQL create, or offers them as the old name of a rename.
 
-**By default, a start migration may lose data only in a table of the same run.** `migrateOnStart: { allowDataLoss: true }` and `VITEHUB_DATABASE_ALLOW_DATA_LOSS=1` turn this check off. A list of migration folder names turns it off for those migrations only (`src/runtime/migrate-on-start.ts`, `allowsDataLoss`). Each data-loss check goes through `withoutNewTableDataLoss` (`src/internal/migration-sql.ts:598`, `src/runtime/migrate-on-start.ts:185`). It keeps the loss when a table with older rows refers to the new table with a foreign key or a trigger, because `ON DELETE CASCADE` deletes those rows (#5487, `test/migration-sql.test.ts:167`, `test/migrate-on-start.test.ts:765`).
+**`generate` asks about a link without a foreign key only in tables that it just created.** `findMissingForeignKeys` reports a column only when the source of the app declares its table and the name matches another table (`src/internal/missing-foreign-keys.ts:104`, `src/cli.ts:729`, `test/missing-foreign-keys.test.ts:52`). Tables of packages and of earlier migrations never fail `generate`, and `migrate` does not run the check.
 
-**Split a migration with `migrationParts`.** It adds breakpoints on SQLite and drops parts that hold only comments (`src/internal/migration-sql.ts:69`, `:72`, `src/internal/migration-journal.ts:105`). libSQL `execute()` runs only the first statement of a hand-written file (#5102), and a chunk with only comments failed with `SQLITE_UNKNOWN_0` on start (#3959, `test/migrate-on-start.test.ts:449`).
+**By default, a start migration may lose data only in a table of the same run.** `migrateOnStart: { allowDataLoss: true }` and `VITEHUB_DATABASE_ALLOW_DATA_LOSS=1` turn this check off. A list of migration folder names turns it off for those migrations only (`src/runtime/migrate-on-start.ts`, `allowsDataLoss`). Each data-loss check goes through `withoutNewTableDataLoss` (`src/internal/migration-sql.ts:545`, `src/runtime/migrate-on-start.ts:185`). It keeps the loss when a table with older rows refers to the new table with a foreign key or a trigger, because `ON DELETE CASCADE` deletes those rows (#5487, `test/migration-sql.test.ts:167`, `test/migrate-on-start.test.ts:765`).
+
+**Split a migration with `migrationParts`.** It adds breakpoints on SQLite and drops parts that hold only comments (`src/internal/migration-sql.ts:71`, `:74`, `src/internal/migration-journal.ts:105`). libSQL `execute()` runs only the first statement of a hand-written file (#5102), and a chunk with only comments failed with `SQLITE_UNKNOWN_0` on start (#3959, `test/migrate-on-start.test.ts:449`).
 
 **A Node start migrates runtime SQLite URLs only when the live client opens a local file.** The build picks candidates with `selectLocalStartDatabases` (`src/internal/migrate-on-start.ts:69`), and the server checks the client (`src/runtime/migrate-on-start.ts:399`). The build cannot tell `env({ default: "file:..." })` from a remote libSQL URL (#5819, `test/migrate-on-start.test.ts:1316`).
 
@@ -38,7 +40,7 @@ Read [README.md](README.md) for the purpose of this doc and its rules. Paths are
 
 ## Easy to break
 
-- **Unique columns from 0.x.** Before `generate` on a SQLite folder, `hasUnrecordedUniques` finds unique indexes that Drizzle Kit 1.0 declares as constraints (`src/cli.ts:738`, `:1340`), and `database up` records them (`src/cli.ts:922`). Without this step, each `generate` rebuilds every table with a `.unique()` column (#4458, #4748, `test/cli-migrate.test.ts:234`).
+- **Unique columns from 0.x.** Before `generate` on a SQLite folder, `hasUnrecordedUniques` finds unique indexes that Drizzle Kit 1.0 declares as constraints (`src/cli.ts:714`, `:1341`), and `database up` records them (`src/cli.ts:920`). Without this step, each `generate` rebuilds every table with a `.unique()` column (#4458, #4748, `test/cli-migrate.test.ts:234`).
 - **Nitro module paths on Windows.** Write them with `writeNitroModule`, which returns forward slashes (`src/vite.ts:495`, `:498`, #6046). Nitro puts the path in an import string, where a backslash starts an escape.
 - **The idempotency sweep.** `withIdempotency` runs the callback when the sweep of expired keys fails, and logs the failure (`src/runtime/idempotency.ts:95`, #5310, `test/idempotency.test.ts:209`).
 - **Postgres on Vercel.** A Postgres Database without `connection.url` is valid, because postgres.js reads the `PG*` variables (`src/internal/vite-build.ts:184`, #4671). Check Vercel and Netlify connections in `assertServerlessDatabaseConnections`, which also runs for Vite builds and late Nitro presets (`src/internal/vite-build.ts:220`, #5770).
@@ -46,8 +48,8 @@ Read [README.md](README.md) for the purpose of this doc and its rules. Paths are
 ## Rejected designs
 
 - **The busy timeout alone for local writes.** The wait blocks the calling thread, so it stays short and covers only locks of other processes. The write queue orders writes in one process (#4734, #5997).
-- **D1 HTTP migrations through Drizzle Kit.** Drizzle Kit cannot write Wrangler's `d1_migrations` ledger, so ViteHub applies them (`src/cli.ts:691`, #3174).
-- **A `--non-interactive` flag on `generate`.** `--yes` is the only flag that skips a question. Without a terminal or with `CI` set, `generate` does not ask (`src/cli.ts:622`, `:1536`, #5026, `test/cli-migrate.test.ts:830`).
+- **D1 HTTP migrations through Drizzle Kit.** Drizzle Kit cannot write Wrangler's `d1_migrations` ledger, so ViteHub applies them (`src/cli.ts:687`, #3174).
+- **A `--non-interactive` flag on `generate`.** `--yes` is the only flag that skips a question. Without a terminal or with `CI` set, `generate` does not ask (`src/cli.ts:1524`, `:1584`, #5026, `test/cli-migrate.test.ts:830`).
 - **A top-level `await import()` of PGlite in the dev registry.** It broke the synchronous registry evaluation of the Nuxt runtime (#5913).
 
 ## Fast check

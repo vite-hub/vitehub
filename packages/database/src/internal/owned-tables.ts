@@ -6,6 +6,7 @@ const ownedTablePrefix = "vitehub_"
 
 /** An entry of the `ddl` list of a Drizzle Kit 1.0 snapshot, as far as ViteHub reads it. */
 export interface SnapshotEntity {
+  columns?: unknown[]
   entityType: string
   name?: string
   schema?: string

@@ -3,7 +3,7 @@ import { createRequire } from "node:module"
 
 import { computePackageDir, createImportPath, resolveRuntimeModule } from "@vite-hub/internal/build/paths"
 import { writeFileIfChanged } from "@vite-hub/internal/definition-catalog"
-import { createPathsMatcher, getTsconfig } from "get-tsconfig"
+import { createPathsMatcher } from "get-tsconfig"
 import { dirname, isAbsolute, join, relative } from "pathe"
 
 import { renderConfigValueExpression } from "../config-value.ts"
@@ -12,6 +12,7 @@ import { localPgliteDir } from "../runtime/local-path.ts"
 import { postgresEnvNames } from "../runtime/postgres-env.ts"
 import { describeDatabaseContribution } from "../contributions.ts"
 import { databaseErrorDiagnostics } from "../error-diagnostics.ts"
+import { hostAliases, readInheritedTsconfig } from "./source-dependencies.ts"
 import { renderManyDatabasesDrizzleConfig } from "./drizzle-config.injected.ts"
 import { assertDistinctLoadedSchemas, loadContributedDatabaseSchema, loadDefinitionSchemas, mergeLoadedSchemas } from "./schema-tables.ts"
 
@@ -176,10 +177,6 @@ function renderDbCredentials(database: ResolvedDrizzleDatabaseConfig) {
   return []
 }
 
-function hostAliases(alias: Record<string, string> | undefined): [string, string][] {
-  return Object.entries(alias ?? {}).filter(([, target]) => isAbsolute(target)).map(([name, target]) => [name.replace(/\/+$/, ""), target])
-}
-
 function renderJitiAlias(alias: Record<string, string> | undefined) {
   const entries = hostAliases(alias)
   if (!entries.length) return []
@@ -317,16 +314,6 @@ export async function removeGeneratedDatabaseTypes(rootDir: string) {
   const generatedTypesFile = join(rootDir, generatedDatabaseTypesFile)
   await mkdir(dirname(generatedTypesFile), { recursive: true })
   await writeFileIfChanged(generatedTypesFile, "export {}\n")
-}
-
-function readInheritedTsconfig(dir: string): ReturnType<typeof getTsconfig> {
-  try {
-    return getTsconfig(dir)
-  }
-  catch (error) {
-    if (error instanceof Error && /^File '.+' not found\.$/.test(error.message)) return null
-    throw error
-  }
 }
 
 async function writeGeneratedAliasTsconfig(dir: string, alias: Record<string, string> | undefined) {

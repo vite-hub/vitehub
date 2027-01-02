@@ -60,7 +60,7 @@ export default defineConfig({
 
 - [Database configuration](https://vitehub.dev/docs/database/configure) for Definitions, relations, named databases, Vite integration options, D1 resource inheritance, and `connectDatabase()`.
 - [Database server API](https://vitehub.dev/docs/database/server-api) for `useDatabase()`, `db.batch()`, `db.$query()` / `tx.$query()`, `afterCommit()`, `capabilities`, `useDatabaseBinding()`, `chunkParameters()`, `withIdempotency()`, `useLeases()`, `ensureMigrations()`, and [request stats](https://vitehub.dev/docs/database/server-api#see-database-work-on-each-request).
-- [Database migrations](https://vitehub.dev/docs/database/migrations) for `vitehub database generate`, `migrate`, `up`, data-loss checks, `migrateOnStart`, SQLite backups, `-- vitehub:no-transaction`, and `migrateOnDeploy`.
+- [Database migrations](https://vitehub.dev/docs/database/migrations) for `vitehub database generate`, its [check for missing foreign keys](https://vitehub.dev/docs/database/migrations#link-a-new-table), `migrate`, `up`, data-loss checks, `migrateOnStart`, SQLite backups, `-- vitehub:no-transaction`, and `migrateOnDeploy`.
 - [Manage database data](https://vitehub.dev/docs/database/manage-data) for `vitehub seed`, `export`, `sql`, `drop`, and `reset`.
 - [Database events](https://vitehub.dev/docs/database/events) for `vite-hub/events` (`on`, `emit`, `stageEvent`).
 - [Layers and packages](https://vitehub.dev/docs/database/layers-and-packages) for Nuxt layer merging, `vitehub.databases` table/SQL/database contributions, and the implicit default Database.

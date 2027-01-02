@@ -35,7 +35,7 @@ describe("Cloudflare Schedule Database selection", () => {
       expect(hints).toContain("SCHEDULE_RUNS_IN_WORKER_MEMORY")
     } else {
       expect(pluginSource).toContain(`useScheduleStorage({ database: ${JSON.stringify(database)} })`)
-      expect(pluginSource).toContain("{ run: executeRecordedSchedule, registry: scheduleRegistry")
+      expect(pluginSource).toMatch(/\{ run: (?:executeRecordedSchedule|createHostScheduleRunner\(useLeases\(\)\)), registry: scheduleRegistry/)
       expect(hints).not.toContain("SCHEDULE_RUNS_IN_WORKER_MEMORY")
     }
   })

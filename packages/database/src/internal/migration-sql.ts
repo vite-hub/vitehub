@@ -311,6 +311,18 @@ export function publicPostgresTablesCreatedBySql(sql: string): string[] {
     return key.startsWith("public.") ? [key.slice("public.".length)] : []
   })
 }
+
+/** Lists the tables that the CREATE TABLE statements of a migration name, with their schema. */
+export function tablesCreatedBySql(sql: string, dialect: DatabaseDialect) {
+  return splitSqlStatements(sql, dialect).flatMap((statement) => {
+    const name = statement.match(createTable)?.[2]
+    if (!name) return []
+    const parts = name.match(identifierGlobal) ?? []
+    const schema = dialect === "postgresql" && parts.length > 1 ? unquote(parts[0]!) : "public"
+    return [{ schema, table: unquote(name) }]
+  })
+}
+
 const renameTo = new RegExp(String.raw`^ALTER\s+TABLE\s+(?:IF\s+EXISTS\s+)?(?:ONLY\s+)?(${qualifiedName})\s+RENAME\s+TO\s+(${qualifiedName})`, "i")
 const setSchema = new RegExp(String.raw`^ALTER\s+TABLE\s+(?:IF\s+EXISTS\s+)?(?:ONLY\s+)?${qualifiedName}\s+SET\s+SCHEMA\b`, "i")
 const writeInto = new RegExp(String.raw`^(?:(?:INSERT|REPLACE)(?:\s+OR\s+\w+)?\s+INTO|UPDATE(?:\s+OR\s+\w+)?(?:\s+ONLY)?)\s+(${qualifiedName})`, "i")

@@ -84,6 +84,7 @@ async function runRealDrizzleKit(rootDir: string, feature: "generate" | "migrate
   const contributor = createDbCliContributor(undefined, () => ({
     databaseNames: ["default"],
     databases: { default: { connection: { url: "file:.vitehub/data/database/sqlite.db" }, dialect: options.dialect ?? "sqlite", migrationsDir: join(rootDir, "migrations"), name: "default" } },
+    definitions: [],
     generatedDrizzleConfigFile: join(rootDir, "drizzle.config.ts"),
     migrationContributionsByDatabase: { default: options.contributions ?? [] },
     rootDir,

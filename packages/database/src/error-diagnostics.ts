@@ -253,6 +253,10 @@ export const databaseErrorDiagnostics = /*#__PURE__*/ defineErrors({
         "In a terminal without CI, the command asks instead.",
       ].join("\n"),
     },
+    DATABASE_GENERATE_FOREIGN_KEY_MISSING: {
+      why: ({ columns, database }: { columns: readonly string[], database: string }) => `New tables of the database "${database}" have columns that are named like a link to another table and have no foreign key. \`vitehub database generate\` wrote no migration.${fileList(columns)}`,
+      fix: "Add a foreign key to each column, such as `.references(() => customers.id)`. If a column must have none, write the reason in a comment on the column or on the line above it: `// No foreign key: <reason>`. Then run `vitehub database generate` again.",
+    },
     DATABASE_GENERATE_SNAPSHOT_FAILED: {
       why: ({ problem }: { problem: string }) => `ViteHub could not prepare the schema snapshot. ${problem}`,
       fix: "Check the Drizzle Kit output, the Database Definitions, and the migration snapshots against version control. Use a supported Drizzle Kit version, fix the problem, and run `vitehub database generate` again.",
