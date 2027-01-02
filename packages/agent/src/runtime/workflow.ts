@@ -103,9 +103,7 @@ async function reconcileAgentWorkflowInvocation<TRuntimeConfig extends AgentRunt
   runtimeContext: AgentRuntimeContext<TRuntimeConfig>,
   recovery: NonNullable<AgentWorkflowInvocationPayload["invocationRecovery"]>,
 ): Promise<void> {
-  if (!agent || typeof agent !== "object" || !("invocations" in agent)) return
-  const invocations = agent.invocations
-  if (!invocations) return
+  const invocations = agent && typeof agent === "object" && "invocations" in agent ? agent.invocations : undefined
   const journal = await bindAgentInvocations(
     invocations,
     {
@@ -114,7 +112,7 @@ async function reconcileAgentWorkflowInvocation<TRuntimeConfig extends AgentRunt
     },
     { agentName: recovery.agentName, deferClaim: true, executionMode: "workflow", terminalTakeover: true },
   )
-  if (!journal) return
+  if (!journal && !recovery.channelDelivery) return
   const workflow = (await loadAgentWorkflowModule()).useWorkflow(recovery.workflowName)
   for (let attempt = 0; attempt < 107; attempt++) {
     await step.sleep("wait for the turn", workflowRecoveryDelay(attempt))
@@ -123,9 +121,10 @@ async function reconcileAgentWorkflowInvocation<TRuntimeConfig extends AgentRunt
         const [error, run] = await workflow.get(recovery.runId)
         if (error) throw error
         if (run.status !== "cancelled" && run.status !== "completed" && run.status !== "failed") return false
-        await journal.finish(run.status, run.status === "failed" ? run.error : undefined)
+        await journal?.finish(run.status, run.status === "failed" ? run.error : undefined)
         await Promise.all(agentInvocationRecoveryTasks(runtimeContext))
         if (run.status !== "completed" && recovery.channelDelivery) await settleEndedChannelTurn(agent, runtimeContext, recovery.channelDelivery)
+        if (!journal || !invocations) return true
         const record = await invocations.getByRunId(recovery.sourceRunId, recovery.agentName)
         return record?.status === run.status
       } catch {

@@ -166,7 +166,8 @@ export function createDurableSteerWorkflowOwnershipResolver(
     )
     await resolved.state.connect()
     requireAtomicAgentStateQueue(resolved.state)
-    const { claimId, lock, pendingQueue: ownedPendingQueue, queue, ttlMs } = binding.steer
+    const { claimId, lock: originalLock, pendingQueue: ownedPendingQueue, queue, ttlMs } = binding.steer
+    let lock = originalLock
     const executionTtlMs = ttlMs
     const executionKey = `${ownedPendingQueue}:execution:${claimId}`
     if (options?.ownerEnded) await resolved.state.forceReleaseLock(executionKey)
@@ -181,7 +182,15 @@ export function createDurableSteerWorkflowOwnershipResolver(
     let pending: DurableSteerQueueEntry | null
     try {
       const ownerExtensionStartedAt = Date.now()
-      if (!(await resolved.state.extendLock(lock, ttlMs))) {
+      const extended = await resolved.state.extendLock(lock, ttlMs)
+      if (!extended && options?.ownerEnded) {
+        if (!(await claimDurableSteerPending(resolved.state, ownedPendingQueue, originalLock.token, claimId))) {
+          throw agentDiagnostics.AGENT_R0798({ message: "[vitehub] The ended turn no longer owns the pending delivery." })
+        }
+        const replacement = await resolved.state.acquireLock(lock.threadId, ttlMs)
+        if (!replacement) throw agentDiagnostics.AGENT_R0790({ message: "[vitehub] The ended turn could not acquire the chat lock." })
+        lock = replacement
+      } else if (!extended) {
         const recoveryLock = await acquireRequiredStateLock(resolved.state, `${lock.threadId}:handoff`, ttlMs)
         let recoveryOwnershipLost = false
         const stopRecoveryHeartbeat = startWebhookLockHeartbeat(resolved.state, recoveryLock, ttlMs, () => {
@@ -359,12 +368,13 @@ export function createDurableSteerWorkflowOwnershipResolver(
         }
         throw agentDiagnostics.AGENT_R0798({ message: "[vitehub] Durable steered Channel delivery lost ownership before its Agent Workflow started." })
       }
-      lock.expiresAt = ownerExtensionStartedAt + ttlMs
-      pending = await claimDurableSteerPending(resolved.state, ownedPendingQueue, lock.token, claimId)
+      if (extended) lock.expiresAt = ownerExtensionStartedAt + ttlMs
+      pending = await claimDurableSteerPending(resolved.state, ownedPendingQueue, originalLock.token, claimId)
       if (!pending?.message?.input) {
         throw agentDiagnostics.AGENT_R0799({ message: "[vitehub] Durable steered Channel delivery could not claim its persisted Agent Workflow input." })
       }
     } catch (error) {
+      if (lock !== originalLock) await resolved.state.releaseLock(lock).catch(() => undefined)
       stopExecutionHeartbeat()
       await resolved.state.releaseLock(executionLock).catch(() => undefined)
       throw error
@@ -461,7 +471,10 @@ export function createDurableSteerWorkflowOwnershipResolver(
         }
         await checkpoint(status)
         activePending = claimedPending
-        for (const deliveryId of binding.steer?.deliveryIds ?? []) {
+        const deliveryIds = new Set<string>()
+        if (options?.ownerEnded) deliveryIds.add(binding.deliveryId)
+        for (const id of binding.steer?.deliveryIds ?? []) deliveryIds.add(id)
+        for (const deliveryId of deliveryIds) {
           if (activePending.message?.settledDeliveryIds?.includes(deliveryId)) continue
           const mergedDelivery = await resumeAgentChannelDelivery(resolved.state, deliveryId)
           if (mergedDelivery) {
@@ -507,6 +520,7 @@ export function createDurableSteerWorkflowOwnershipResolver(
               ...(isRuntimeRecord(queuedDelivery) ? queuedDelivery : {}),
               steer: {
                 ...binding.steer,
+                lock,
                 claimId: successorClaimId,
                 deliveryIds: queued.message.deliveryIds,
                 pendingQueue,
@@ -628,6 +642,10 @@ export function createDurableSteerWorkflowOwnershipResolver(
         }
         if (queuedAcknowledged && queued?.message?.input) {
           await restoreDurableSteerQueue(resolved.state, queue, queued.message)
+        }
+        if (options?.ownerEnded) {
+          if (lock !== originalLock) await resolved.state.releaseLock(lock).catch(() => undefined)
+          throw error
         }
         let retryInput = claimedPending.message.input
         if (claimedPending.message.parsedMessageMeta !== undefined) retryInput = restoreParsedAgentMessageMeta(agentDefinition, retryInput, claimedPending.message.run, claimedPending.message.parsedMessageMeta)

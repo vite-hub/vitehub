@@ -1083,6 +1083,7 @@ async function runAgentAsWorkflow<
       ? undefined
       : await portableAgentWorkflowRunId(workflowProviderRunId ?? context.run.runId)
     : undefined
+  const steeredDelivery = durableChannelDelivery && channelDeliveryBinding.steer ? channelDeliveryBinding : undefined
   const deferRecovery = async (runId: string, sourceRunId: string): Promise<boolean> => {
     if (!hasAgentDefinition(agent)) return false
     try {
@@ -1093,7 +1094,6 @@ async function runAgentAsWorkflow<
         hostDiscovered(context),
         true,
       )
-      const steeredDelivery = durableChannelDelivery && channelDeliveryBinding.steer ? channelDeliveryBinding : undefined
       await workflowRuntimeState.runWithWorkflowRuntimeEvent(workflowEvent, () => startAgentWorkflowRecovery(recoveryHandle, {
         ...(steeredDelivery && payload.agentIdentity ? { agentIdentity: payload.agentIdentity } : {}),
         ...(steeredDelivery && payload.capabilities ? { capabilities: payload.capabilities } : {}),
@@ -1174,7 +1174,7 @@ async function runAgentAsWorkflow<
     if (hasAgentDefinition(agent) && failedRunId) {
       const recoveryAccepted = !ambiguous
         || !(workflowConfig && workflowConfig.driver === "cloudflare" && workflowRunId)
-        || (Boolean(agent.invocations) && await deferRecovery(workflowRunId, failedRunId))
+        || ((agent.invocations || steeredDelivery) && await deferRecovery(workflowRunId, failedRunId))
       if (recoveryAccepted) {
         const invocationJournal = await bindAgentInvocations(agent.invocations, {
           ...context,
@@ -1212,12 +1212,14 @@ async function runAgentAsWorkflow<
   if (settled) started.settled = settled
   let invocationJournal: AgentInvocationJournal<TRuntimeConfig> | undefined
   const queued = Boolean(queuedTurn)
-  if (hasAgentDefinition(agent) && agent.invocations && (run.driver !== "vercel" || replayJournal || queued)) {
+  if (hasAgentDefinition(agent) && (steeredDelivery || (agent.invocations && (run.driver !== "vercel" || replayJournal || queued)))) {
     const snapshot = agentInvocationSnapshotFromWorkflow(run)
-    if (!queued && (!snapshot || (snapshot.status !== "cancelled" && snapshot.status !== "completed" && snapshot.status !== "failed"))) {
+    const ended = snapshot?.status === "cancelled" || snapshot?.status === "failed"
+    if (!queued && snapshot?.status !== "completed" && (!ended || steeredDelivery)) {
       const sourceRunId = options.fresh && !durableChannelDelivery ? run.id : context.run?.runId ?? run.id
-      if (!await deferRecovery(run.id, sourceRunId)) return started
+      if (!await deferRecovery(run.id, sourceRunId) && !ended) return started
     }
+    if (!agent.invocations) return started
     invocationJournal = await bindAgentInvocations(agent.invocations, {
       ...context,
       run: { ...context.run, runId: options.fresh && !durableChannelDelivery ? run.id : context.run?.runId ?? run.id },

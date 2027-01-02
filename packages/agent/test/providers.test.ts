@@ -12975,7 +12975,7 @@ describe("server helpers", () => {
     expect(inputs[3]?.messages?.map((message) => message.id)).toEqual(["91122", "91123", "91124"])
   }, 10_000)
 
-  async function terminatedSteerTurn() {
+  async function terminatedSteerTurn(journal = true) {
     const state = Object.assign(await createChannelState(), { workflowCustody: true })
     const adapter = createTestChatAdapter()
     const turns: Array<{ id: string; params: Record<string, unknown> & { input?: AgentRunInput } }> = []
@@ -12996,7 +12996,7 @@ describe("server helpers", () => {
         return "internal output"
       },
       { concurrency: "steer", delivery: "manual", state },
-      { hooks: { "agent:finish": (event) => event.reply("Durable reply") }, invocations: defineAgentInvocations({ store: createMemoryAgentInvocationStore() }) },
+      { hooks: { "agent:finish": (event) => event.reply("Durable reply") }, invocations: journal ? defineAgentInvocations({ store: createMemoryAgentInvocationStore() }) : false },
     )
     const handler = createChannelWebhookRouteHandler(agent as never)
     setWorkflowRuntimeConfig({ driver: "cloudflare" })
@@ -13018,7 +13018,7 @@ describe("server helpers", () => {
     await handler(chatWebhookRequest(91_721), "telegram", runtime)
     expect(turns).toHaveLength(1)
     expect(recoveries).toHaveLength(1)
-    const recover = async (status: "cancelled" | "running") => {
+    const recover = async (status: "cancelled" | "failed" | "running") => {
       const get = vi.fn(async () => [undefined, { driver: "cloudflare" as const, id: turns[0]!.id, status }])
       setAgentWorkflowRuntimeLoaders({
         state: () => import("@vite-hub/workflow/runtime/state"),
@@ -13036,7 +13036,11 @@ describe("server helpers", () => {
         await runAgentInline(...(turnInput as Parameters<typeof runAgentInline>))
         return "answered"
       })
-    return { adapter, answer, inputs, recover, turns }
+    const expireLock = async () => {
+      const steer = recoveries[0]?.invocationRecovery?.channelDelivery?.steer
+      await state.forceReleaseLock(steer!.lock.threadId)
+    }
+    return { adapter, answer, expireLock, inputs, recover, state, turns }
   }
 
   it("answers a waiting message once after the Workflow run of its turn is terminated", async () => {
@@ -13055,6 +13059,24 @@ describe("server helpers", () => {
 
     await recover("cancelled")
     expect(turns).toHaveLength(2)
+    expect(adapter.postMessage).toHaveBeenCalledOnce()
+  }, 20_000)
+
+  it("closes the primary delivery and starts the waiting message with Invocations disabled", async () => {
+    const { recover, state, turns } = await terminatedSteerTurn(false)
+    await recover("cancelled")
+    expect(turns).toHaveLength(2)
+    const deliveries = await readAgentChannelDeliveries(state)
+    expect(deliveries.find(delivery => delivery.sourceId === "91720")?.status).toBe("failed")
+  }, 20_000)
+
+  it("starts only the waiting message after the failed turn loses its chat lock", async () => {
+    const { adapter, answer, expireLock, recover, turns } = await terminatedSteerTurn()
+    await expireLock()
+    await recover("failed")
+    expect(turns).toHaveLength(2)
+    expect(turns[1]?.params.input?.messages?.map((message) => message.id)).toEqual(["91721"])
+    await answer(turns[1]!)
     expect(adapter.postMessage).toHaveBeenCalledOnce()
   }, 20_000)
 
