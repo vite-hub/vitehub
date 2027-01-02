@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -132,3 +132,21 @@ describe("a Node build", () => {
     expect(result.output).not.toContain("ENV_SERVER_VALUES_MISSING");
   }, 30_000);
 });
+
+it("prerenders a route that reads Server Env", async ({ onTestFinished }) => {
+  const app = await mkdtemp(join(tmpdir(), "vitehub-env-prerender-"));
+  onTestFinished(() => rm(app, { force: true, recursive: true, maxRetries: 3 }));
+  await mkdir(join(app, "server/api"), { recursive: true });
+  await symlink(resolve(import.meta.dirname, "../../../node_modules"), join(app, "node_modules"), "dir");
+  await writeFile(join(app, "package.json"), JSON.stringify({ private: true, type: "module" }));
+  await writeFile(join(app, "server/api/greeting.get.ts"), `import { useServerEnv } from "vite-hub/env"\nexport default () => useServerEnv().greeting\n`);
+  const { nitro } = (await import("nitro/vite" as string)) as { nitro: () => unknown };
+  const builder = await createBuilder({
+    logLevel: "silent",
+    nitro: { prerender: { routes: ["/api/greeting"], failOnError: true } },
+    plugins: [nitro() as never, vitehub({ host: "node", env: { server: { greeting: env({ default: "hello", source: env.source("PRERENDER_GREETING") }) } } })],
+    root: app,
+  });
+  await builder.buildApp();
+  expect(await readFile(join(app, ".output/public/api/greeting"), "utf8")).toBe("hello");
+}, 120_000);
