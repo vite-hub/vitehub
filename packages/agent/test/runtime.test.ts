@@ -11895,12 +11895,51 @@ describe("agent message protocol", () => {
       }, runInline)
 
       expect(runInline).not.toHaveBeenCalled()
-      expect(sleep).toHaveBeenCalledTimes(61)
+      expect(sleep).toHaveBeenCalledTimes(62)
       expect(sleep).toHaveBeenLastCalledWith("1 minute")
       await expect(invocations.getByRunId("source-run", "broken-agent")).resolves.toMatchObject({
         error: { message: "worker startup failed" },
         status: "failed",
       })
+    })
+
+    it.each([
+      { maxLateSeconds: 10, steps: 2, turnSeconds: 5 },
+      { maxLateSeconds: 30, steps: 4, turnSeconds: 11 },
+      { maxLateSeconds: 30, steps: 4, turnSeconds: 33 },
+      { maxLateSeconds: 60, steps: 8, turnSeconds: 120 },
+      { maxLateSeconds: 60, steps: 24, turnSeconds: 600 },
+    ])("closes a $turnSeconds-second turn with $steps recovery steps, at most $maxLateSeconds seconds late", async ({ maxLateSeconds, steps, turnSeconds }) => {
+      const invocations = defineAgentInvocations({ store: createMemoryAgentInvocationStore() })
+      let elapsedSeconds = 0
+      let stepCount = 0
+      setAgentWorkflowRuntimeLoaders({
+        state: () => import("@vite-hub/workflow/runtime/state"),
+        workflow: async () => ({ useWorkflow: () => ({
+          get: async () => [undefined, { driver: "cloudflare", id: "target-run", status: elapsedSeconds >= turnSeconds ? "failed" : "running" }],
+        }) }) as never,
+      })
+      await runAgentWorkflowDefinition(defineAgent({ driver: { run: () => "unreachable" }, invocations, name: "counted-agent" }), {
+        driver: "cloudflare",
+        id: "recovery-run",
+        name: "counted-agent",
+        payload: { invocationRecovery: { agentName: "counted-agent", runId: "target-run", sourceRunId: "source-run", workflowName: "counted-agent" } },
+        step: {
+          do: async (_name: string, run: () => unknown) => {
+            stepCount++
+            return await run()
+          },
+          sleep: async (_name: string, duration: string) => {
+            stepCount++
+            const [amount, unit] = duration.split(" ")
+            elapsedSeconds += Number(amount) * (unit?.startsWith("minute") ? 60 : 1)
+          },
+        } as never,
+      }, vi.fn())
+
+      expect(stepCount).toBe(steps)
+      expect(elapsedSeconds - turnSeconds).toBeLessThanOrEqual(maxLateSeconds)
+      await expect(invocations.getByRunId("source-run", "counted-agent")).resolves.toMatchObject({ status: "failed" })
     })
 
     it("keeps terminal journal retries inside the recovery Workflow", async () => {
@@ -11968,7 +12007,7 @@ describe("agent message protocol", () => {
       const memory = createMemoryAgentInvocationStore()
       let storeAvailable = false
       let terminalAttempts = 0
-      const sleep = vi.fn(async () => { storeAvailable = true })
+      const sleep = vi.fn(async () => { storeAvailable = sleep.mock.calls.length > 1 })
       const invocations = defineAgentInvocations({
         store: {
           ...memory,
@@ -12013,7 +12052,7 @@ describe("agent message protocol", () => {
         vi.setSystemTime(Date.now() + 61_000)
         await vi.advanceTimersByTimeAsync(1_000)
         await recovery
-        expect(sleep).toHaveBeenCalledTimes(1)
+        expect(sleep).toHaveBeenCalledTimes(2)
         await expect(invocations.getByRunId("source-run", "recovering-agent")).resolves.toMatchObject({ status: "completed" })
       }
       finally {

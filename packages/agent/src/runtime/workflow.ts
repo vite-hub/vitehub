@@ -76,8 +76,9 @@ export interface AgentWorkflowTurn<CALL_OPTIONS = unknown> {
 }
 
 function workflowRecoveryDelay(attempt: number): WorkflowDuration {
-  if (attempt < 60) return "1 second"
-  if (attempt < 120) return "1 minute"
+  if (attempt === 0) return "10 seconds"
+  if (attempt === 1) return "30 seconds"
+  if (attempt < 62) return "1 minute"
   return "30 minutes"
 }
 
@@ -100,8 +101,9 @@ async function reconcileAgentWorkflowInvocation<TRuntimeConfig extends AgentRunt
   )
   if (!journal) return
   const workflow = (await loadAgentWorkflowModule()).useWorkflow(recovery.workflowName)
-  for (let attempt = 0; attempt < 166; attempt++) {
-    const settled = await step.do("reconcile invocation", async () => {
+  for (let attempt = 0; attempt < 107; attempt++) {
+    await step.sleep("wait for the turn", workflowRecoveryDelay(attempt))
+    const settled = await step.do("check the turn", async () => {
       try {
         const [error, run] = await workflow.get(recovery.runId)
         if (error) throw error
@@ -115,7 +117,6 @@ async function reconcileAgentWorkflowInvocation<TRuntimeConfig extends AgentRunt
       }
     })
     if (settled) return
-    if (attempt < 165) await step.sleep("reconcile invocation", workflowRecoveryDelay(attempt))
   }
 }
 
