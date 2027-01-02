@@ -10,7 +10,7 @@ import { readJson, readText } from "./support/temp.ts"
 import type { SetupUpdatePlan } from "../src/setup/index.ts"
 
 const sha = "01898b8161a1b2c3d4e5f60718293a4b5c6d7e8f"
-const preview = (name: string) => `https://pkg.pr.new/vite-hub/vitehub/${name}@${sha}`
+const preview = (name: string) => `https://pkg.pr.new/vite-hub/vitehub/${name}@${sha.slice(0, 7)}`
 
 function registry(published: Record<string, string>) {
   const requests: string[] = []
@@ -102,14 +102,14 @@ minimumReleaseAgeExclude:
 `)
   })
 
-  it("moves every ViteHub package to one pkg.pr.new build with --preview", async () => {
+  it("moves every ViteHub package to one pkg.pr.new build with --preview, under the 7 character commit its packages use for each other", async () => {
     const root = await pnpmWorkspace()
     const { fetch, requests } = registry({ ...released, "@vite-hub/kit": "0.0.0" })
     const spawn = vi.fn(async () => ({ exitCode: 0 }))
     const result = await runSetup<SetupUpdatePlan>(["update", "--preview", sha, "--json"], root, {}, { fetch, spawn })
 
     expect(result.exitCode, result.stderr + result.stdout).toBe(0)
-    expect(result.json.target).toEqual({ preview: sha })
+    expect(result.json.target).toEqual({ preview: sha.slice(0, 7) })
     expect(requests.every(request => request.startsWith("HEAD https://pkg.pr.new/"))).toBe(true)
     expect((await readJson<{ dependencies: Record<string, string> }>(root, "site/package.json")).dependencies["@vite-hub/agent"]).toBe(preview("@vite-hub/agent"))
     expect((await readJson<{ devDependencies: Record<string, string> }>(root, "cli/package.json")).devDependencies["@vite-hub/cli"]).toBe(preview("@vite-hub/cli"))

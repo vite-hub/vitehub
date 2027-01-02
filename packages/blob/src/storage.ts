@@ -536,7 +536,9 @@ export function createBlobStorage(hostDriver: BlobDriverAdapter<any>, store: str
       if (pathError) return [pathError, undefined]
       return blobResult("sign", store, () => driver.sign!(normalizedPathname, { ...options, expiresIn }, { store }))
     },
-    async serve(request, pathname, options = {}) {
+    async serve(hostRequest, pathname, options = {}) {
+      // SAFETY: A host passes its own web Request. BlobServeRequest is narrower only to accept another declaration of that type.
+      const request = hostRequest as Request
       if (request.method !== "GET" && request.method !== "HEAD") {
         return blobErrorResponse(request, options, 405, `Blob serve() answers GET and HEAD, not ${request.method}.`, "GET, HEAD")
       }

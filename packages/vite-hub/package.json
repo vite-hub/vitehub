@@ -1002,6 +1002,11 @@
       "import": "./dist/runtime/body.js",
       "default": "./dist/runtime/body.js"
     },
+    "./runtime/capabilities": {
+      "types": "./dist/runtime/capabilities.d.ts",
+      "import": "./dist/runtime/capabilities.js",
+      "default": "./dist/runtime/capabilities.js"
+    },
     "./runtime/durability": {
       "types": "./dist/runtime/durability.d.ts",
       "import": "./dist/runtime/durability.js",
