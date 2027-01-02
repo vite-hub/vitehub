@@ -47,18 +47,20 @@ INSERT INTO `console_api_key_projects` (`key_id`, `project_id`)
 SELECT DISTINCT `console_api_keys`.`id`, `console_projects`.`id`
 FROM `console_api_keys`
 JOIN json_each(`console_api_keys`.`project_ids`) AS `listed`
-JOIN `console_projects` ON `console_projects`.`id` = `listed`.`value`;--> statement-breakpoint
+JOIN `console_projects` ON `console_projects`.`id` = `listed`.`value` AND `console_projects`.`team_id` = `console_api_keys`.`team_id`;--> statement-breakpoint
 INSERT INTO `console_member_projects` (`member_id`, `project_id`, `sections`)
 SELECT DISTINCT `console_member_apps`.`member_id`, `console_projects`.`id`, `limits`.`value`
 FROM `console_member_apps`
+JOIN `member` ON `member`.`id` = `console_member_apps`.`member_id`
 JOIN json_each(`console_member_apps`.`project_ids`) AS `listed`
-JOIN `console_projects` ON `console_projects`.`id` = `listed`.`value`
+JOIN `console_projects` ON `console_projects`.`id` = `listed`.`value` AND `console_projects`.`team_id` = `member`.`organization_id`
 LEFT JOIN json_each(`console_member_apps`.`project_sections`) AS `limits` ON `limits`.`key` = `console_projects`.`id`;--> statement-breakpoint
 INSERT INTO `console_invitation_projects` (`invitation_id`, `project_id`, `sections`)
 SELECT DISTINCT `console_invitation_apps`.`invitation_id`, `console_projects`.`id`, `limits`.`value`
 FROM `console_invitation_apps`
+JOIN `invitation` ON `invitation`.`id` = `console_invitation_apps`.`invitation_id`
 JOIN json_each(`console_invitation_apps`.`project_ids`) AS `listed`
-JOIN `console_projects` ON `console_projects`.`id` = `listed`.`value`
+JOIN `console_projects` ON `console_projects`.`id` = `listed`.`value` AND `console_projects`.`team_id` = `invitation`.`organization_id`
 LEFT JOIN json_each(`console_invitation_apps`.`project_sections`) AS `limits` ON `limits`.`key` = `console_projects`.`id`;--> statement-breakpoint
 UPDATE `console_member_apps` SET `write_every_app` = NULL WHERE json_array_length(`project_ids`) > 0;--> statement-breakpoint
 UPDATE `console_invitation_apps` SET `write_every_app` = NULL WHERE json_array_length(`project_ids`) > 0;--> statement-breakpoint

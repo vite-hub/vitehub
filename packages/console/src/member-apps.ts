@@ -68,7 +68,7 @@ export function memberPolicyFor(roles: readonly string[], row: MemberAppRow | nu
   if (!isPlainMember(roles) || row?.writeEveryApp) return { access: "write", projectIds: null, projectSections: null, readOnly: false }
   if (!row?.apps) return { access: "read", projectIds: null, projectSections: null, readOnly: true }
   const limited = Object.entries(row.apps).flatMap(([id, sections]) => sections ? [[id, sections] as const] : [])
-  return { access: "apps", projectIds: Object.keys(row.apps), projectSections: limited.length ? Object.fromEntries(limited) : null, readOnly: false }
+  return { access: "apps", projectIds: Object.keys(row.apps).sort(), projectSections: limited.length ? Object.fromEntries(limited) : null, readOnly: false }
 }
 
 /** The section limits of the apps in `projectIds`, each list without repeats. `null` when no app in the list has limits. */

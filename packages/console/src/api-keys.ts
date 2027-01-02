@@ -47,7 +47,7 @@ export const consoleApiKeyProjects = sqliteTable("console_api_key_projects", {
 ])
 
 const linkedProjectIds = sql`(select json_group_array(${consoleApiKeyProjects.projectId}) from ${consoleApiKeyProjects} where ${eq(consoleApiKeyProjects.keyId, consoleApiKeys.id)})`
-  .mapWith(value => z.array(z.string()).parse(JSON.parse(String(value))))
+  .mapWith(value => z.array(z.string()).parse(JSON.parse(String(value))).sort())
 
 /**
  * The device codes of RFC 8628, the table of Better Auth's `deviceAuthorization()`. Two columns are the Console's own:
@@ -154,7 +154,7 @@ export async function createConsoleApiKey(db: BatchConsoleDatabase, input: Creat
       .where(and(eq(consoleProjects.teamId, input.teamId), inArray(consoleProjects.id, sql`(select value from json_each(${asked}))`)))).returning({ projectId: consoleApiKeyProjects.projectId }),
   ])
   const { allProjects: _all, keyHash: _hash, teamId: _team, userId: _user, ...shown } = values
-  return { apiKey: { ...shown, projectIds: allProjects ? null : links.map(link => link.projectId), team: { id: String(team.id), name: String(team.name) } }, key }
+  return { apiKey: { ...shown, projectIds: allProjects ? null : links.map(link => link.projectId).sort(), team: { id: String(team.id), name: String(team.name) } }, key }
 }
 
 /** The keys of a person, in every team, the newest first. Expired keys stay in the list until the person revokes them. */

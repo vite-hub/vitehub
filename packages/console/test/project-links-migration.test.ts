@@ -1,7 +1,7 @@
 import { readFile } from "node:fs/promises"
 import { resolve } from "node:path"
 
-import { eq } from "drizzle-orm"
+import { and, eq } from "drizzle-orm"
 import { migrate } from "drizzle-orm/libsql/migrator"
 import { authSqliteSchema } from "vite-hub/auth/schema"
 import { describe, expect, it } from "vitest"
@@ -18,6 +18,7 @@ const { member } = authSqliteSchema
 const memberCases = [
   { name: "no row", row: null, access: "read", reach: ["p1", "p2", "p3"], sections: null },
   { name: "an empty list", row: { ids: [] }, access: "apps", reach: [], sections: null },
+  { name: "a moved app and a retained app", row: { ids: ["moved", "p1"] }, access: "apps", reach: ["p1"], sections: null },
   { name: "one app", row: { ids: ["p1"] }, access: "apps", reach: ["p1"], sections: null },
   { name: "several apps and a repeat", row: { ids: ["p2", "p1", "p2"] }, access: "apps", reach: ["p1", "p2"], sections: null },
   { name: "a missing app", row: { ids: ["gone", "p1"] }, access: "apps", reach: ["p1"], sections: null },
@@ -30,6 +31,7 @@ const memberCases = [
 ] as const
 
 const keyCases = [
+  { name: "a moved app and a retained app", ids: ["moved", "p1"], all: 0, reach: ["p1"] },
   { name: "no list", ids: null, all: 1, reach: null },
   { name: "an empty list", ids: [], all: 0, reach: [] },
   { name: "several apps and a repeat", ids: ["p2", "p1", "p2"], all: 0, reach: ["p1", "p2"] },
@@ -42,13 +44,14 @@ async function upgraded() {
   const now = Date.now()
   await seedConsole(client, {
     users: [["owner", "Ada"], ...memberCases.map((_, index) => [`u${index}`, `User ${index}`, `u${index}@example.com`] as const)],
-    teams: ["t1"],
+    teams: ["t1", "t2"],
     members: [["m-owner", "t1", "owner", "owner"], ...memberCases.map((_, index) => [`m${index}`, "t1", `u${index}`, "member"] as const)],
     now,
   })
   for (const id of ["p1", "p2", "p3"]) {
     await client.execute({ sql: "insert into console_projects (id, team_id, url, key_sealed, public_key, created_by, created_at) values (?, 't1', ?, 'sealed', 'public', 'owner', ?)", args: [id, `https://${id}.example.com`, now] })
   }
+  await client.execute({ sql: "insert into console_projects (id, team_id, url, key_sealed, public_key, created_by, created_at) values ('moved', 't2', 'https://moved.example.com', 'sealed', 'public', 'owner', ?)", args: [now] })
   for (const [index, { row }] of memberCases.entries()) {
     await client.execute({ sql: "insert into invitation (id, organization_id, email, role, status, expires_at, created_at, inviter_id) values (?, 't1', ?, 'member', 'pending', ?, ?, 'owner')", args: [`i${index}`, `i${index}@example.com`, now + 60_000, now] })
     if (!row) continue
@@ -59,7 +62,7 @@ async function upgraded() {
   for (const [index, { ids }] of keyCases.entries()) {
     await client.execute({ sql: "insert into console_api_keys (id, team_id, user_id, name, start, key_hash, project_ids, created_at, expires_at) values (?, 't1', 'owner', 'CI', ?, ?, ?, ?, ?)", args: [`k${index}`, consoleApiKeyPrefix, `hash${index}`, ids && JSON.stringify(ids), now, now + 60_000] })
   }
-  const reachWithJsonLists = Object.fromEntries((await rows(`select m.id, (select json_group_array(p.id) from (select id from console_projects order by id) p
+  const reachWithJsonLists = Object.fromEntries((await rows(`select m.id, (select json_group_array(p.id) from (select id from console_projects where team_id = 't1' order by id) p
     where not exists (select 1 from console_member_apps a where a.member_id = m.id and (coalesce(a.write_every_app, 0) = 0 or json_array_length(a.project_ids) > 0))
       or exists (select 1 from console_member_apps a, json_each(a.project_ids) l where a.member_id = m.id and l.value = p.id)) as reach
     from member m where m.role = 'member'`)).map(row => [String(row.id), JSON.parse(String(row.reach))]))
@@ -74,7 +77,7 @@ describe("migration from JSON lists to link tables", () => {
       const policy = await memberAppPolicy(db, "t1", `u${index}`)
       expect(policy, name).toMatchObject({ access, projectSections: sections, projectIds: access === "apps" ? reach : null })
       expect(reachWithJsonLists[`m${index}`], name).toEqual(reach)
-      const reached = await db.select({ id: consoleProjects.id }).from(consoleProjects).innerJoin(member, eq(member.id, `m${index}`)).where(memberReaches(consoleProjects.id)).orderBy(consoleProjects.id)
+      const reached = await db.select({ id: consoleProjects.id }).from(consoleProjects).innerJoin(member, eq(member.id, `m${index}`)).where(and(eq(consoleProjects.teamId, "t1"), memberReaches(consoleProjects.id))).orderBy(consoleProjects.id)
       expect(reached.map(project => project.id), name).toEqual(reach)
     }
     await expect(memberAppPolicy(db, "t1", "owner")).resolves.toMatchObject({ access: "write", projectIds: null })

@@ -143,6 +143,18 @@ describe("Console API keys", () => {
     expect(await verifyConsoleApiKey(db, left.key)).toBeUndefined()
   })
 
+  it("returns linked project ids in id order even when projects were created in reverse order", async () => {
+    const { client, makeKey } = await setup()
+    for (const id of ["z", "a"]) {
+      await client.execute({
+        sql: "insert into console_projects (id, team_id, url, key_sealed, public_key, created_by, created_at) values (?, 't-ada', ?, 'sealed', 'public', 'u-ada', 1)",
+        args: [id, `https://${id}.example.com`],
+      })
+    }
+    const { apiKey } = await makeKey({ projectIds: ["z", "a"] })
+    expect(apiKey.projectIds).toEqual(["a", "z"])
+  })
+
   it("acts only in the key's team and on the key's projects", async () => {
     const { link, makeKey } = await setup()
     const docs = await link("t-ada", "https://docs.example.com")
