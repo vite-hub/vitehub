@@ -22,11 +22,11 @@ function notify(): void {
 }
 
 function watch(): void {
-  if (motionSettings.listeners.has(update) || typeof matchMedia !== "function") return;
-  if (!motionSettings.query) {
+  if (!motionSettings.query && typeof matchMedia === "function") {
     motionSettings.query = matchMedia("(prefers-reduced-motion: reduce)");
     motionSettings.query.addEventListener?.("change", notify);
   }
+  if (motionSettings.listeners.has(update)) return;
   motionSettings.listeners.add(update);
   current = read();
 }
@@ -57,5 +57,4 @@ export function forceReducedMotion(reduced: boolean | undefined): void {
   forced = reduced;
   motionSettings.reduced = reduced;
   notify();
-  update();
 }

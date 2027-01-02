@@ -11,6 +11,7 @@ afterEach(async () => {
   const { forceReducedMotion, setMotionSlowFactor } = await copyOfMotion();
   forceReducedMotion(undefined);
   setMotionSlowFactor(1);
+  Reflect.deleteProperty(globalThis, Symbol.for("vite-hub.motion.settings"));
   vi.unstubAllGlobals();
 });
 
@@ -49,4 +50,15 @@ it("shares the motion settings of the page between copies, and a copy's own sett
   expect(installed.prefersReducedMotion()).toBe(false);
   expect(installed.getMotionSlowFactor()).toBe(2);
   installed.forceReducedMotion(undefined);
+});
+
+it("notifies other copies of forced changes without matchMedia", async () => {
+  vi.stubGlobal("matchMedia", undefined);
+  const app = await copyOfMotion();
+  const installed = await copyOfMotion();
+  const changed = vi.fn();
+  const stop = installed.onReducedMotionChange(changed);
+  app.forceReducedMotion(true);
+  expect(changed).toHaveBeenCalledWith(true);
+  stop();
 });
