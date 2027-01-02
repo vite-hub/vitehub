@@ -32,7 +32,7 @@ describe("local SQLite WAL defaults", () => {
 
     await client.execute("CREATE TABLE notes (id INTEGER PRIMARY KEY AUTOINCREMENT, body TEXT NOT NULL)")
     expect((await client.execute("PRAGMA journal_mode")).rows[0]?.journal_mode).toBe("wal")
-    expect(Number((await client.execute("PRAGMA synchronous")).rows[0]?.synchronous)).toBe(1)
+    expect(Number((await client.execute("PRAGMA synchronous")).rows[0]?.synchronous)).toBe(2)
     expect(Number((await client.execute("PRAGMA temp_store")).rows[0]?.temp_store)).toBe(2)
     expect(Number((await client.execute("PRAGMA cache_size")).rows[0]?.cache_size)).toBe(-16000)
 
@@ -59,12 +59,12 @@ describe("local SQLite WAL defaults", () => {
     const { file } = await tempDb()
     const client = createLocalSqliteClient({ url: `file:${file}` })
     closers.push(() => client.close())
-    const query = "SELECT cache_size FROM pragma_cache_size"
+    const query = "SELECT cache_size, synchronous FROM pragma_cache_size, pragma_synchronous"
     async function checkPool() {
       const tx = await client.transaction("write")
       try {
-        expect((await tx.execute(query)).rows[0]?.cache_size).toBe(-16000)
-        expect((await client.execute(query)).rows[0]?.cache_size).toBe(-16000)
+        expect((await tx.execute(query)).rows[0]).toMatchObject({ cache_size: -16000, synchronous: 2 })
+        expect((await client.execute(query)).rows[0]).toMatchObject({ cache_size: -16000, synchronous: 2 })
       }
       finally {
         tx.close()

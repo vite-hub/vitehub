@@ -19,7 +19,6 @@ function libsqlProtocol(url: string) {
 
 const localSqliteBusyTimeoutMs = 5_000
 const localSqliteWalPragmas = [
-  "PRAGMA synchronous = NORMAL",
   "PRAGMA journal_size_limit = 67108864",
   "PRAGMA temp_store = MEMORY",
   "PRAGMA cache_size = -16000",
