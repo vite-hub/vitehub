@@ -258,6 +258,15 @@ describe.each(ports)("@vitehub registry for %s", (port) => {
     expect(missing).toEqual([]);
   });
 
+  it("ships the highlighter with code-block instead of @vite-hub/ui", () => {
+    const block = ported.find((entry) => entry.name === "code-block");
+    const engine = block?.files?.filter((file) => file.path.endsWith("/highlight-core.ts")) ?? [];
+    expect(engine.map((file) => file.content)).toEqual([read("src/internal/highlight-core.ts")]);
+    expect(block?.dependencies).toEqual([`@shikijs/core@${pins["@shikijs/core"]}`, `shiki@${pins.shiki}`]);
+    const importers = block?.files?.filter((file) => importsOf(file.content ?? "").includes(port === "react" ? "./highlight-core" : "./highlight-core.ts")).map((file) => file.path.split("/").at(-1));
+    expect(importers).toEqual(port === "react" ? ["highlighted-code.tsx"] : ["CodeBlockLine.svelte", "highlighted-code.svelte.ts"]);
+  });
+
   it("ships the comment layer and example", () => {
     expect(ported.find(entry => entry.name === "comments")?.files?.map(file => file.path)).toContain(`components/vitehub/comments/${port === "react" ? "layer.tsx" : "CommentLayer.svelte"}`);
     expect(built("example-comments").registryDependencies).toContain(port === "react" ? "@vitehub/comments" : "./comments.json");

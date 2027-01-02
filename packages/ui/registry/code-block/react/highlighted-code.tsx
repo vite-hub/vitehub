@@ -1,7 +1,7 @@
 "use client";
 
-import { createCodeHighlight, plainCodeLines } from "@vite-hub/ui/highlight/core";
-import type { HighlightedLine } from "@vite-hub/ui/highlight/core";
+import { createCodeHighlight, plainCodeLines } from "../../../src/internal/highlight-core.ts";
+import type { HighlightedLine } from "../../../src/internal/highlight-core.ts";
 import { useEffect, useMemo, useState } from "react";
 import type { CSSProperties, ReactNode } from "react";
 

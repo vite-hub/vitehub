@@ -84,6 +84,10 @@ const companionFiles: Record<string, string[]> = {
   "tags-input": ["../kit/src/primitives/tags-input.ts"],
 };
 
+const portCompanionFiles: Record<string, string[]> = {
+  "code-block": ["src/internal/highlight-core.ts"],
+};
+
 const installedImports: Record<string, string> = {
   "src/internal/announce.ts": "../core/announce.ts",
   "src/motion/layer.ts": "@vite-hub/ui/motion",
@@ -148,7 +152,7 @@ export function dependenciesOf(item: string, contents: string[], versions: Recor
     }
     else if (name === selfName) packages.add(selfRange);
     else {
-      const range = name === "comark-ui" ? versions["comark-ui"] : name.startsWith("@comark/") ? versions.comark : undefined;
+      const range = name === "comark-ui" ? versions["comark-ui"] : name.startsWith("@comark/") ? versions.comark : name === "shiki" || name.startsWith("@shikijs/") ? versions[name] : undefined;
       packages.add(range ? `${name}@${range}` : name);
       if (name === "comark-ui") for (const peer of comarkUIPeers) packages.add(`${peer}@${versions[peer]}`);
     }
@@ -208,7 +212,7 @@ export function registryItems({ list, read }: RegistrySource, framework: Framewo
     const directory = `registry/${item.name}/`;
     const ported = port ? list(`${directory}${port}/`).sort().map((name) => `${directory}${port}/${name}`) : [];
     if (port && !ported.length && !sharedTypes.has(item.type)) continue;
-    const companions = companionFiles[item.name] ?? [];
+    const companions = [...(companionFiles[item.name] ?? []), ...(port ? portCompanionFiles[item.name] ?? [] : [])];
     const rootFiles = item.files ? [] : [...list(directory).sort().map((name) => `${directory}${name}`), ...companions];
     const forVue = (source: string) => source.endsWith(".vue") || importsOf(read(source)).some((specifier) => vueOnly.test(specifier));
     const vueCompanions = companions.filter(forVue);
