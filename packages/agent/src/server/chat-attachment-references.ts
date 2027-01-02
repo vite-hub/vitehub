@@ -16,6 +16,7 @@
 import type { Adapter, Attachment } from "chat"
 
 import { agentDiagnostics } from "../agent-diagnostics.ts"
+import { retainedUserMessages } from "../internal/input-attachments.ts"
 import { isRuntimeRecord } from "../internal/runtime-type.ts"
 import { type AttachmentData, type AttachmentPart, isAttachmentData, isAttachmentPart, type Message } from "../messages.ts"
 import type { AgentRunInput } from "../types.ts"
@@ -51,10 +52,10 @@ export function chatAttachmentFetchData(attachment: Attachment): AttachmentPart[
   return fetchData
 }
 
-function mapAttachments<CALL_OPTIONS>(input: AgentRunInput<CALL_OPTIONS>, map: (part: AttachmentPart) => AttachmentPart): AgentRunInput<CALL_OPTIONS> {
+function mapAttachments<CALL_OPTIONS>(input: AgentRunInput<CALL_OPTIONS>, map: (part: AttachmentPart, message: Message) => AttachmentPart): AgentRunInput<CALL_OPTIONS> {
   const mapMessage = (message: Message): Message => ({
     ...message,
-    parts: message.parts.map(part => isAttachmentPart(part) ? map(part) : part),
+    parts: message.parts.map(part => isAttachmentPart(part) ? map(part, message) : part),
   })
   return {
     ...input,
@@ -64,12 +65,20 @@ function mapAttachments<CALL_OPTIONS>(input: AgentRunInput<CALL_OPTIONS>, map: (
   }
 }
 
-export function referenceChatAttachments(input: AgentRunInput, adapter: RehydratingAdapter): AgentRunInput {
-  if (typeof adapter.rehydrateAttachment !== "function") return input
-  return mapAttachments(input, (part) => {
+export function referenceChatAttachments(input: AgentRunInput, adapter: RehydratingAdapter, messageId?: string): AgentRunInput {
+  const messages = input.messages ?? []
+  const current = messageId ? messages.find(message => message.id === messageId) : messages.findLast(message => message.role === "user")
+  const pending = new Set([...retainedUserMessages(messages, messageId), current])
+  return mapAttachments(input, (part, message) => {
+    const marked = pending.has(message) ? { ...part, pendingChatAttachment: true } : part
     const reference = part.fetchData && references.get(part.fetchData)
-    if (!reference) return part
-    const { data: _data, fetchData: _fetchData, fetchMetadata: _fetchMetadata, url: _url, ...rest } = part
+    if (!reference || !adapter.rehydrateAttachment) return marked
+    try {
+      if (typeof adapter.rehydrateAttachment(structuredClone(reference)).fetchData !== "function") return marked
+    } catch {
+      return marked
+    }
+    const { data: _data, fetchData: _fetchData, fetchMetadata: _fetchMetadata, url: _url, ...rest } = marked
     return { ...rest, [referenceKey]: reference }
   })
 }

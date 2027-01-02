@@ -56,6 +56,7 @@ import { resolveProviderRuntimePackages } from "../src/internal/provider-runtime
 import { createAgentInvocationContextStore } from "../src/invocation-context.ts"
 import { portableAgentWorkflowRunId } from "../src/invocation/workflow-binding.ts"
 import { resolveInputAgentInvoker } from "../src/invoker.ts"
+import { resolveModelAttachments } from "../src/internal/ai-sdk-attachments.ts"
 import { getMessageText, isAttachmentPart, resolveAttachmentData } from "../src/messages.ts"
 import { runAgentWorkflowDefinition } from "../src/runtime/workflow.ts"
 import type { AgentWorkflowTurn } from "../src/runtime/workflow.ts"
@@ -14389,7 +14390,15 @@ describe("server helpers", () => {
       text: null,
     })
 
-    async function photoTurns(options: { beforeReply?: () => Promise<void>; errorFallbackText?: string; fileId?: (id: string) => string; rehydrate?: boolean; replyTo?: Message } = {}) {
+    async function photoTurns(options: {
+      beforeReply?: () => Promise<void>
+      errorFallbackText?: string
+      fileId?: (id: string) => string
+      history?: boolean
+      model?: boolean
+      rehydrate?: boolean
+      replyTo?: Message
+    } = {}) {
       const state = Object.assign(await createChannelState(), { workflowCustody: true })
       const enqueue = vi.spyOn(state, "enqueue")
       const replaceHead = vi.spyOn(state, "queueReplaceHead")
@@ -14399,7 +14408,9 @@ describe("server helpers", () => {
       const download = vi.fn(async (fileId: string) => photo(Number(fileId.split("-")[1])))
       if (options.rehydrate !== false) {
         Object.assign(adapter, {
-          rehydrateAttachment: (attachment: Attachment) => ({ ...attachment, fetchData: () => download(attachment.fetchMetadata!.fileId!) }),
+          rehydrateAttachment: (attachment: Attachment) => attachment.fetchMetadata?.fileId
+            ? { ...attachment, fetchData: () => download(attachment.fetchMetadata!.fileId!) }
+            : attachment,
         })
       }
       adapter.handleWebhook.mockImplementation(async (request: Request, webhookOptions?: WebhookOptions) => {
@@ -14432,6 +14443,7 @@ describe("server helpers", () => {
       const agent = telegramAgent(
         adapter,
         async ({ messages }) => {
+          if (options.model) messages = await resolveModelAttachments(messages, undefined, messages.at(-1)?.id)
           const turn: Record<string, Buffer> = {}
           for (const message of messages) {
             for (const part of message.parts) {
@@ -14444,7 +14456,7 @@ describe("server helpers", () => {
           await options.beforeReply?.()
           return "internal output"
         },
-        { concurrency: "steer", delivery: "manual", errorFallbackText: options.errorFallbackText, state },
+        { concurrency: "steer", delivery: "manual", errorFallbackText: options.errorFallbackText, state, triggerHistory: options.history ? { maxMessages: 10, source: "thread", maxImages: 0 } : "none" },
       )
       const handler = createChannelWebhookRouteHandler(agent as never)
       const env = caloriesEnv(createBatch)
@@ -14469,7 +14481,7 @@ describe("server helpers", () => {
     }
 
     it("stores a reference to each photo of an album and reads the photos in the Workflow", async () => {
-      const turns = await photoTurns()
+      const turns = await photoTurns({ history: true })
       for (const id of [91_301, 91_302, 91_303, 91_304, 91_305]) expect((await turns.receive(id)).status).toBe(200)
       expect(turns.download).not.toHaveBeenCalled()
       expect(turns.payloads).toHaveLength(1)
@@ -14486,6 +14498,18 @@ describe("server helpers", () => {
       expect(turns.largestWrite()).toBeLessThan(photoBytes)
       expect(Math.max(...turns.payloads.map(payload => JSON.stringify(payload).length))).toBeLessThan(photoBytes)
     }, 15_000)
+
+    it("requires the earlier photos of a coalesced album for the model", async () => {
+      const turns = await photoTurns({ history: true, model: true })
+      for (const id of [91_351, 91_352, 91_353]) await turns.receive(id)
+      await turns.run(turns.payloads[0], "first")
+      turns.download.mockImplementation(async (id) => {
+        if (id === "photo-91352") throw new Error("photo unavailable")
+        return photo(91_353)
+      })
+      await expect(turns.run(turns.payloads[1], "rest")).rejects.toThrow("Chat attachment fetchData() failed.")
+      expect(turns.download.mock.calls.some(([id]) => id === "photo-91352")).toBe(true)
+    })
 
     it("downloads the photo again when the Workflow retries an interrupted turn", async () => {
       const interrupted = deferred<void>()
@@ -14539,6 +14563,7 @@ describe("server helpers", () => {
     })
 
     it.each([
+      { name: "the adapter cannot restore this file ID", options: { fileId: () => "" } },
       { name: "the adapter cannot download it again", options: { rehydrate: false } },
       { name: "its provider metadata holds a URL", options: { fileId: () => "https://signed.example/photo.jpg?token=secret" } },
     ])("stores the photo data when $name", async ({ options }) => {

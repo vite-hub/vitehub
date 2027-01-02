@@ -18,6 +18,7 @@
  *
  * This module does not post chat messages. The caller gives the post as a function. It does not start Invocations.
  */
+import { hasPendingChatAttachment } from "../internal/input-attachments.ts"
 import { isRuntimeRecord } from "../internal/runtime-type.ts"
 import { resolveInputAgentInvoker } from "../invoker.ts"
 import { requireAtomicAgentStateQueue } from "../internal/state-queue.ts"
@@ -64,7 +65,7 @@ export function mergeDurableSteerInput(previous: AgentRunInput | undefined, curr
   const refreshedPrevious = previous.messages.map((message) => {
     const consumed = consumedById.get(message.id) ?? 0
     consumedById.set(message.id, consumed + 1)
-    return currentById.get(message.id)?.[consumed] ?? message
+    return hasPendingChatAttachment(message) ? message : currentById.get(message.id)?.[consumed] ?? message
   })
   const appended = current.messages.filter((message) => {
     const remaining = consumedById.get(message.id) ?? 0

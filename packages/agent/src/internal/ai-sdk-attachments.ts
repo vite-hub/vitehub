@@ -1,6 +1,6 @@
 import { isArrayBufferValue, isAttachmentBlob, isAttachmentData, isAttachmentPart, isUint8ArrayValue, resolveAttachmentData } from "../messages.ts"
 import { agentDiagnostics } from "../runtime-diagnostics.ts"
-import { attachmentBatches } from "./input-attachments.ts"
+import { attachmentBatches, hasPendingChatAttachment } from "./input-attachments.ts"
 import { isRuntimeRecord } from "./runtime-type.ts"
 
 import type { AttachmentData, AttachmentPart, Message, MessagePart } from "../messages.ts"
@@ -103,7 +103,7 @@ export async function resolveModelAttachments(messages: Message[], options: Agen
   const historyParts: AttachmentPart[] = []
   for (const [messageIndex, message] of messages.entries()) {
     if (message.role !== "user") continue
-    const target = isHistorical(message, messageIndex) ? historyParts : currentParts
+    const target = isHistorical(message, messageIndex) && !hasPendingChatAttachment(message) ? historyParts : currentParts
     for (const part of message.parts) if (isAttachmentPart(part)) target.push(part)
   }
   const resolvedParts = new Map<AttachmentPart, AttachmentPart | undefined>()
