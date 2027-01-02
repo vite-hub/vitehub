@@ -22,9 +22,11 @@ it("ignores inherited authorization params", async () => {
 })
 
 it.each([
-  { scopes: [], sent: null },
-  { scopes: ["notes:read", "notes:write"], sent: "notes:read notes:write" },
-])("asks for the scopes $scopes", async ({ scopes, sent }) => {
+  { scopes: [], sent: null, provider: {} },
+  { scopes: [], sent: null, provider: { authorizationParams: { scope: "admin" } } },
+  { scopes: [], sent: null, provider: { authorizationEndpoint: "https://auth.example.com/authorize?scope=admin" } },
+  { scopes: ["notes:read", "notes:write"], sent: "notes:read notes:write", provider: {} },
+])("asks for the scopes $scopes with provider options $provider", async ({ scopes, sent, provider }) => {
   const definition = defineConnection({
     provider: {
       account: () => undefined,
@@ -33,6 +35,7 @@ it.each([
       clientId: "client-id",
       id: "example",
       tokenEndpoint: "https://auth.example.com/token",
+      ...provider,
     },
     scopes,
   })
