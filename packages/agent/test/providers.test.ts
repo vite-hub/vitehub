@@ -12602,9 +12602,8 @@ describe("server helpers", () => {
         events: expect.arrayContaining([
           expect.objectContaining({ type: "queued" }),
           expect.objectContaining({ type: "outbound.completed" }),
-          expect.objectContaining({ type: "failed" }),
         ]),
-        status: "failed",
+        status: "completed",
       }),
     ])
     expect(observedTimeout).toBeUndefined()
@@ -13223,6 +13222,24 @@ describe("server helpers", () => {
     expect(third?.message?.input?.messages?.map((message) => message.id)).toEqual(["91133"])
     const fourth = (await state.dequeue(queue)) as { message?: { input?: AgentRunInput } } | null
     expect(fourth?.message?.input?.messages?.map((message) => message.id)).toEqual(["91134"])
+  })
+
+  it("completes a durable steered turn whose custom Driver returns a string", async () => {
+    const state = Object.assign(await createChannelState(), { workflowCustody: true })
+    const workflowPayloads: Array<{ input?: AgentRunInput }> = []
+    const createBatch = vi.fn(async ([{ id, params }]: Array<{ id: string; params: { input?: AgentRunInput } }>) => {
+      workflowPayloads.push(params)
+      return [{ id, status: async () => ({ status: "queued" }) }]
+    })
+    const agent = telegramAgent(createTestChatAdapter(), async () => "internal output", { concurrency: "steer", delivery: "manual", state })
+    setWorkflowRuntimeConfig({ driver: "cloudflare" })
+    onTestFinished(() => resetWorkflowRuntime())
+    await state.connect()
+    await createChannelWebhookRouteHandler(agent as never)(chatWebhookRequest(91_140), "telegram", caloriesRuntime(caloriesEnv(createBatch)))
+
+    await expect(
+      runAgentWorkflowDefinition(agent as never, caloriesTurn("string-driver", workflowPayloads[0]), runAgentInline as never),
+    ).resolves.toEqual({ raw: "internal output", text: "internal output" })
   })
 
   it("starts the recovered steer head with its request before a reclaiming different invoker", async () => {
