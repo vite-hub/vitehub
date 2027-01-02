@@ -2,16 +2,18 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSyn
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
-import { VITEHUB_SERVER_DIRS } from "@vite-hub/internal/build/vite"
+import { VITEHUB_APP_BASE_URL, VITEHUB_SERVER_DIRS } from "@vite-hub/internal/build/vite"
 import { mcpInspector } from "is-mcp-ok/vite"
 import { nitro } from "nitro/vite"
 import ts from "typescript"
 import { resolveConfig } from "vite"
-import { afterEach, describe, expect, it } from "vitest"
+import { afterEach, describe, expect, it, vi } from "vitest"
 
+import { createMcpHandler } from "../src/runtime.ts"
 import { discoverMcpTools, hubMcp } from "../src/vite.ts"
 
 import type { ViteHubInspectionContributor } from "@vite-hub/internal/inspect"
+import type { H3Event } from "nitro/h3"
 
 const roots: string[] = []
 
@@ -27,6 +29,7 @@ function app(files: Record<string, string>): string {
 }
 
 afterEach(() => {
+  vi.unstubAllEnvs()
   for (const root of roots.splice(0)) rmSync(root, { force: true, recursive: true })
 })
 
@@ -195,6 +198,22 @@ describe("hubMcp", () => {
       { handler: join(root, ".vitehub/nitro/mcp/handler.ts"), meta: { vitehubOwnAccess: true }, route: "/mcp" },
     ])
     expect(readFileSync(join(root, ".vitehub/nitro/mcp/handler.ts"), "utf8")).toContain('route: "/portal/mcp"')
+  })
+
+  it.each([
+    { appBase: "/", base: "/_nuxt/", endpoint: "/mcp" },
+    { appBase: "/portal/", base: "/portal/_nuxt/", endpoint: "/portal/mcp" },
+  ])("names $endpoint in the OAuth challenge when Nuxt gives Vite the asset base $base", async ({ appBase, base, endpoint }) => {
+    vi.stubEnv("NITRO_APP_BASE_URL", "/env/")
+    const root = app({})
+    const { plugin } = configure(root, { auth: true }, { base, [VITEHUB_APP_BASE_URL]: appBase })
+    const route = /route: "([^"]+)"/.exec(readFileSync(join(root, ".vitehub/nitro/mcp/handler.ts"), "utf8"))?.[1]
+    const handler = createMcpHandler({ name: "fixture-app", route: route!, tools: {}, verify: async () => [{ code: "AUTH_MCP_TOKEN_MISSING", message: "Missing token." }, undefined] })
+    const req = new Request(`https://app.example.com${endpoint}`, { method: "POST" })
+    const response = await handler({ req, url: new URL(req.url) } as unknown as H3Event)
+
+    expect(response.headers.get("www-authenticate")).toBe(`Bearer resource_metadata="https://app.example.com/.well-known/oauth-protected-resource${endpoint}"`)
+    expect((await devTools(plugin)).configs).toEqual([{ base: "/", endpoint }])
   })
 
   it("serves the tools with access: \"public\" at publicRoute without sign-in", async () => {

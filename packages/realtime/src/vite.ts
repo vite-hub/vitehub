@@ -4,7 +4,7 @@ import { basename, dirname, relative, resolve } from "node:path"
 
 import { createRuntimeRegistryContents, writeFileIfChanged } from "@vite-hub/internal/definition-catalog"
 import { durabilityModuleFile } from "@vite-hub/internal/durability"
-import { VITEHUB_SERVER_DIRS, contributeServerEnv, isProductionBuild, resolveViteHubProjectRoot, viteHubGeneratedCodeRoot, viteHubGeneratedOwner, findDatabasePlugin, type DatabaseVitePlugin } from "@vite-hub/internal/build/vite"
+import { VITEHUB_APP_BASE_URL, VITEHUB_SERVER_DIRS, contributeServerEnv, isProductionBuild, resolveViteHubProjectRoot, viteHubGeneratedCodeRoot, viteHubGeneratedOwner, findDatabasePlugin, type DatabaseVitePlugin } from "@vite-hub/internal/build/vite"
 import { addViteHubRouteBaseModule, viteHubNitroBase, viteHubPageToolsBase, viteHubPageToolsServedBase } from "@vite-hub/internal/build/page-tools"
 import { createNitroServerKit, ownAccessRouteMeta } from "@vite-hub/internal/nitro-kit"
 import { getHostingProvider, resolveHost } from "@vite-hub/internal/hosting"
@@ -391,7 +391,7 @@ export function hubRealtime(options: RealtimeVitePluginOptions = {}): RealtimeVi
       nitro.features = { ...nitro.features, websocket: true }
       const kit = createNitroServerKit(nitro)
       const { base, mount } = viteHubPageToolsBase(config)
-      routeBase = `${viteHubNitroBase(config)}${mount}`
+      routeBase = typeof Reflect.get(config, VITEHUB_APP_BASE_URL) === "string" ? base : `${viteHubNitroBase(config)}${mount}`
       const configureResolvedNitro: NitroModule["setup"] = async (nitro) => {
         routeBase = viteHubPageToolsServedBase(base, nitro.options.baseURL)
         if (build) await configureNitro(nitro)
