@@ -1647,6 +1647,13 @@ describe("vitehub database migrate with D1 over HTTP", () => {
     const empty = await createFakeD1(project.rootDir)
     vi.stubGlobal("fetch", empty.fetch)
     await expect(project.migrate(["--dry-run"])).resolves.toMatchObject({ exitCode: 0, stderr: "" })
+    vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+      if (String(init.body).includes("DROP COLUMN tags")) return Response.json({ success: false }, { status: 400 })
+      return empty.fetch(url, init)
+    })
+    await expect(project.migrate()).resolves.toMatchObject({ exitCode: 1 })
+    await expect(empty.rows("SELECT name FROM sqlite_master WHERE name = 'notes'")).resolves.toEqual([])
+    vi.stubGlobal("fetch", empty.fetch)
     await expect(project.migrate()).resolves.toMatchObject({ exitCode: 0, stderr: "" })
     await expect(empty.rows("SELECT name FROM d1_migrations ORDER BY id")).resolves.toEqual(Object.keys(files).map(name => [name]))
 

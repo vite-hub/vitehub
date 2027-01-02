@@ -187,3 +187,23 @@ it("keeps the data loss check for a database already attached to the client", as
   await expect(startLosses(project, false)).resolves.toEqual([expect.stringContaining("drops table")])
   await expect(project.client.execute("SELECT id FROM other.notes")).resolves.toMatchObject({ rows: [] })
 })
+
+it("checks local SQLite tables when the build also ships D1 files", async () => {
+  const project = await createProject(historiesWithUnprovenLoss["a table function"], "CREATE TABLE _cf_notes (id INTEGER);")
+  const local = startDatabase(project, false)
+  const database = { ...local, d1: startDatabase(project, true).d1 }
+  const load = async () => ({ allowDataLoss: false, databases: { default: database } })
+  const [status] = await readMigrationStatus({ databases: { default: { db: database.db } }, load })
+  expect(status!.migrations.at(-1)?.dataLoss).toHaveLength(1)
+})
+
+it("retries an empty D1 history after the request with the drop fails", async () => {
+  const project = await createProject(historiesWithUnprovenLoss["a table function"], "")
+  project.beforeQuery = (sql) => {
+    if (sql.includes(dropTags)) throw new Error("request failed")
+  }
+  await expect(migrateOnStart([startDatabase(project, true)], { log: () => {} })).rejects.toThrow()
+  await expect(project.client.execute("SELECT name FROM sqlite_master WHERE name = 'notes'")).resolves.toMatchObject({ rows: [] })
+  project.beforeQuery = () => {}
+  await expect(startLosses(project, true)).resolves.toEqual([])
+})

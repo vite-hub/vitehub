@@ -115,7 +115,7 @@ export function isD1HttpClient(value: unknown): value is D1HttpClient {
   return typeof value === "object" && value !== null && Reflect.get(value, "protocol") === "d1-http" && typeof Reflect.get(value, "query") === "function"
 }
 
-function isLibsqlClient(value: unknown): value is LibsqlMigrationClient {
+export function isLibsqlClient(value: unknown): value is LibsqlMigrationClient {
   return typeof value === "object" && value !== null
     && typeof Reflect.get(value, "execute") === "function"
     && typeof Reflect.get(value, "migrate") === "function"
@@ -350,10 +350,10 @@ async function planD1(client: D1HttpClient, database: StartMigrationDatabase, op
   const { files } = database.d1
   const ledger = await readD1LedgerOf(client.query, database.name, client.migrationsTable, files, database.migrations.map(migration => ({ hash: migration.hash, tag: migration.name, when: migration.when })))
   const pending = files.filter(file => !ledger.applied.has(file.name))
-  const checked = withoutNewTableDataLoss(pending, "sqlite")
+  let checked = withoutNewTableDataLoss(pending, "sqlite")
   if (options.allowDataLoss !== true) {
-    const refused = await withoutEmptyDatabaseDataLoss(checked, () => isEmptySqlite(client.query, [ledger.table], true))
-    const losses = refused.flatMap(file => allowsDataLoss(options.allowDataLoss, database.name, file.tag) ? [] : file.dataLoss.map(loss => `${file.tag}: ${loss.reason}: ${loss.statement}`))
+    checked = await withoutEmptyDatabaseDataLoss(checked, () => isEmptySqlite(client.query, [ledger.table], true))
+    const losses = checked.flatMap(file => allowsDataLoss(options.allowDataLoss, database.name, file.tag) ? [] : file.dataLoss.map(loss => `${file.tag}: ${loss.reason}: ${loss.statement}`))
     if (losses.length) throw databaseErrorDiagnostics.DATABASE_MIGRATION_DATA_LOSS({ database: database.name, statements: losses })
   }
   return { batches: batchD1Files(pending, checked), client, database: { ...database, d1: database.d1 }, ledger }

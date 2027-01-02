@@ -43,6 +43,7 @@ export interface MigrationPlan {
    * Drizzle's ledger. `vitehub database migrate` records them in the ledger that it uses, and does not run them.
    */
   adopted: AdoptedMigration[]
+  d1BatchThrough?: string
   pending: PendingMigration[]
   /** Names that another ledger lists and no migration folder matches. They do not block. Set for Postgres. */
   unmatched?: AdoptedMigration[]
@@ -438,7 +439,10 @@ export async function readMigrationPlan(
         .filter(file => !ledger.applied.has(file.name))
         .map(file => readPendingMigration(database.migrationsDir, file.tag, entries, database.dialect))
       const adopted = ledger.adopted.map(migration => ({ from: migration.from, name: migration.tag }))
-      return [undefined, { adopted, applied: ledger.applied.size, database: database.name, pending: await withoutEmptyDatabaseDataLoss(withoutNewTableDataLoss(pending), () => isEmptySqlite(query, [ledger.table], true)), target: describeTarget(target, options.projectRoot) }]
+      const checked = withoutNewTableDataLoss(pending)
+      const accepted = await withoutEmptyDatabaseDataLoss(checked, () => isEmptySqlite(query, [ledger.table], true))
+      const d1BatchThrough = checked.findLast((file, index) => file.dataLoss.length > accepted[index]!.dataLoss.length)?.name
+      return [undefined, { adopted, applied: ledger.applied.size, ...d1BatchThrough && { d1BatchThrough }, database: database.name, pending: accepted, target: describeTarget(target, options.projectRoot) }]
     }
     const missing = target.kind === "local" && !existsSync(target.path)
     const ledgers = !entries.length || missing
@@ -539,13 +543,14 @@ export async function migrateD1Http(
   options: MigrationPlanOptions,
   onApplied: (name: string) => void,
   onAdopted: (migration: AdoptedMigration) => void,
+  batchThrough?: string,
 ): Promise<unknown> {
   const target = resolveSqliteTarget(database, options)
   if (target?.kind !== "d1-http") return `The database "${database.name}" does not use D1 HTTP.`
   try {
     const query = createD1Query(target, problem => databaseErrorDiagnostics.DATABASE_D1_MIGRATION_FAILED({ database: database.name, problem }), options.fetch)
     const ledger = await readD1Ledger(query, database, readMigrations(database.migrationsDir, database.name, { flat: true }))
-    await applyD1Migrations(query, ledger, database.migrationsDir, onApplied, migration => onAdopted({ from: migration.from, name: migration.tag }))
+    await applyD1Migrations(query, ledger, database.migrationsDir, onApplied, migration => onAdopted({ from: migration.from, name: migration.tag }), batchThrough)
   }
   catch (error) {
     return error
