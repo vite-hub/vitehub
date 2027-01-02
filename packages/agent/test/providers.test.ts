@@ -14500,6 +14500,14 @@ describe("server helpers", () => {
       expect(Math.max(...turns.payloads.map(payload => JSON.stringify(payload).length))).toBeLessThan(photoBytes)
     }, 15_000)
 
+    it("requires an earlier photo in a debounced Chat batch", async () => {
+      const fetchData = async () => { throw new Error("photo unavailable") }
+      await expect(resolveModelAttachments([
+        { id: "early", parts: [{ fetchData, mediaType: "image/jpeg", type: "image" }], role: "user" },
+        { id: "latest", metadata: { chat: { skippedCount: 1 } }, parts: [{ text: "Describe it", type: "text" }], role: "user" },
+      ], undefined, "latest")).rejects.toThrow("photo unavailable")
+    })
+
     it("requires the earlier photos of a coalesced album for the model", async () => {
       const turns = await photoTurns({ history: true, model: true })
       for (const id of [91_351, 91_352, 91_353]) await turns.receive(id)
