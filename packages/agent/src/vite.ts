@@ -613,6 +613,11 @@ function generatedAgentRouteCapabilities(options: AgentGeneratedImportOptions) {
   }
 }
 
+/** Check direct imports even when a Schedule runs without the Agent plugin. */
+export function assertRunnerAgentImport(file: string, root: string, serverDirs = [join(root, "server")]): void {
+  agentDefinitionForTransform(file, root, serverDirs)
+}
+
 function agentDefinitionForTransform(file: string, root: string, serverDirs: string[]) {
   const matches = (definition: DiscoveredAgentDefinition) => definition.handler.replace(/\\/g, "/") === file
   const definition = discoverProjectAgentDefinitions(root, serverDirs).find(matches)

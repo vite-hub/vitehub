@@ -120,6 +120,20 @@ export default defineConfig({
     await expect(build(root)).rejects.toThrow("imports an Agent assigned elsewhere")
   }, 180_000)
 
+  it("checks Agent placement even without the Agent plugin", async () => {
+    const root = await project({
+      "server/agents/learner.ts": files["server/agents/learner.ts"].replace('"home"', '"office"'),
+    })
+    vi.stubEnv("VITEHUB_RUNNER", "home")
+    await expect(build(root, { options: { agent: false } })).rejects.toThrow("imports an Agent assigned elsewhere")
+  }, 180_000)
+
+  it("rejects implicit Schedule discovery from a different root", async () => {
+    const root = await project()
+    vi.stubEnv("VITEHUB_RUNNER", "home")
+    await expect(resolveConfig({ configFile: false, logLevel: "silent", plugins: [vitehub({ agent: true })], root }, "build")).rejects.toMatchObject({ code: "VITE_HUB_DEFINITION_ROOT_MISMATCH" })
+  })
+
   it("ignores disabled integrations when checking for an empty runner", async () => {
     const root = await project()
     vi.stubEnv("VITEHUB_RUNNER", "home")

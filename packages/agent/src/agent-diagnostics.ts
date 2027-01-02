@@ -1070,7 +1070,7 @@ const agentDiagnosticHandles = /*#__PURE__*/ defineDiagnostics({
       fix: "Use a fixed path without `:name`, `[name]`, `*`, `?`, or `#`, such as `/hooks/github`, as each key of `vitehub({ agent: { routes: { aliases } } })`.",
     },
     AGENT_RUNNER_INVALID: {
-      why: ({ agent, file }: { agent: string, file: string }) => `[vitehub] The \`runner\` of the Agent ${JSON.stringify(agent)} in ${file} is not a literal runner name.`,
+      why: ({ agent, file }: { agent: string, file: string }) => `[vitehub] The Agent ${JSON.stringify(agent)} in ${file} must use one literal runner name across all branches.`,
       fix: "Write `runner` as a string literal with lowercase letters and digits, and single dashes between them, such as `runner: \"home\"`. The build reads it from source.",
     },
     AGENT_RUNNER_MISMATCH: {

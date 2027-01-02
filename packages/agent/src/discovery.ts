@@ -423,10 +423,16 @@ function isWorkspaceAgentDefinition(source: string, file: string): boolean {
 
 function agentLiteral(definition: DiscoveredAgentDefinition, name: string): { value: unknown } | undefined {
   const agentModule = readAgentModule(readSourceText(definition.handler), definition.handler)
-  for (const call of defaultAgentCalls(agentModule) ?? agentModule.calls) {
+  const calls = defaultAgentCalls(agentModule) ?? agentModule.calls
+  const values = calls.map((call) => {
     const options = agentOptions(call)
     if (options && findProperty(options.node, name)) return { value: literalOption(options.node, name, options.scope) }
+  })
+  const declared = values.find(value => value !== undefined)
+  if (name === "runner" && declared && values.some(value => value?.value !== declared.value)) {
+    throw agentDiagnostics.AGENT_RUNNER_INVALID({ agent: definition.name, file: definition.handler })
   }
+  return declared
 }
 
 function selectRunnerAgents(definitions: DiscoveredAgentDefinition[]): DiscoveredAgentDefinition[] {

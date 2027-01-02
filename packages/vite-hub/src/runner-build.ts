@@ -24,7 +24,7 @@ import { isViteHubPackageName } from "@vite-hub/internal/workspace-inventory"
 import { isStandaloneNodePreset } from "./compile-cache.ts"
 import { viteHubErrorDiagnostics } from "./error-diagnostics.ts"
 import { generatedNitroPlugin } from "./generated-nitro-plugin.ts"
-import { resolveDefinitionFeatures } from "./internal/definition-features.ts"
+import { definitionFeaturesRootPlugin, resolveDefinitionFeatures } from "./internal/definition-features.ts"
 import { frameworkProviderImportAliases, isGeneratedImporter } from "./internal/framework-dependencies.ts"
 import { ownerModules } from "./internal/owner-modules.ts"
 import { defaultOtlpIngestPath } from "./otlp-ingest-vite.ts"
@@ -48,13 +48,12 @@ const appDataImports = new Map(([["blob", "Blob"], ["database", "Database"], ["k
   [`vite-hub/${owner}`, `@vite-hub/${owner}`].flatMap(id => [id, frameworkProviderImportAliases[id] ?? id]).map(id => [id, feature] as const),
 ))
 
-/** The options of the app, reduced to what the Agents and Schedules of a runner need. */
-export function runnerOptions(options: ViteHubOptions, project: { projectRoot: string, viteRoot: string }): ViteHubOptions {
+function runnerFeatures(options: ViteHubOptions): ViteHubOptions {
   const off = Object.fromEntries(featureConfigKeys.map(key => [key, false]))
   const { channels, execution, models, preparation, shutdown } = typeof options.agent === "object" ? options.agent : {}
   const { environment, ...systemd } = typeof options.systemd === "object" ? options.systemd : {}
   const { projectRoot, retention, runtime } = typeof options.schedule === "object" ? options.schedule : {}
-  const resolved = resolveDefinitionFeatures<ViteHubOptions>({
+  return {
     ...off,
     agent: options.agent && { channels, execution, models, preparation, shutdown },
     dataDir: options.dataDir,
@@ -66,13 +65,19 @@ export function runnerOptions(options: ViteHubOptions, project: { projectRoot: s
     schedule: typeof options.schedule === "object" ? { projectRoot, retention, runtime } : options.schedule,
     systemd: options.systemd !== false && { ...systemd, environment: { HOST: "127.0.0.1", ...environment } },
     workspace: options.workspace,
-  }, project)
+  }
+}
+
+/** The options of the app, reduced to what the Agents and Schedules of a runner need. */
+export function runnerOptions(options: ViteHubOptions, project: { projectRoot: string, viteRoot: string }): ViteHubOptions {
+  const resolved = resolveDefinitionFeatures(runnerFeatures(options), project)
   return { ...resolved, kv: resolved.schedule ? { driver: "fs-lite" } : false }
 }
 
 /** `plugins` are those of `runnerOptions()`. The result is without the plugins of the app, and the checks and the run export of the runner. */
-export function runnerPlugins(options: ViteHubOptions, plugins: readonly PluginOption[], runner: string, resolved: ViteHubOptions): PluginOption[] {
+export function runnerPlugins(options: ViteHubOptions, plugins: readonly PluginOption[], runner: string, resolved: ViteHubOptions, project: { projectRoot: string, viteRoot: string }): PluginOption[] {
   return [
+    definitionFeaturesRootPlugin(runnerFeatures(options), project),
     runnerBuildPlugin(runner, resolved),
     ...plugins.filter(plugin => !(plugin && "name" in plugin && appPlugins.has(plugin.name))),
     ...runnerExportPlugin(options),
@@ -80,6 +85,7 @@ export function runnerPlugins(options: ViteHubOptions, plugins: readonly PluginO
 }
 
 function runnerBuildPlugin(runner: string, { agent, schedule }: ViteHubOptions): Plugin {
+  let checkImport: ((file: string) => void) | undefined
   return {
     name: "vite-hub/runner-build",
     enforce: "pre",
@@ -107,9 +113,21 @@ function runnerBuildPlugin(runner: string, { agent, schedule }: ViteHubOptions):
       const serverRootDir = typeof schedule === "object" && schedule.projectRoot
         ? resolveViteHubProjectRoot(config.root, { projectRoot: schedule.projectRoot })
         : rootDir
+      if (!agent) {
+        const dirs = (serverDirs ?? [resolve(config.root, "server")]).map(dir => resolve(dir, "agents").replace(/\\/g, "/") + "/")
+        checkImport = (file) => {
+          if (/\.agent\.[cm]?[jt]s$/i.test(file) || dirs.some(dir => file.startsWith(dir))) {
+            ownerModules.agentVite?.assertRunnerAgentImport(file, config.root, serverDirs)
+          }
+        }
+      }
       const hasAgents = agent && ownerModules.agentVite?.discoverAgentDefinitionEntries(config.root, serverDirs).length
       const hasSchedules = schedule && ownerModules.scheduleVite?.discoverScheduleDefinitions({ rootDir: config.root, serverDirs, serverRootDir }).length
       if (!hasAgents && !hasSchedules) throw viteHubErrorDiagnostics.VITE_HUB_RUNNER_EMPTY({ runner })
+    },
+    load(id) {
+      checkImport?.(id.split(/[?#]/, 1)[0]!.replace(/\\/g, "/"))
+      return null
     },
     resolveId(source, importer) {
       const feature = appDataImports.get(source)

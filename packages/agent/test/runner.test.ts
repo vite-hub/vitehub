@@ -71,6 +71,12 @@ export default defineChannel({ adapter: webhook({ path: "/support", secret: fals
     expect(discoverStandaloneChannels(root)).toEqual([])
   })
 
+  it.each(['runner: "office"', ""])("rejects conditional placement with %s", async (other) => {
+    const discover = await project({ "server/agents/learner.ts": `import { defineAgent } from "vite-hub/agent"
+export default process.env.MODE ? defineAgent({ runner: "home" }) : defineAgent({ ${other} })` })
+    expect(discover).toThrow(expect.objectContaining({ code: "AGENT_RUNNER_INVALID" }))
+  })
+
   it.each(["process.env.RUNNER", "\"Home Server\"", "\"\""])("rejects runner: %s", async (runner) => {
     const discover = await project({ "server/agents/learner.ts": learner.replace("\"home\"", runner) })
     expect(discover).toThrow(expect.objectContaining({ code: "AGENT_RUNNER_INVALID" }))
