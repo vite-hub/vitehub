@@ -302,8 +302,9 @@ async function portableWorkflowResult(result: unknown): Promise<unknown> {
       )
         unsupportedWorkflowResult()
     }
-    const isSelectedChannelOutput = Object.getOwnPropertyDescriptor(result, finalChannelOutputSelectedSymbol)?.value === true
-    if (!isAiSdkTextResult && !isSelectedChannelOutput && !providerResultMarkerKeys.some(key => Object.hasOwn(result, key)) && !normalizedAgentResultKeys.every(key => Object.hasOwn(result, key)))
+    const isSelectedStringOutput = Object.getOwnPropertyDescriptor(result, finalChannelOutputSelectedSymbol)?.value === true
+      && typeof Object.getOwnPropertyDescriptor(result, "raw")?.value === "string"
+    if (!isAiSdkTextResult && !isSelectedStringOutput && !providerResultMarkerKeys.some(key => Object.hasOwn(result, key)) && !normalizedAgentResultKeys.every(key => Object.hasOwn(result, key)))
       unsupportedWorkflowResult()
     const normalizedResult = toAgentRunResult(result)
     if (Object.hasOwn(result, "initialResponseMessages")) {

@@ -13224,22 +13224,28 @@ describe("server helpers", () => {
     expect(fourth?.message?.input?.messages?.map((message) => message.id)).toEqual(["91134"])
   })
 
-  it("completes a durable steered turn whose custom Driver returns a string", async () => {
+  it.each([
+    { name: "completes with a string", output: "internal output" },
+    { name: "rejects a lossy object", output: { samples: new Uint8Array([1, 2]), text: "internal output" } },
+  ])("durable steered turn with a custom Driver $name", async ({ output }) => {
     const state = Object.assign(await createChannelState(), { workflowCustody: true })
     const workflowPayloads: Array<{ input?: AgentRunInput }> = []
     const createBatch = vi.fn(async ([{ id, params }]: Array<{ id: string; params: { input?: AgentRunInput } }>) => {
       workflowPayloads.push(params)
       return [{ id, status: async () => ({ status: "queued" }) }]
     })
-    const agent = telegramAgent(createTestChatAdapter(), async () => "internal output", { concurrency: "steer", delivery: "manual", state })
+    const agent = telegramAgent(createTestChatAdapter(), async () => output, { concurrency: "steer", delivery: "manual", state })
     setWorkflowRuntimeConfig({ driver: "cloudflare" })
     onTestFinished(() => resetWorkflowRuntime())
     await state.connect()
     await createChannelWebhookRouteHandler(agent as never)(chatWebhookRequest(91_140), "telegram", caloriesRuntime(caloriesEnv(createBatch)))
 
-    await expect(
-      runAgentWorkflowDefinition(agent as never, caloriesTurn("string-driver", workflowPayloads[0]), runAgentInline as never),
-    ).resolves.toEqual({ raw: "internal output", text: "internal output" })
+    const turn = runAgentWorkflowDefinition(agent as never, caloriesTurn("custom-driver", workflowPayloads[0]), runAgentInline as never)
+    if (typeof output !== "string") {
+      await expect(turn).rejects.toMatchObject({ code: "AGENT_R0744", isRetryable: false })
+      return
+    }
+    await expect(turn).resolves.toEqual({ raw: "internal output", text: "internal output" })
   })
 
   it("starts the recovered steer head with its request before a reclaiming different invoker", async () => {
