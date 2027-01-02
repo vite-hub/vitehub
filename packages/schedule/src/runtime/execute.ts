@@ -7,15 +7,17 @@ import { runInRunScopes } from "@vite-hub/runtime/internal/run-scope"
 
 import { createScheduleError } from "../errors.ts"
 import { resolveAttemptPolicy, runAttempts } from "./attempts.ts"
+import { createOccurrenceClaims } from "./claims.ts"
 import { parseScheduledAt, validateScheduledAt } from "./date.ts"
 import { logScheduleRun } from "./log.ts"
 import { normalizeRunSource, toRunId } from "./run-id.ts"
-import { markLoggedScheduleError, normalizeScheduleRuntimeError } from "./static.ts"
+import { logScheduleRuntimeError, markLoggedScheduleError, normalizeScheduleRuntimeError } from "./static.ts"
 import { unwrapDefinitionExport, unwrapStaticDefinition } from "./unwrap.ts"
 import { getScheduleRunStore } from "./state.ts"
 import { scheduleRunStoreBatch } from "./store.ts"
 import { runWithScheduleWaitUntil } from "./wait-until.ts"
 
+import type { LeaseStore } from "@vite-hub/runtime"
 import type { ScheduleRunStoreBatch } from "./store.ts"
 import type { ScheduleDefinition, ScheduleDefinitionRegistry, ScheduleRunAttemptRecord, ScheduleRunContext, ScheduleRunError, ScheduleRunRecord, ScheduleRunStore } from "../types.ts"
 
@@ -310,6 +312,21 @@ export async function executeSchedule(options: ExecuteScheduleOptions): Promise<
   }
   logScheduleRun(runLog, startedAt, "success", waitUntil)
   return await recordRun(() => finishRun(run, attempt, "completed", { response }, runStore))
+}
+
+/** Claim a recorded host delivery before reading or resuming its run. */
+export function createHostScheduleRunner(leases: LeaseStore): (options: ExecuteStaticScheduleOptions) => Promise<void> {
+  const claims = createOccurrenceClaims({
+    leases,
+    ttlMs: 60_000,
+    doneTtlMs: 60 * 60_000,
+    reportError: error => logScheduleRuntimeError(error, normalizeScheduleRuntimeError(error)),
+  })
+  return async (options: ExecuteStaticScheduleOptions) => {
+    const scheduledAt = validateScheduledAt(options.scheduledAt ?? new Date())
+    const runId = toRunId("static", options.name, scheduledAt)
+    await claims.run(runId, onExecution => executeStaticSchedule({ ...options, claimed: true, onExecution, scheduledAt }))
+  }
 }
 
 export async function executeStaticSchedule(options: ExecuteStaticScheduleOptions): Promise<ScheduleRunRecord> {
