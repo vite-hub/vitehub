@@ -16,7 +16,7 @@ icon: i-lucide-circle-alert
 - OAuth callbacks accept each `state` once, from the same browser and manager that started the flow.
 - All management, connect, callback, and return URLs preserve Vite `base`.
 - A database lease serializes rotating refresh-token refreshes.
-- An actor can have about 500 requests that wait for approval on one Connection. Requests sent at the same moment can pass the limit by a few. After that, ViteHub stores no more until a manager approves or denies some.
+- An actor can have about 500 requests that wait for approval on one Connection. In a store with an `owner`, all of that person's assistants and Connections share the 500. Requests sent at the same moment can pass the limit by a few. After that, ViteHub stores no more until a manager approves or denies some.
 - A sign-in or key belongs to the address that the Definition had when you connected: its `mcp`, `tokenEndpoint` and API origins, and its `issuer` when ViteHub finds the sign-in server through `mcp`. If one of them changes, or ChatGPT is replaced by another provider, calls that depend on it return `CONNECTIONS_NEEDS_RECONNECT` and nothing is sent. Connect again to use the new address. The same URL written another way, for example with `:443`, is not a change.
 - APIs are compared by origin. Connect again before you call an API on a new origin. An API that moves to another path on the same origin keeps the connection.
 - A connection from an earlier release has no address yet. A sign-in takes the current one from the Definition at its next refresh, and one that you started just before the upgrade takes it when it finishes. A sign-in without a refresh token follows the Definition until you connect again, and an API key until you set it again. Update every worker, because an older one drops the address when it refreshes a token.
@@ -47,7 +47,7 @@ Send `application/json`.
 
 ### CONNECTIONS_DENIED
 
-Access rules deny this actor, or about 500 of its requests on this Connection already wait for approval. Approve or deny some of them, then try again.
+Access rules deny this actor, or about 500 of its requests on this Connection, or of its owner, already wait for approval. Approve or deny some of them, then try again.
 
 ### CONNECTIONS_EXECUTION_UNKNOWN
 
@@ -63,7 +63,7 @@ Pass `user:<id>` or `service:<id>`. The runtime methods `approve`, `deny`, `auth
 
 ### CONNECTIONS_INVALID_APPROVAL
 
-The approval is stale. Request again.
+The approval is stale, or a release before 0.19 stored it without sealing it. Deny it if it still waits, and request the action again.
 
 ### CONNECTIONS_INVALID_CONFIG
 

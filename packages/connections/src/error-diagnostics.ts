@@ -42,8 +42,8 @@ const codes = {
     fix: ({ approval, connection }: { approval: string, connection: string }): string => `Ask a manager of Connection "${connection}" to run \`vitehub connections approvals approve ${approval}\`. ViteHub then runs the call.`,
   },
   CONNECTIONS_DENIED: {
-    why: ({ action, actor, connection, immediate, waiting }: { action: string, actor: string, connection: string, immediate?: boolean, waiting?: number }): string => waiting
-      ? `Actor "${actor}" already has ${waiting} requests that wait for approval on Connection "${connection}". ViteHub did not store the request for ${action}.`
+    why: ({ action, actor, connection, immediate, owner, waiting }: { action: string, actor: string, connection: string, immediate?: boolean, owner?: boolean, waiting?: number }): string => waiting
+      ? owner ? `This owner already has ${waiting} requests that wait for approval. ViteHub did not store the request for ${action}.` : `Actor "${actor}" already has ${waiting} requests that wait for approval on Connection "${connection}". ViteHub did not store the request for ${action}.`
       : immediate ? `Connection "${connection}" requires immediate access for ${action}. Set approve: false on the actor's access rule.`
       : `Actor "${actor}" may not call ${action} on Connection "${connection}".`,
     fix: ({ actor, connection, immediate, waiting }: { actor: string, connection: string, immediate?: boolean, waiting?: number }): string => waiting
@@ -96,10 +96,11 @@ const codes = {
     fix: "Add the origin to the provider `origins`, or call a URL of a configured API catalog. ViteHub did not send the credential.",
   },
   CONNECTIONS_PROVIDER_FAILED: {
-    why: ({ action, message, problem, provider, status }: { action?: string, message?: string, problem?: "discovery" | "invalid-json" | "no-token" | "redirect" | "registration" | "revocation-address" | "size" | "token-request" | "tool" | "verify", provider?: string, status?: number }): string => {
+    why: ({ action, message, problem, provider, status }: { action?: string, message?: string, problem?: "discovery" | "invalid-json" | "no-token" | "redirect" | "registration" | "revocation-address" | "session" | "size" | "token-request" | "tool" | "verify", provider?: string, status?: number }): string => {
       if (problem === "discovery") return `ViteHub found no ${message} for Connection "${provider}". Check its \`mcp\` URL, or set \`authorizationEndpoint\`, \`tokenEndpoint\`, and \`clientId\`.`
       if (problem === "registration") return `The authorization server of Connection "${provider}" did not register a client${status === undefined ? "" : ` (${status})`}.`
       if (problem === "revocation-address") return "The Connection address changed. ViteHub deleted the local credential but did not revoke the grant at the original provider."
+      if (problem === "session") return "The MCP server did not start a new session for the approved call. ViteHub did not send the call."
       if (problem === "size") return "The MCP response exceeded 8 MiB."
       if (problem === "invalid-json") return "Provider returned invalid JSON."
       if (problem === "redirect") return `The provider answered with a redirect${status ? ` (${status})` : ""}. ViteHub does not follow redirects of token, revocation, and model requests.`
@@ -124,12 +125,15 @@ const codes = {
     fix: "Check the provider for the result before you send the call again.",
   },
   CONNECTIONS_INVALID_APPROVAL: {
-    why: ({ problem }: { problem: "lease-lost" | "previous-grant" | "tool" }): string => {
+    why: ({ problem }: { problem: "lease-lost" | "previous-grant" | "tool" | "unsealed" }): string => {
       if (problem === "tool") return "The tool approval expired or its definition changed."
+      if (problem === "unsealed") return "The stored request is not sealed. A release before 0.19 wrote it, or something else changed it."
       if (problem === "lease-lost") return "Approval execution lease was lost."
       return "Approval belongs to a previous Connection grant."
     },
-    fix: "Request the action again, so that ViteHub creates a new approval for the current grant.",
+    fix: ({ problem }: { problem: string }): string => problem === "unsealed"
+      ? "Deny the request, then request the action again."
+      : "Request the action again, so that ViteHub creates a new approval for the current grant.",
   },
   CONNECTIONS_KEY_REJECTED: {
     why: ({ actual, expected, provider }: { actual?: string, expected?: string, provider: string }): string => expected

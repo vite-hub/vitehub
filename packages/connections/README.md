@@ -66,7 +66,7 @@ Typed catalog methods and `useConnection().fetch()` can send the Connection toke
 
 For a server client that can replay a call later, use `access: { server: { mcpTools: { list: "allow", save: { approve: saveFingerprint } } } }`. Supply the current schema fingerprint from the host's tool catalog each time the runtime loads the definition. A pending call keeps its original arguments and expires after 15 minutes. A different fingerprint requires a new approval. The Agent MCP capability requires a live session. It can use `"allow"` for selected tools and denies tools that require approval. Generic fetch approvals without a catalog bind only the exact request and cannot detect changes on the remote server.
 
-For approved MCP tool calls, `approve()` returns the tool response in `result` once. For a tool error or JSON-RPC error, it rejects with `CONNECTIONS_PROVIDER_FAILED`. Read the tool response from the exception’s `result` or the JSON-RPC error from `result.error`. If the reply cannot be verified, check the outcome before retrying. The store saves the decision without the response. Other approved fetches still return the HTTP status.
+For approved MCP tool calls, `approve()` returns the tool response in `result` once. If the call was written in an MCP session, ViteHub starts a new session for it, because the first one can end during the wait. For a tool error or JSON-RPC error, it rejects with `CONNECTIONS_PROVIDER_FAILED`. Read the tool response from the exception’s `result` or the JSON-RPC error from `result.error`. If the reply cannot be verified, check the outcome before retrying. The store saves the decision without the response. Other approved fetches still return the HTTP status.
 
 The tool list takes precedence over general fetch permissions at the MCP endpoint. It also permits initialization, ping and listing tools. Other messages are denied.
 
@@ -164,7 +164,7 @@ setConnectionsRuntimeConfig({
 });
 ```
 
-`encryptionKeys` is a keyring: the first key seals new tokens, approval inputs and sign-in verifiers. Older keys remain available for reads. Existing plaintext inputs and verifiers can still be read. Rotate the key to seal those rows too.
+`encryptionKeys` is a keyring: the first key seals new tokens, approval inputs and sign-in verifiers. Older keys remain available for reads. The store reads only sealed values. Releases before 0.19 did not seal inputs and verifiers, so after the upgrade a sign-in that is still open must start again, and a request that still waits shows without its input: deny it and request the action again. Rotation leaves those rows as they are.
 
 ### Share a database between owners
 

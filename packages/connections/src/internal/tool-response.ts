@@ -47,6 +47,13 @@ async function* messages(response: Response): AsyncGenerator<unknown> {
   }
 }
 
+/** The message that answers `id`, once it arrives. Leaving the stream here cancels it. */
+export async function replyTo(id: string, response: Response) {
+  for await (const message of messages(response)) {
+    if (isRecord(message) && message.jsonrpc === "2.0" && message.id === id && !("method" in message)) return message
+  }
+}
+
 async function toolOutcome(body: string | undefined, response: Response) {
   if (!body) return
   const request: unknown = JSON.parse(body)

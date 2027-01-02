@@ -4,6 +4,7 @@ import { defineConnection } from "../src/definition.ts"
 import { createDatabaseConnectionStore } from "../src/store.ts"
 import { createTestRuntime, type TestRuntime } from "./helpers.ts"
 import { apiKeyRuntime, AUTH_REVOKE_URL, connectMail, connectWith, MAIL_REDIRECT_URI, runtimeWith } from "./support/runtime.ts"
+import { deferred } from "./support/fs.ts"
 import { openPostgresStore, openSqliteStore, TEST_KEY } from "./support/store.ts"
 
 import type { ConnectionStore } from "../src/store.ts"
@@ -24,6 +25,41 @@ it.each(["offline", "unavailable"])("disconnects locally while the provider is %
   expect(await runtime.status("mail")).toMatchObject({ status: "revoked" })
   expect(await test.store.secrets.read("connection/mail")).toMatchObject({ value: JSON.stringify({ revoked: true }) })
   await expect(runtime.client("mail", {}).call("mail.labels.list", { userId: "me" })).rejects.toMatchObject({ code: "CONNECTIONS_NOT_CONNECTED" })
+})
+
+it.each(["forget", "revoke"] as const)("ends local use before the provider answers the %s", async (action) => {
+  const test = await connectMail()
+  const asked = deferred()
+  const answer = deferred<Response>()
+  const runtime = runtimeWith(test, {
+    fetch: async (input, init) => {
+      if (String(input) !== AUTH_REVOKE_URL) return await test.provider.fetch(input, init)
+      asked.resolve()
+      return await answer.promise
+    },
+  })
+  const ended = runtime[action]({ actor: "user:owner", name: "mail" })
+  await asked.promise
+  const calls = test.provider.calls.length
+  await expect(runtime.client("mail", {}).call("mail.labels.list", { userId: "me" })).rejects.toMatchObject({ code: "CONNECTIONS_NOT_CONNECTED" })
+  expect(test.provider.calls).toHaveLength(calls)
+  answer.resolve(new Response(null))
+  await ended
+  expect((await runtime.status("mail")).status).toBe(action === "forget" ? "disconnected" : "revoked")
+})
+
+it("does not contact the provider when it cannot end local use first", async () => {
+  const test = await connectMail()
+  const put = test.store.state.putForToken
+  test.store.state.putForToken = async () => {
+    test.store.state.putForToken = put
+    throw new Error("State unavailable")
+  }
+  await expect(test.runtime.forget({ actor: "user:owner", name: "mail" })).rejects.toThrow()
+  expect(test.provider.calls.filter(call => call.url === AUTH_REVOKE_URL)).toEqual([])
+  await test.runtime.forget({ actor: "user:owner", name: "mail" })
+  expect(test.provider.calls.filter(call => call.url === AUTH_REVOKE_URL)).toHaveLength(1)
+  expect((await test.runtime.status("mail")).status).toBe("disconnected")
 })
 
 it.each([true, false])("forgets a connection when revocation is unconfirmed, previously attempted %s", async (previous) => {

@@ -57,8 +57,8 @@ import type { ConnectionModule, OAuthClient, StoredToken } from "./internal/runt
 import { CONNECTION_NAME_MAX_LENGTH, isConnectionReadMethod, TOOL_APPROVAL_TTL_MS } from "./types.ts"
 import { approvalTool, callerActor, callerInheritedActors, checkToolDeadline, decide, decisionActor, envActor, mcpAccess } from "./policy.ts"
 import { connectionActions, prepareConnectionMethod } from "./catalog.ts"
-import { checkResponse, dispatch } from "./internal/provider-request.ts"
-import type { DispatchContext, ProviderRequest, SendInit } from "./internal/provider-request.ts"
+import { checkResponse, dispatch, type DispatchContext, type ProviderRequest, type SendInit } from "./internal/provider-request.ts"
+import { liveMcpHeaders } from "./internal/mcp-session.ts"
 
 import type { EnvAccessContext, EnvActivity } from "@vite-hub/env/bridge"
 import type { EnvStoreRotation } from "@vite-hub/env/database"
@@ -1308,6 +1308,7 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
           }
           if (owner && token) {
             if (!everything && token.client) await connections.removal?.retain(input.name, token.client.key)
+            if (!await setStatus(input.name, { status: "revoked" }, metadata.revision, undefined, owner)) throw connectionsErrorDiagnostics.CONNECTIONS_STATE_CONFLICT({ problem: "revocation" })
             try {
               await revokeProvider(token)
               if (!confirmed && token.tokenType !== "api-key") providerFailure = connectionsErrorDiagnostics.CONNECTIONS_PROVIDER_FAILED({ problem: "revocation-address" })
@@ -1524,10 +1525,9 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
       }
       let result: unknown
       if (stored.kind === "fetch") {
-        if (Date.parse(decidedAt) >= approval.createdAt.getTime() + TOOL_APPROVAL_TTL_MS && isMcpEndpoint(loaded.provider.mcp, stored.url) && mcpToolName(stored.method, stored.body) !== undefined) {
-          throw connectionsErrorDiagnostics.CONNECTIONS_INVALID_APPROVAL({ problem: "tool" })
-        }
-        const { body, headers, method, redirect } = stored
+        if (Date.parse(decidedAt) >= approval.createdAt.getTime() + TOOL_APPROVAL_TTL_MS && isMcpEndpoint(loaded.provider.mcp, stored.url) && mcpToolName(stored.method, stored.body) !== undefined) throw connectionsErrorDiagnostics.CONNECTIONS_INVALID_APPROVAL({ problem: "tool" })
+        const { body, method, redirect } = stored
+        const headers = await liveMcpHeaders(stored, init => callFetch({ ...context, approvedTool: undefined, providerExecution: undefined }, stored.url, { ...init, method: "POST", redirect, signal }))
         const response = await callFetch(context, stored.url, { body, headers, method, redirect, signal })
         result = stored.tool ? context.approvedTool?.result : response && { status: response.status }
       }
@@ -1537,7 +1537,7 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
       return result === undefined ? { approval: executed } : { approval: executed, result }
     }
     catch (error) {
-      const uncertain = signal.aborted || (providerExecution.dispatched && !providerExecution.rejected)
+      const uncertain = providerExecution.dispatched && (signal.aborted || !providerExecution.rejected)
       const failure = uncertain
         ? connectionsErrorDiagnostics.CONNECTIONS_EXECUTION_UNKNOWN({ approval: input.id })
         : error

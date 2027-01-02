@@ -1,9 +1,10 @@
 import { expect, it } from "vitest"
 
 import { agentEnvAccess } from "../../env/test/agent-access.ts"
+import { createDatabaseConnectionStore } from "../src/store.ts"
 import { rejection } from "./support/fs.ts"
 import { connectMail } from "./support/runtime.ts"
-import { openSqliteStore, pendingApproval } from "./support/store.ts"
+import { openSqliteStore, pendingApproval, TEST_KEY } from "./support/store.ts"
 
 const LIMIT = 500
 
@@ -40,4 +41,17 @@ it("does not count tool requests that expired", async () => {
   await expect(store.approvals.create({ ...request, id: "early" })).rejects.toMatchObject({ code: "CONNECTIONS_DENIED" })
   await store.approvals.create({ ...request, createdAt: new Date(request.createdAt.getTime() + 15 * 60_000), id: "later" })
   expect(await store.approvals.pendingCounts(["mail"])).toEqual({ mail: 1 })
+})
+
+it("counts every waiting request of an owner together", async () => {
+  const { db } = openSqliteStore()
+  const [first, second] = ["first", "second"].map(owner => createDatabaseConnectionStore({ db, encryptionKeys: [TEST_KEY], owner }))
+  for (let index = 0; index < LIMIT; index++) {
+    await first!.approvals.create(pendingApproval({ actor: `agent:${index % 3}`, id: `waiting-${index}`, name: index % 2 ? "mail" : "calendar" }))
+  }
+  await expect(first!.approvals.create(pendingApproval({ actor: "agent:new", id: "more", name: "files" }))).rejects.toMatchObject({
+    code: "CONNECTIONS_DENIED",
+    message: expect.stringContaining("This owner already has 500 requests"),
+  })
+  await second!.approvals.create(pendingApproval({ id: "other-owner" }))
 })

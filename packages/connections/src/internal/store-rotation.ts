@@ -7,6 +7,8 @@ import type { SQL, SQLWrapper } from "drizzle-orm"
 
 const sql = drizzle.sql
 
+/** Every sealed verifier and input starts with this. Anything else was not written by this store and is never read or sealed. */
+export const SEALED = "v1:"
 export const ROTATE_CRYPTO_CONCURRENCY = 16
 export const ROTATE_BATCH_MAX_STATEMENTS = 50
 export const ROTATE_BATCH_MAX_BYTES = 512 * 1024
@@ -37,7 +39,7 @@ export async function rotateSealedTargets(options: {
       for (const row of rows) {
         const item = target.parse(row)
         cursor = item.id
-        if (item.value.startsWith(prefix)) {
+        if (item.value.startsWith(prefix) || !item.value.startsWith(SEALED)) {
           counts.skipped++
           continue
         }
