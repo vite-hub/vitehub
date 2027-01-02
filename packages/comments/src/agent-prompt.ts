@@ -1,4 +1,4 @@
-import type { CommentAnchor } from "./types.ts"
+import type { CommentAnchor } from "./client-types.ts"
 
 /** One thread in a prompt: its messages, where it is on the page, and the URLs of its files. */
 export interface CommentsAgentPromptThread {
