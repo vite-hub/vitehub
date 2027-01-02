@@ -138,6 +138,14 @@ describe("server/cloudflare.ts on Cloudflare", () => {
     expect(await readFile(join(root, ".output/server/index.mjs"), "utf8")).toContain("export { Counter, Entry }")
   }, 300_000)
 
+  it("prerenders a route whose server code extends WorkerEntrypoint", async () => {
+    const root = await build({ host: "cloudflare" }, {
+      "server/utils/outbound.ts": "import { WorkerEntrypoint } from 'cloudflare:workers'\nexport class Outbound extends WorkerEntrypoint {}\n",
+      "server/routes/hello.ts": "import { Outbound } from '../utils/outbound'\nexport default () => `hello ${Outbound.name}`\n",
+    }, { prerender: { failOnError: true, routes: ["/hello"] } })
+    expect(await readFile(join(root, ".output/public/hello"), "utf8")).toBe("hello Outbound")
+  }, 300_000)
+
   it("rejects a name that another plugin adds to the entry", async () => {
     const appendCounter = {
       name: "test:append-counter",
