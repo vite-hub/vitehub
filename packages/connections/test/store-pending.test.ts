@@ -21,12 +21,38 @@ it("seals pending inputs and verifiers with the current store key", async () => 
   expect(await current.authorizations.take(authorization.state)).toEqual(authorization)
 })
 
-it("reads pending approvals written before sealing", async () => {
+it("lists an approval that is not sealed without its input, and lets a manager only deny it", async () => {
   const { client, store } = openSqliteStore()
-  const approval = pendingApproval({ input: { value: "existing" } })
-  await store.approvals.create(approval)
-  await client.execute({ sql: "UPDATE vitehub_connection_approvals SET input = ?", args: [JSON.stringify(approval.input)] })
-  expect((await store.approvals.list({})).approvals).toEqual([approval])
+  const unsealed = pendingApproval({ id: "unsealed", input: { value: "from an old release" } })
+  const sealed = pendingApproval({ id: "sealed", input: { value: "current" } })
+  await store.approvals.create(unsealed)
+  await store.approvals.create(sealed)
+  await client.execute({ sql: "UPDATE vitehub_connection_approvals SET input = ? WHERE id = 'unsealed'", args: [JSON.stringify(unsealed.input)] })
+  expect((await store.approvals.list({})).approvals).toEqual([sealed, { ...unsealed, input: undefined }])
+  await expect(store.approvals.transition("unsealed", "pending", "approved")).rejects.toMatchObject({
+    code: "CONNECTIONS_INVALID_APPROVAL",
+    fix: expect.stringContaining("Deny the request"),
+    message: expect.stringContaining("not sealed"),
+  })
+  expect((await store.approvals.get("unsealed"))?.status).toBe("pending")
+  expect(await store.approvals.transition("unsealed", "pending", "denied")).toMatchObject({ status: "denied" })
+})
+
+it("refuses a sign-in verifier that is not sealed", async () => {
+  const { client, store } = openSqliteStore()
+  await store.authorizations.put({ actor: "user:owner", expiresAt: Date.now() + 60_000, name: "mail", redirectUri: "https://app.example/callback", state: "pending", verifier: "pending-verifier" })
+  await client.execute("UPDATE vitehub_connection_authorizations SET verifier = 'another-verifier'")
+  await expect(store.authorizations.take("pending")).rejects.toMatchObject({ code: "CONNECTIONS_INVALID_STORED_DATA" })
+})
+
+it("does not seal values of another origin when it rotates", async () => {
+  const { client, db, store } = openSqliteStore()
+  await store.approvals.create(pendingApproval({ id: "unsealed" }))
+  await store.approvals.create(pendingApproval({ id: "sealed" }))
+  await client.execute("UPDATE vitehub_connection_approvals SET input = '{}' WHERE id = 'unsealed'")
+  const rotated = createDatabaseConnectionStore({ db, encryptionKeys: [new Uint8Array(32).fill(8), TEST_KEY] })
+  expect(await rotated.rotate!()).toEqual({ rotated: 1, skipped: 1 })
+  await expect(rotated.approvals.transition("unsealed", "pending", "approved")).rejects.toMatchObject({ code: "CONNECTIONS_INVALID_APPROVAL" })
 })
 
 it("keeps sign-ins and approvals pending when a worker lacks the sealing key", async () => {

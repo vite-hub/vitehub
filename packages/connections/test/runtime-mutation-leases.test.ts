@@ -275,7 +275,8 @@ it.each(["marker audit", "state write", "marker write", "response body"] as cons
   }
   if (stage === "state write") {
     const put = test.store.state.putForToken
-    test.store.state.putForToken = async () => {
+    test.store.state.putForToken = async (...args) => {
+      if (test.provider.valid.has(ACCESS_TOKEN)) return await put(...args)
       test.store.state.putForToken = put
       throw new Error("Revoke state unavailable")
     }
@@ -299,7 +300,8 @@ it("does not quarantine a newer token revision after confirmed revocation of the
   const state = await test.store.state.get("mail")
   if (!original?.revision || !state) throw new Error("Expected connected grant")
   test.store.bridge.replace = async (_context, input) => {
-    await test.store.secrets.replace({ expectedRevision: input.expectedRevision, key: input.key, value: JSON.stringify({ ...JSON.parse(original.value), accessToken: "new-access", grantId: "new-grant" }) })
+    const { revision } = await test.store.secrets.replace({ expectedRevision: input.expectedRevision, key: input.key, value: JSON.stringify({ ...JSON.parse(original.value), accessToken: "new-access", grantId: "new-grant" }) })
+    await test.store.state.putForToken(state, revision)
     throw new Error("A newer grant won before the revoke marker was saved")
   }
   await expect(test.runtime.revoke({ actor: "user:owner", name: "mail" })).rejects.toBeDefined()

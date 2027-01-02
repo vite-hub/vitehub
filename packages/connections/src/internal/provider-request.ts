@@ -64,7 +64,7 @@ export async function dispatch(context: DispatchContext, providerRequest: Provid
 export async function checkResponse(context: DispatchContext, providerRequest: ProviderRequest, response: Response): Promise<Response> {
   const { approved, approvedTool, providerExecution } = context
   if (!approved && providerRequest.action === "fetch") return response
-  if (approved && providerRequest.redirected && !response.ok) {
+  if (approved && providerRequest.write && providerRequest.redirected && !response.ok) {
     void response.body?.cancel().catch(() => undefined)
     throw connectionsErrorDiagnostics.CONNECTIONS_EXECUTION_UNKNOWN({})
   }

@@ -75,12 +75,12 @@ describe("CI merge gate", () => {
     ["publish preview packages", "failure", false],
     ["publish preview packages", "skipped", false],
     ["ci", "success", false],
-  ] as const)("reuses a release preview only after a successful upload (%s, %s)", (name, conclusion, reuse) => {
+  ] as const)("reuses a preview only after a successful upload (%s, %s)", (name, conclusion, reuse) => {
     const output = join(tempDirSync("vitehub-release-preview-"), "output")
     writeFileSync(output, "")
     const steps = workflow.jobs["publish-preview"]!.steps
-    const lookup = steps.find(step => step.name === "Find a successful release preview")
-    expect(lookup?.if).toBe("startsWith(github.head_ref || github.ref_name, 'release/v')")
+    const lookup = steps.find(step => step.name === "Find a successful preview")
+    expect(lookup?.if).toBe("startsWith(github.head_ref || github.ref_name, 'release/v') || (github.event_name == 'pull_request' && github.run_attempt > 1)")
     expect(steps.find(step => step.name === "Publish preview packages")?.if).toBe("steps.preview.outputs.published != 'true'")
     const result = spawnSync("bash", ["--noprofile", "--norc", "-eo", "pipefail", "-c", `
       gh() {
@@ -97,12 +97,12 @@ describe("CI merge gate", () => {
         ...process.env,
         GITHUB_OUTPUT: output,
         GITHUB_REPOSITORY: "vite-hub/vitehub",
-        RELEASE_BRANCH: "release/v0.5.0",
+        PREVIEW_BRANCH: "fix/example",
         PREVIEW_SHA: "candidate",
         RUNS: JSON.stringify({ workflow_runs: [
-          { id: 40, head_repository: { full_name: "fork/vitehub" }, head_branch: "release/v0.5.0" },
+          { id: 40, head_repository: { full_name: "fork/vitehub" }, head_branch: "fix/example" },
           { id: 41, head_repository: { full_name: "vite-hub/vitehub" }, head_branch: "main" },
-          { id: 42, head_repository: { full_name: "vite-hub/vitehub" }, head_branch: "release/v0.5.0" },
+          { id: 42, head_repository: { full_name: "vite-hub/vitehub" }, head_branch: "fix/example" },
         ] }),
         JOBS: JSON.stringify({ jobs: [{ name, conclusion, html_url: "preview-url" }] }),
       },

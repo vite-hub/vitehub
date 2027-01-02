@@ -1,4 +1,4 @@
-import { expect, it } from "vitest"
+import { expect, it, vi } from "vitest"
 
 import { defineConnection } from "../src/definition.ts"
 import { approvalIdOf, connect, mailConnection, testProvider } from "./helpers.ts"
@@ -123,7 +123,7 @@ it("reloads the tool fingerprint before replay in the same runtime", async () =>
   let fingerprint = "version-1"
   const test = await connectMail(async () => connection(fingerprint))
   const client = test.runtime.client("mail", {})
-  await expect(client.fetch(mcp, write)).rejects.toMatchObject({ code: "CONNECTIONS_APPROVAL_REQUIRED" })
+  await expect(client.fetch(mcp, { ...write, headers: { "mcp-session-id": "old" } })).rejects.toMatchObject({ code: "CONNECTIONS_APPROVAL_REQUIRED" })
   const { approvals } = await test.runtime.approvals()
   fingerprint = "version-2"
   await expect(test.runtime.approve({ actor: "user:owner", id: approvals[0]!.id })).rejects.toMatchObject({ code: "CONNECTIONS_INVALID_APPROVAL" })
@@ -270,4 +270,72 @@ it("returns the approved tool error when the grant cannot refresh", async () => 
   })
   expect(calls).toBe(1)
   expect(await test.store.state.get("mail")).toMatchObject({ status: "reauth_required" })
+})
+
+function sessionServer(test: Awaited<ReturnType<typeof connectMail>>) {
+  const live = new Set(["first"])
+  const calls: Array<{ method: string, session: string | null, version: string | null }> = []
+  const server = { calls, live, start: async (): Promise<Response | undefined> => undefined }
+  const fetch: typeof globalThis.fetch = async (input, init) => {
+    if (!String(input).startsWith(mcp)) return await test.provider.fetch(input, init)
+    const { id, method } = JSON.parse(String(init?.body))
+    const headers = new Headers(init?.headers)
+    if (headers.has("content-length") && Number(headers.get("content-length")) !== String(init?.body).length) return new Response(null, { status: 400 })
+    const session = headers.get("mcp-session-id")
+    calls.push({ method, session, version: headers.get("mcp-protocol-version") })
+    if (method === "initialize") {
+      const refused = await server.start()
+      if (refused) return refused
+      live.add("second")
+      return Response.json({ jsonrpc: "2.0", id, result: { capabilities: {}, protocolVersion: "2025-03-26", serverInfo: {} } }, { headers: { "mcp-session-id": "second" } })
+    }
+    if (!session || !live.has(session)) return new Response(null, { status: 404 })
+    if (id === undefined) return new Response(null, { status: 202 })
+    return Response.json({ jsonrpc: "2.0", id, result: { content: [{ type: "text", text: "saved" }] } })
+  }
+  return { fetch, server }
+}
+
+async function pendingInSession() {
+  const test = await connectMail(connection())
+  const { fetch, server } = sessionServer(test)
+  const runtime = runtimeWith(test, { definition: connection(), fetch })
+  await expect(runtime.client("mail", {}).fetch(mcp, { ...write, headers: { "content-length": String(write.body.length), "mcp-protocol-version": "2025-06-18", "mcp-session-id": "first" } })).rejects.toMatchObject({ code: "CONNECTIONS_APPROVAL_REQUIRED" })
+  const { approvals } = await runtime.approvals()
+  return { id: approvals[0]!.id, runtime, server }
+}
+
+it("runs an approved tool in a new session when the one it was written in has ended", async () => {
+  const { id, runtime, server } = await pendingInSession()
+  server.live.clear()
+  await expect(runtime.approve({ actor: "user:owner", id })).resolves.toMatchObject({ approval: { status: "executed" }, result: { content: [{ text: "saved" }] } })
+  expect(server.calls).toEqual([
+    { method: "initialize", session: null, version: "2025-06-18" },
+    { method: "notifications/initialized", session: "second", version: "2025-03-26" },
+    { method: "tools/call", session: "second", version: "2025-03-26" },
+  ])
+})
+
+it.each([
+  { answer: "an error", code: "CONNECTIONS_PROVIDER_FAILED" },
+  { answer: "a redirect to an error", code: "CONNECTIONS_PROVIDER_FAILED" },
+  { answer: "nothing in time", code: "CONNECTIONS_REQUEST_FAILED" },
+])("does not send an approved tool or call its result unknown when a new session gets $answer", async ({ answer, code }) => {
+  const { id, runtime, server } = await pendingInSession()
+  const time = new AbortController()
+  const timeout = vi.spyOn(AbortSignal, "timeout").mockReturnValue(time.signal)
+  server.start = async () => {
+    if (answer === "nothing in time") time.abort(new DOMException("Too late", "TimeoutError"))
+    time.signal.throwIfAborted()
+    const redirects = answer === "a redirect to an error" && server.calls.length === 1
+    return redirects ? new Response(null, { status: 307, headers: { location: `${mcp}/` } }) : new Response(null, { status: 503 })
+  }
+  try {
+    await expect(runtime.approve({ actor: "user:owner", id })).rejects.not.toMatchObject({ code: "CONNECTIONS_EXECUTION_UNKNOWN" })
+  }
+  finally {
+    timeout.mockRestore()
+  }
+  expect(server.calls.map(call => call.method)).not.toContain("tools/call")
+  expect((await runtime.approvals({ status: "failed" })).approvals).toMatchObject([{ error: code, id }])
 })

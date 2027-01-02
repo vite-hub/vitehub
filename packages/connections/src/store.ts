@@ -20,7 +20,7 @@ import { ownerRemoval } from "./internal/owner-removal.ts"
 import { refuseClaim } from "./internal/refresh-takeover.ts"
 import { createConnectedUse } from "./internal/store-connected-use.ts"
 import { registerApprovalSummaries, registerConnectedUse, type ConnectionApprovalSummary, type ConnectionApprovalSummaryPage } from "./internal/store-fast-path.ts"
-import { ROTATE_BATCH_MAX_BYTES, ROTATE_BATCH_MAX_STATEMENTS, ROTATE_CRYPTO_CONCURRENCY, rotateSealedTargets } from "./internal/store-rotation.ts"
+import { ROTATE_BATCH_MAX_BYTES, ROTATE_BATCH_MAX_STATEMENTS, ROTATE_CRYPTO_CONCURRENCY, rotateSealedTargets, SEALED } from "./internal/store-rotation.ts"
 
 import type { EnvAccessStore, EnvBridge, EnvSecretStore } from "@vite-hub/env/bridge"
 import type { EnvStoreDatabase } from "@vite-hub/env/database"
@@ -431,7 +431,7 @@ export function createDatabaseConnectionStore(options: { activityRetention?: Con
     return `v1:${current.id}:${await sealWithKey(current.key, data, value)}`
   }
   async function unseal(data: Uint8Array<ArrayBuffer>, value: string) {
-    if (!value.startsWith("v1:")) return value
+    if (!value.startsWith(SEALED)) throw connectionsErrorDiagnostics.CONNECTIONS_INVALID_STORED_DATA({ problem: "data" })
     const match = (await keys()).find(key => key.id === value.slice(3, 19))
     if (!match) throw connectionsErrorDiagnostics.CONNECTIONS_INVALID_STORED_DATA({ problem: "data" })
     return await unsealWithKey(match.key, data, value.slice(20))
@@ -444,6 +444,7 @@ export function createDatabaseConnectionStore(options: { activityRetention?: Con
 
   async function toApproval(row: unknown): Promise<ConnectionApproval> {
     const stored = v.parse(approvalRow, row)
+    if (!stored.input.startsWith(SEALED)) return approvalWithInput(stored, undefined)
     return approvalWithInput(stored, parseJson(await unseal(approvalData(stored, stored.created_at), stored.input)))
   }
 
@@ -857,7 +858,7 @@ export function createDatabaseConnectionStore(options: { activityRetention?: Con
       },
       async pending(input) {
         await initialize()
-        const row = (await db.all(sql`SELECT ${authorizationColumns} FROM ${authorizationTable} WHERE ${scope}name = ${input.name} AND actor = ${input.actor} AND redirect_uri = ${input.redirectUri} AND expires_at > ${input.now} AND url IS NOT NULL AND state LIKE 'console\\_%' ESCAPE '\\' ORDER BY expires_at DESC LIMIT 1`))[0]
+        const row = (await db.all(sql`SELECT ${authorizationColumns} FROM ${authorizationTable} WHERE ${scope}name = ${input.name} AND actor = ${input.actor} AND redirect_uri = ${input.redirectUri} AND expires_at > ${input.now} AND url IS NOT NULL AND verifier LIKE ${`${SEALED}%`} AND state LIKE 'console\\_%' ESCAPE '\\' ORDER BY expires_at DESC LIMIT 1`))[0]
         return row === undefined ? undefined : authorizationFromRow(row)
       },
       async take(state) {
@@ -898,10 +899,10 @@ export function createDatabaseConnectionStore(options: { activityRetention?: Con
           : legacyTool && approval.action === "fetch" && approval.status === "pending" ? noPendingDeadline : null
         const results = await db.batch([
           ...pruneApprovals(createdAt),
-          { kind: "all", query: sql`INSERT INTO ${approvalTable} (${ownerColumn}id, name, actor, action, input, status, trace_id, invocation_id, created_at, execution_expires_at) SELECT ${ownerValue}${approval.id}, ${approval.name}, ${approval.actor}, ${approval.action}, ${await seal(approvalData(approval, createdAt), JSON.stringify(approval.input ?? null))}, ${approval.status}, ${approval.traceId ?? null}, ${approval.invocationId ?? null}, ${createdAt}, ${expiresAt} WHERE (SELECT COUNT(*) FROM ${approvalTable} WHERE ${scope}status = 'pending' AND name = ${approval.name} AND actor = ${approval.actor}) < ${WAITING_APPROVALS_LIMIT} RETURNING id` },
+          { kind: "all", query: sql`INSERT INTO ${approvalTable} (${ownerColumn}id, name, actor, action, input, status, trace_id, invocation_id, created_at, execution_expires_at) SELECT ${ownerValue}${approval.id}, ${approval.name}, ${approval.actor}, ${approval.action}, ${await seal(approvalData(approval, createdAt), JSON.stringify(approval.input ?? null))}, ${approval.status}, ${approval.traceId ?? null}, ${approval.invocationId ?? null}, ${createdAt}, ${expiresAt} WHERE (SELECT COUNT(*) FROM ${approvalTable} WHERE ${scope}status = 'pending'${owner === undefined ? sql` AND name = ${approval.name} AND actor = ${approval.actor}` : sql``}) < ${WAITING_APPROVALS_LIMIT} RETURNING id` },
         ])
         const created = results.at(-1)
-        if (!created?.length) throw connectionsErrorDiagnostics.CONNECTIONS_DENIED({ action: approval.action, actor: approval.actor, connection: approval.name, waiting: WAITING_APPROVALS_LIMIT })
+        if (!created?.length) throw connectionsErrorDiagnostics.CONNECTIONS_DENIED({ action: approval.action, actor: approval.actor, connection: approval.name, owner: owner !== undefined, waiting: WAITING_APPROVALS_LIMIT })
       },
       async get(id) {
         await initialize()
@@ -953,6 +954,7 @@ export function createDatabaseConnectionStore(options: { activityRetention?: Con
             return undefined
           }
           const stored = v.parse(approvalRow, current)
+          if (deciding && !stored.input.startsWith(SEALED)) throw connectionsErrorDiagnostics.CONNECTIONS_INVALID_APPROVAL({ problem: "unsealed" })
           const approval = await toApproval(stored)
           const input = approval.input
           if (deciding && Date.parse(decidedAt) >= approval.createdAt.getTime() + TOOL_APPROVAL_TTL_MS && isRecord(input) && input.kind === "fetch" && (typeof input.tool === "string" || await patch.legacyTool?.(approval))) {
