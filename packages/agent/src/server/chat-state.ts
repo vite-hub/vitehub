@@ -60,13 +60,17 @@ export function getAgentChatOptions(agent: unknown): AgentChatOptions | undefine
   return getChatCapabilityOptions(getAgentCapabilities(agent)) || definition.chat
 }
 
+export function getChannelDriverKind(agent: unknown, channelId: string | undefined): unknown {
+  if (!isRuntimeRecord(agent)) return undefined
+  const channel = channelId && isRuntimeRecord(agent.channels) ? agent.channels[channelId] : undefined
+  const channelAgent = isRuntimeRecord(channel) && channel.driver ? channelDriverAgents(agent).find(found => found.channel === channelId)?.agent : undefined
+  return Reflect.get(channelAgent ?? agent, baseAgentDriverKind)
+}
+
 export function getChannelChatOptions(agent: unknown, channelId: string | undefined, options: AgentChatOptions | undefined): AgentChatOptions | undefined {
-  const agentDriverKind = isRuntimeRecord(agent) ? Reflect.get(agent, baseAgentDriverKind) : undefined
-  if (!channelId || !isRuntimeRecord(agent) || !isRuntimeRecord(agent.channels)) return withDriverTriggerHistoryDefaults(options, agentDriverKind)
-  const channel = agent.channels[channelId]
-  if (!isRuntimeRecord(channel)) return withDriverTriggerHistoryDefaults(options, agentDriverKind)
-  const channelAgent = channel.driver ? channelDriverAgents(agent).find(found => found.channel === channelId)?.agent : undefined
-  const driverKind = channelAgent ? Reflect.get(channelAgent, baseAgentDriverKind) : agentDriverKind
+  const driverKind = getChannelDriverKind(agent, channelId)
+  const channel = channelId && isRuntimeRecord(agent) && isRuntimeRecord(agent.channels) ? agent.channels[channelId] : undefined
+  if (!isRuntimeRecord(channel)) return withDriverTriggerHistoryDefaults(options, driverKind)
   const merged = isRuntimeRecord(channel.messages) ? { ...options, ...channel.messages } : options
   return withDriverTriggerHistoryDefaults(
     channel.transcripts === undefined ? merged : { ...merged, transcripts: channel.transcripts as AgentChatOptions["transcripts"] },

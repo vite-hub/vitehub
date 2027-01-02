@@ -73,7 +73,7 @@ import { chatContextModelText, isChatReplyPartType } from "./internal/chat-messa
 export { isArrayBufferValue, isBlobValue, isUint8ArrayValue } from "./messages.ts"
 import { approveAgentToolRequest, executeApprovedAgentTool, withAgentToolExecutionBudget, withPluginToolHooks } from "./tool-runtime.ts"
 import { agentInvocationTraceIdContextKey, createAgentStreamEventTracer, rememberProviderUsage, traceAgentEvent, traceAgentInputAttachments } from "./trace.ts"
-import { attachmentBatches, attachmentFetchFailure, inputAttachmentEntry, retainedUserMessages, selectedOutAttachments } from "./internal/input-attachments.ts"
+import { attachmentBatches, attachmentFetchFailure, inputAttachmentEntry, overLimitAttachmentNote, retainedUserMessages, selectedOutAttachments } from "./internal/input-attachments.ts"
 import type { InputAttachmentOrigin, InputAttachmentsReport } from "./internal/input-attachments.ts"
 
 import type { HarnessEvent, Session, Turn } from "ai-harnesses"
@@ -2075,6 +2075,10 @@ function isPdf(part: AttachmentPart): boolean {
 
 const overBudgetAttachmentCodes = new Set(["AGENT_R0702", "AGENT_R0705", "AGENT_R0706", "AGENT_R0707"])
 
+function isOverBudgetError(error: unknown): boolean {
+  return isRuntimeRecord(error) && typeof error.code === "string" && overBudgetAttachmentCodes.has(error.code)
+}
+
 const providerAttachmentConcurrency = 6
 
 async function mapProviderAttachments<T, R>(items: readonly T[], worker: (item: T) => Promise<R>): Promise<R[]> {
@@ -2133,7 +2137,8 @@ async function prepareAttachments(runtime: Session, context: AgentAdapterRunCont
   }
   let remaining = maxBytes
   const resolved = new Map<AttachmentPart, Uint8Array>()
-  for (const batch of attachmentBatches(current, () => remaining)) {
+  const required = new Set(currentInputAttachments(context.messages, context.runtime.run?.messageId))
+  for (const batch of attachmentBatches([...required], () => remaining)) {
     const results = await Promise.allSettled(batch.map(part => attachmentBytes(part, remaining)))
     for (const [index, item] of results.entries()) {
       const part = batch[index]!
@@ -2148,6 +2153,19 @@ async function prepareAttachments(runtime: Session, context: AgentAdapterRunCont
       resolved.set(part, item.value)
     }
   }
+  for (const batch of attachmentBatches(current.filter(part => !required.has(part)), () => remaining)) {
+    const results = remaining > 0 ? await Promise.allSettled(batch.map(part => attachmentBytes(part, remaining))) : []
+    for (const [index, part] of batch.entries()) {
+      const item = results[index]
+      if (item?.status === "rejected" && !isOverBudgetError(item.reason)) throw item.reason
+      if (item?.status !== "fulfilled" || item.value.byteLength > remaining) {
+        report.skipped.push({ ...entry(part, "current"), reason: "byte-budget" })
+        continue
+      }
+      remaining -= item.value.byteLength
+      resolved.set(part, item.value)
+    }
+  }
   for (const batch of attachmentBatches(history, () => remaining)) {
     const results = remaining > 0 ? await Promise.allSettled(batch.map(part => attachmentBytes(part, remaining))) : []
     for (const [index, part] of batch.entries()) {
@@ -2157,8 +2175,7 @@ async function prepareAttachments(runtime: Session, context: AgentAdapterRunCont
       }
       const item = results[index]!
       if (item.status === "rejected") {
-        const code = isRuntimeRecord(item.reason) ? item.reason.code : undefined
-        report.skipped.push({ ...entry(part, "history"), reason: typeof code === "string" && overBudgetAttachmentCodes.has(code) ? "byte-budget" : attachmentFetchFailure(item.reason) })
+        report.skipped.push({ ...entry(part, "history"), reason: isOverBudgetError(item.reason) ? "byte-budget" : attachmentFetchFailure(item.reason) })
         continue
       }
       if (item.value.byteLength > remaining) {
@@ -3643,7 +3660,11 @@ async function startProviderDriver<
     () => finalizeDeferredRuntime(state),
   )
   const replayAttachments = (!preservesProviderSession || resumeFailed) && context.messages.length > 1
-  const prompt = providerPrompt(context.messages, resumed, context.prompt, replayAttachments) || (attachments?.length ? `Inspect the attached ${attachments.some(item => item.type === "file") ? "file" : "image"}.` : undefined)
+  const overLimitNotes = attachmentReport.skipped.filter(item => item.origin === "current" && item.reason === "byte-budget").map(overLimitAttachmentNote)
+  const prompt = [
+    providerPrompt(context.messages, resumed, context.prompt, replayAttachments) || (attachments?.length ? `Inspect the attached ${attachments.some(item => item.type === "file") ? "file" : "image"}.` : undefined),
+    ...overLimitNotes,
+  ].filter(Boolean).join("\n")
   if (!prompt) throw agentDiagnostics.AGENT_R0718({ message: "[vitehub] Provider Agent Driver invocation requires a prompt, user message, or attachment." })
   effectiveSignal?.throwIfAborted()
   const promptContext = await plugins?.submit(providerSubmittedPrompt(context.messages, context.prompt, replayAttachments, resumed), resumed) ?? []

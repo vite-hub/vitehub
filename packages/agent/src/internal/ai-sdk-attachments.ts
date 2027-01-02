@@ -1,6 +1,6 @@
 import { isArrayBufferValue, isAttachmentBlob, isAttachmentData, isAttachmentPart, isUint8ArrayValue, resolveAttachmentData } from "../messages.ts"
 import { agentDiagnostics } from "../runtime-diagnostics.ts"
-import { attachmentBatches, retainedUserMessages } from "./input-attachments.ts"
+import { attachmentBatches, overLimitAttachmentNote, retainedUserMessages } from "./input-attachments.ts"
 import { isRuntimeRecord } from "./runtime-type.ts"
 
 import type { AttachmentData, AttachmentPart, Message, MessagePart } from "../messages.ts"
@@ -101,13 +101,14 @@ export async function resolveModelAttachments(messages: Message[], options: Agen
     && (currentMessageId === null ? messageIndex !== currentMessageIndex : message.id !== currentMessageId)
   const retained = new Set(retainedUserMessages(messages, currentMessageId ?? undefined))
   const currentParts: AttachmentPart[] = []
+  const retainedParts: AttachmentPart[] = []
   const historyParts: AttachmentPart[] = []
   for (const [messageIndex, message] of messages.entries()) {
     if (message.role !== "user") continue
-    const target = isHistorical(message, messageIndex) && !retained.has(message) ? historyParts : currentParts
+    const target = !isHistorical(message, messageIndex) ? currentParts : retained.has(message) ? retainedParts : historyParts
     for (const part of message.parts) if (isAttachmentPart(part)) target.push(part)
   }
-  const resolvedParts = new Map<AttachmentPart, AttachmentPart | undefined>()
+  const resolvedParts = new Map<AttachmentPart, MessagePart | undefined>()
   for (const batch of attachmentBatches(currentParts, () => remainingBytes)) {
     const results = await Promise.allSettled(batch.map(part => resolveModelAttachmentPart(part, remainingBytes)))
     for (const [index, item] of results.entries()) {
@@ -115,6 +116,19 @@ export async function resolveModelAttachments(messages: Message[], options: Agen
       assertAttachmentWithinLimit(part, part.size, remainingBytes)
       if (item.status === "rejected") throw item.reason
       assertAttachmentWithinLimit(part, item.value.byteLength, remainingBytes)
+      remainingBytes -= item.value.byteLength
+      resolvedParts.set(part, item.value.part)
+    }
+  }
+  for (const batch of attachmentBatches(retainedParts, () => remainingBytes)) {
+    const results = remainingBytes > 0 ? await Promise.allSettled(batch.map(part => resolveModelAttachmentPart(part, remainingBytes))) : []
+    for (const [index, part] of batch.entries()) {
+      const item = results[index]
+      if (item?.status === "rejected" && !(isRuntimeRecord(item.reason) && item.reason.code === "AGENT_R0007")) throw item.reason
+      if (item?.status !== "fulfilled" || item.value.byteLength > remainingBytes) {
+        resolvedParts.set(part, { text: overLimitAttachmentNote(part), type: "text" })
+        continue
+      }
       remainingBytes -= item.value.byteLength
       resolvedParts.set(part, item.value.part)
     }
