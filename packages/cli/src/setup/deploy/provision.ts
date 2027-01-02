@@ -3,7 +3,7 @@ import { mergeProvisionState, readProvisionState, writeProvisionState } from "@v
 
 import { cliErrorDiagnostics } from "../../error-diagnostics.ts"
 import { confirmOnTerminal } from "../../interactive.ts"
-import { isProvisionHost, provisionActionStatus, provisionHostEnv, provisionStateFile, writeProvisionActions } from "../../provision.ts"
+import { isProvisionHost, provisionAccountTimeout, provisionActionStatus, provisionHostEnv, provisionStateFile, writeProvisionActions } from "../../provision.ts"
 import { setupFailure, setupExitCodes } from "../envelope.ts"
 
 import type { ViteHubCliContext } from "@vite-hub/internal/cli"
@@ -68,7 +68,9 @@ export async function provisionForDeploy(input: DeployProvisionInput, context: V
   const root = loaded.rootDir
   await readProvisionState(root)
 
+  const timeout = provisionAccountTimeout(input.credentials, env)
   const plan = await planProvisionSteps(host, steps, {
+    ...(timeout && { loginTimeout: `${timeout.why} ${timeout.fix}` }),
     env,
     fetch: context.fetch ?? globalThis.fetch,
     logger: {
@@ -77,6 +79,7 @@ export async function provisionForDeploy(input: DeployProvisionInput, context: V
     },
   })
   if (!plan.checked) {
+    if (timeout) throw setupFailure(timeout, setupExitCodes.error)
     throw setupFailure(cliErrorDiagnostics.SETUP_DEPLOY_PROVISION_UNCHECKED({ host, missing: missingCredential(host, env, input.link), warnings: plan.warnings.join(" ") }), setupExitCodes.inputNeeded, { rerun: input.rerun })
   }
 

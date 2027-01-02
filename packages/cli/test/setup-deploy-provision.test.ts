@@ -404,6 +404,21 @@ describe("vitehub deploy provisions the host", () => {
     expect(d1.contexts[0]!.env.CLOUDFLARE_ACCOUNT_ID).toBe("acc-linked")
   })
 
+  it("reports a timed out account lookup when deploy needs the account", async () => {
+    const root = await builtProject("cloudflare")
+    const hosts = await fakeHosts()
+    const result = await runSetup<DeployJson>(["deploy", "--yes", "--json"], root, hosts.env, {
+      provisionSteps: () => [fakeD1().step],
+      runHostCli: async (_, args) => args.includes("whoami")
+        ? { exitCode: null, timedOut: true, stdout: "" }
+        : { exitCode: 0, stdout: JSON.stringify({ type: "oauth", token: "login-token" }) },
+    })
+
+    expect(result.exitCode).toBe(1)
+    expect(result.json.error?.code).toBe("SETUP_ACCOUNT_TIMEOUT")
+    expect(await hosts.calls()).toEqual([])
+  })
+
   it("fails before any deploy write when the login cannot provision", async () => {
     const root = await builtProject("cloudflare")
     const hosts = await fakeHosts()

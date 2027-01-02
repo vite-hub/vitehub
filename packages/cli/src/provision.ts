@@ -4,6 +4,8 @@ import { getProvisionStatePath, mergeProvisionState, readProvisionState, writePr
 import { relative } from "pathe"
 import { planProvisionSteps, resolveCloudflareProvisionConfig, resolveVercelProvisionConfig } from "@vite-hub/internal/provision"
 
+import { cliErrorDiagnostics } from "./error-diagnostics.ts"
+
 import type { ViteHubCliCommandNamespace, ViteHubCliContext, ViteHubCliProvision } from "@vite-hub/internal/cli"
 import type { HostCredentials } from "@vite-hub/internal/host-credentials"
 import type {
@@ -192,14 +194,17 @@ function hasHostCredentials(host: ProvisionProvider, env: ProvisionFeatureContex
   return Boolean(host === "cloudflare" ? resolveCloudflareProvisionConfig(env) : resolveVercelProvisionConfig(env))
 }
 
+export function provisionAccountTimeout(credentials: HostCredentials, env: NodeJS.ProcessEnv) {
+  if (credentials.ok && credentials.accountTimedOut && !env.CLOUDFLARE_ACCOUNT_ID?.trim()) return cliErrorDiagnostics.SETUP_ACCOUNT_TIMEOUT()
+}
+
 async function withHostCredentials(host: ProvisionProvider, context: ProvisionFeatureContext, projectRoot: string, link?: SetupLink): Promise<ProvisionFeatureContext> {
   const credentials = await resolveHostCredentials(host, { cwd: host === "vercel" ? projectRoot : context.rootDir, env: context.env, ...(context.runHostCli ? { run: context.runHostCli } : {}) })
   const target = host === "vercel" ? await (await import("./setup/deploy/vercel.ts")).resolveVercelTarget(projectRoot, context.env, link) : link
   const env = provisionHostEnv(context.env, credentials, target)
   if (!credentials.ok && credentials.unknown === "timeout") return { ...context, env, loginTimeout: credentials.fix }
-  if (credentials.ok && credentials.accountTimedOut && !env.CLOUDFLARE_ACCOUNT_ID) {
-    return { ...context, env, loginTimeout: "Wrangler did not answer in time to read the Cloudflare account. Run the command again, or set CLOUDFLARE_ACCOUNT_ID." }
-  }
+  const timeout = provisionAccountTimeout(credentials, env)
+  if (timeout) return { ...context, env, loginTimeout: `${timeout.why} ${timeout.fix}` }
   return { ...context, env }
 }
 
