@@ -245,6 +245,19 @@ describe("links without a foreign key in new tables", { timeout: 60_000 }, () =>
     expect(await project.folders()).toEqual([])
   })
 
+  it("checks namespace members re-exported from local imports", async () => {
+    const project = await createProject("sqlite")
+    await project.write("server/schema/columns.ts", ["export const columns = { customerId: text('customer_id') }"])
+    await project.write("server/schema/index.ts", ["import { columns } from './columns'", "export { columns as feedbackColumns }"])
+    await project.define([
+      "import * as fields from '../../schema/index'",
+      customers,
+      "const feedback = table('feedback', fields.feedbackColumns)",
+    ], "customers, feedback")
+    expect((await project.generate()).stderr).toContain("server/schema/columns.ts:2 feedback.customer_id")
+    expect(await project.folders()).toEqual([])
+  })
+
   it("checks imported columns and reads the reason in their source file", async () => {
     const project = await createProject("sqlite")
     const write = (comment: string) => project.write("server/schema/columns.ts", [

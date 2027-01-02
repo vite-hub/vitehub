@@ -71,8 +71,16 @@ function collectModules(file: string, alias: Record<string, string>, matchPaths:
 
 type Constants = ReadonlyMap<string, Expression>
 
+function memberKey(value: Expression | undefined) {
+  if (value?.type !== "MemberExpression" || value.object.type !== "Identifier") return
+  const name = value.computed ? staticString(value.property) : value.property.type === "Identifier" ? value.property.name : undefined
+  if (name !== undefined) return { namespace: value.object.name, name }
+}
+
 function localValue(argument: Argument | undefined, constants: Constants): Expression | undefined {
   const value = argumentExpression(argument)
+  const member = memberKey(value)
+  if (member && !constants.has(member.namespace)) return constants.get(`${member.namespace}.${member.name}`) ?? value
   return value?.type === "Identifier" ? constants.get(value.name) : value
 }
 
@@ -120,6 +128,10 @@ function exportedValues(module: ScannedModule) {
   return { exported, values }
 }
 
+function importedName(specifier: Extract<Node, { type: "ImportDefaultSpecifier" | "ImportSpecifier" }>) {
+  return specifier.type === "ImportDefaultSpecifier" ? "default" : specifier.imported.type === "Identifier" ? specifier.imported.name : specifier.imported.value
+}
+
 function resolveExport(module: ScannedModule, name: string, imports: WeakMap<Node, ScannedModule>, seen = new Set<ScannedModule>()): { module: ScannedModule, value: Expression, values: Constants } | undefined {
   if (seen.has(module)) return
   seen.add(module)
@@ -132,6 +144,20 @@ function resolveExport(module: ScannedModule, name: string, imports: WeakMap<Nod
     if (statement.type === "ExportNamedDeclaration") {
       const match = statement.specifiers.find(item => item.exported.type === "Identifier" && item.exported.name === name)
       if (match?.local.type === "Identifier") return resolveExport(dependency, match.local.name, imports, seen)
+    }
+  }
+  for (const statement of module.program.body) {
+    const local = statement.type === "ExportDefaultDeclaration" && name === "default" ? statement.declaration
+      : statement.type === "ExportNamedDeclaration" && !statement.source
+        ? statement.specifiers.find(item => item.exported.type === "Identifier" && item.exported.name === name)?.local
+        : undefined
+    if (local?.type !== "Identifier") continue
+    for (const entry of module.program.body) {
+      if (entry.type !== "ImportDeclaration") continue
+      const dependency = imports.get(entry)
+      const specifier = entry.specifiers.find(item => item.local.name === local.name)
+      if (!dependency || !specifier || specifier.type === "ImportNamespaceSpecifier") continue
+      return resolveExport(dependency, importedName(specifier), imports, seen)
     }
   }
   if (name === "default") return
@@ -149,19 +175,36 @@ function readSchemaColumns(modules: Iterable<ScannedModule>, imports: WeakMap<No
   for (const module of modules) {
     const { program } = module
     const imported = new Map<string, Expression>()
+    const namespaces = new Map<string, ScannedModule>()
     const tableNames = new Set(["table", "pgTable", "sqliteTable"])
     for (const statement of program.body) {
       if (statement.type !== "ImportDeclaration") continue
       const dependency = imports.get(statement)
       for (const specifier of statement.specifiers) {
-        if (specifier.type === "ImportNamespaceSpecifier") continue
-        const name = specifier.type === "ImportDefaultSpecifier" ? "default" : specifier.imported.type === "Identifier" ? specifier.imported.name : specifier.imported.value
+        if (specifier.type === "ImportNamespaceSpecifier") {
+          if (dependency) namespaces.set(specifier.local.name, dependency)
+          continue
+        }
+        const name = importedName(specifier)
         if (tableNames.has(name)) tableNames.add(specifier.local.name)
         const binding = dependency && resolveExport(dependency, name, imports)
         if (!binding) continue
         imported.set(specifier.local.name, binding.value)
         owners.set(binding.value, binding)
       }
+    }
+    if (namespaces.size) {
+      walk(program, (node) => {
+        if (node.type !== "MemberExpression") return
+        const member = memberKey(node)
+        if (!member) return
+        const dependency = namespaces.get(member.namespace)
+        if (!dependency) return
+        const binding = resolveExport(dependency, member.name, imports)
+        if (!binding) return
+        imported.set(`${member.namespace}.${member.name}`, binding.value)
+        owners.set(binding.value, binding)
+      })
     }
     const active = new Set<Factory>()
     const visit = (root: Node, bindings: Constants, factories: ReadonlyMap<string, Factory>) => {
