@@ -6,7 +6,7 @@ import { applyD1MigrationFiles, readD1LedgerOf } from "../internal/d1-ledger.ts"
 import { hubMigrationIdentitiesTable, hubMigrationsTable, ledgerUpgradeProblem, ledgerUpgradeStatements, matchHubMigrations, matchLedger, matchRenamedRows, numberMigrationFolders, toLedgerRow } from "../internal/migration-ledger.ts"
 import { batchD1Files, quoteIdentifier, splitSqlStatements, withoutNewTableDataLoss } from "../internal/migration-sql.ts"
 import { createPostgresLedger, defaultLedgerSchema, findPostgresLedger, insertPostgresLedgerRows, postgresLedgerTable, sqlString } from "../internal/postgres-ledger.ts"
-import { matchSqliteRecordedHistory, recordedLedgerTables, sqliteMigrationsTable as migrationsTable } from "../internal/sqlite-ledger.ts"
+import { isEmptySqlite, matchSqliteRecordedHistory, recordedLedgerTables, sqliteMigrationsTable as migrationsTable, withoutEmptyDatabaseDataLoss } from "../internal/sqlite-ledger.ts"
 import { protectSupabaseTables } from "../internal/supabase-tables.ts"
 import { isPostgresGroupUpToDate, tryReadSqliteFastPath } from "./migrate-fast-path.ts"
 import { isFileBackedWasmSqliteClient } from "./wasm-sqlite-files.ts"
@@ -209,11 +209,11 @@ export function resolveDataLossApproval(shipped: DataLossApproval, env: string |
 
 type PendingEntry = { migration: StartMigration, name: string }
 
-function planByName(
+async function planByName(
   databases: ReadonlyArray<Pick<StartMigrationDatabase, "migrations" | "name">>,
   { applied, hashes }: { applied: Set<string>, hashes: Map<string, Set<string>> },
-  { allowDataLoss, dialect, place }: { allowDataLoss?: DataLossApproval, dialect: "postgresql" | "sqlite", place: "Postgres database" | "SQLite file" },
-): PendingEntry[] {
+  { allowDataLoss, dialect, isEmpty, place }: { allowDataLoss?: DataLossApproval, dialect: "postgresql" | "sqlite", isEmpty?: () => Promise<boolean>, place: "Postgres database" | "SQLite file" },
+): Promise<PendingEntry[]> {
   const shared = databases.length > 1
   const separate = place === "SQLite file" ? "separate SQLite files" : "a separate Postgres database for each"
   const seen = new Map<string, { hash: string, name: string }>()
@@ -244,7 +244,8 @@ function planByName(
   }
   const ordered = [...pending.values()].sort((a, b) => a.migration.when - b.migration.when || a.migration.name.localeCompare(b.migration.name))
   if (allowDataLoss === true) return ordered
-  const checked = withoutNewTableDataLoss(ordered.map(({ migration }) => migration), dialect)
+  const found = withoutNewTableDataLoss(ordered.map(({ migration }) => migration), dialect)
+  const checked = isEmpty ? await withoutEmptyDatabaseDataLoss(found, isEmpty) : found
   for (const database of databases) {
     const losses = checked.flatMap((migration, index) => ordered[index]!.name === database.name && !approved.has(migration.name)
       ? migration.dataLoss.map(loss => `${migration.name}: ${loss.reason}: ${loss.statement}`)
@@ -351,7 +352,8 @@ async function planD1(client: D1HttpClient, database: StartMigrationDatabase, op
   const pending = files.filter(file => !ledger.applied.has(file.name))
   const checked = withoutNewTableDataLoss(pending, "sqlite")
   if (options.allowDataLoss !== true) {
-    const losses = checked.flatMap(file => allowsDataLoss(options.allowDataLoss, database.name, file.tag) ? [] : file.dataLoss.map(loss => `${file.tag}: ${loss.reason}: ${loss.statement}`))
+    const refused = await withoutEmptyDatabaseDataLoss(checked, () => isEmptySqlite(client.query, [ledger.table]))
+    const losses = refused.flatMap(file => allowsDataLoss(options.allowDataLoss, database.name, file.tag) ? [] : file.dataLoss.map(loss => `${file.tag}: ${loss.reason}: ${loss.statement}`))
     if (losses.length) throw databaseErrorDiagnostics.DATABASE_MIGRATION_DATA_LOSS({ database: database.name, statements: losses })
   }
   return { batches: batchD1Files(pending, checked), client, database: { ...database, d1: database.d1 }, ledger }
@@ -544,7 +546,8 @@ async function planSqlite(databases: StartMigrationDatabase[], options: MigrateO
   for (const plan of plans.values()) {
     const { applied, hashes, upgrade } = await readLedger(plan.client, plan.databases)
     plan.upgrade = upgrade
-    plan.pending = planByName(plan.databases, { applied, hashes }, { allowDataLoss: options.allowDataLoss, dialect: "sqlite", place: "SQLite file" })
+    const isEmpty = () => isEmptySqlite(async sql => (await plan.client.execute(sql)).rows, plan.databases.map(database => database.sqliteHistory?.table))
+    plan.pending = await planByName(plan.databases, { applied, hashes }, { allowDataLoss: options.allowDataLoss, dialect: "sqlite", isEmpty, place: "SQLite file" })
   }
   return [...plans.values()]
 }
@@ -967,7 +970,7 @@ async function planPostgres(sql: PostgresMigrationSql, group: PostgresTarget[], 
   }
   if (adoptedRows.length) await insertPostgresLedgerRows(sql, ledger, adoptedRows)
   const applied = new Set([...match.applied, ...history.adopted])
-  const pending = planByName(databases, { applied, hashes: ledgerHashes(rows, match.backfill) }, { allowDataLoss: options.allowDataLoss, dialect: "postgresql", place: "Postgres database" })
+  const pending = await planByName(databases, { applied, hashes: ledgerHashes(rows, match.backfill) }, { allowDataLoss: options.allowDataLoss, dialect: "postgresql", place: "Postgres database" })
   return { adopted, ledger, pending, ...queued && { queued } }
 }
 

@@ -19,7 +19,7 @@ import { migrationSqlFile, readMigrations, readPendingMigration } from "./migrat
 import { hubMigrationIdentitiesTable, hubMigrationsTable, ledgerUpgradeProblem, ledgerUpgradeStatements, matchLedger, matchRenamedRows, toLedgerRow } from "./migration-ledger.ts"
 import { addStatementBreakpoints, migrationParts, quoteIdentifier, withoutNewTableDataLoss } from "./migration-sql.ts"
 import { postgresLedgerTable } from "./postgres-ledger.ts"
-import { matchSqliteRecordedHistory, recordedLedgerTables, sqliteMigrationsTable } from "./sqlite-ledger.ts"
+import { isEmptySqlite, matchSqliteRecordedHistory, recordedLedgerTables, sqliteMigrationsTable, withoutEmptyDatabaseDataLoss } from "./sqlite-ledger.ts"
 
 import type { Client as LibsqlClient } from "@libsql/client"
 import type postgres from "postgres"
@@ -432,19 +432,23 @@ export async function readMigrationPlan(
     }
     const entries = readMigrations(database.migrationsDir, database.name, { flat: target.kind === "d1-http" })
     if (target.kind === "d1-http") {
-      const ledger = await readD1Ledger(createD1Query(target, fail, options.fetch), database, entries)
+      const query = createD1Query(target, fail, options.fetch)
+      const ledger = await readD1Ledger(query, database, entries)
       const pending = listD1Migrations(database.migrationsDir)
         .filter(file => !ledger.applied.has(file.name))
         .map(file => readPendingMigration(database.migrationsDir, file.tag, entries, database.dialect))
       const adopted = ledger.adopted.map(migration => ({ from: migration.from, name: migration.tag }))
-      return [undefined, { adopted, applied: ledger.applied.size, database: database.name, pending: withoutNewTableDataLoss(pending), target: describeTarget(target, options.projectRoot) }]
+      return [undefined, { adopted, applied: ledger.applied.size, database: database.name, pending: await withoutEmptyDatabaseDataLoss(withoutNewTableDataLoss(pending), () => isEmptySqlite(query, [ledger.table])), target: describeTarget(target, options.projectRoot) }]
     }
-    const ledgers = !entries.length || (target.kind === "local" && !existsSync(target.path))
+    const missing = target.kind === "local" && !existsSync(target.path)
+    const ledgers = !entries.length || missing
       ? { recorded: [] }
       : await withSqliteClient(target, client => readSqliteLedgers(client, recordedLedgerTables(database.cloudflare?.migrationsTable)))
     const match = matchSqliteLedgers(ledgers, entries, database)
     if ("problem" in match) return [databaseErrorDiagnostics.DATABASE_MIGRATION_CHECK_FAILED({ database: database.name, problem: match.problem }), undefined]
-    return [undefined, buildMigrationPlan(database, target, options, entries, match.applied, match.adopted)]
+    const plan = buildMigrationPlan(database, target, options, entries, match.applied, match.adopted)
+    const pending = await withoutEmptyDatabaseDataLoss(plan.pending, async () => missing || await withSqliteClient(target, client => isEmptySqlite(async sql => (await client.execute(sql)).rows, [database.cloudflare?.migrationsTable])))
+    return [undefined, { ...plan, pending }]
   }
   catch (error) {
     return migrationCheckError(database, error)

@@ -1,12 +1,42 @@
-import { d1MigrationNamesFile } from "./d1-ledger.ts"
-import { findRenumbered, hubMigrationsTable, matchHubMigrations, matchRecordedNames, nameLedgerTables } from "./migration-ledger.ts"
+import { d1MigrationNamesFile, readRowValue } from "./d1-ledger.ts"
+import { findRenumbered, hubMigrationIdentitiesTable, hubMigrationsTable, matchHubMigrations, matchRecordedNames, nameLedgerTables } from "./migration-ledger.ts"
+import { quoteIdentifier } from "./sql-identifier.ts"
 
 import type { LedgerMigration, NamedMigration } from "./migration-ledger.ts"
+import type { DataLossMigration } from "./migration-sql.ts"
 
 export const sqliteMigrationsTable = "__drizzle_migrations"
 
 export function recordedLedgerTables(table?: string): string[] {
   return [...new Set([...nameLedgerTables, ...table ? [table] : []])]
+}
+
+/**
+ * Whether a SQLite or D1 database held nothing before the run: no table or view besides the migration tables and the
+ * names that SQLite (`sqlite_`) and D1 (`_cf_`) reserve, and no recorded migration. Both reads must return a value, so a
+ * database that does not answer is not empty.
+ */
+export async function isEmptySqlite(query: (sql: string) => Promise<ArrayLike<unknown>>, migrationsTables: ReadonlyArray<string | undefined>): Promise<boolean> {
+  const ledgers = new Set<unknown>([sqliteMigrationsTable, hubMigrationIdentitiesTable, ...nameLedgerTables, ...migrationsTables])
+  try {
+    const [found] = Array.from(await query("SELECT json_group_array(name) AS names FROM sqlite_master WHERE type IN ('table', 'view') AND name NOT GLOB 'sqlite_*' AND name NOT GLOB '_cf_*'"))
+    const names: string[] = JSON.parse(String(readRowValue(found, "names", 0)))
+    if (!names.every(name => ledgers.has(name))) return false
+    for (const name of names) {
+      const [recorded] = Array.from(await query(`SELECT count(*) AS count FROM ${quoteIdentifier(name)}`))
+      if (Number(readRowValue(recorded, "count", 0)) !== 0) return false
+    }
+    return true
+  }
+  catch {
+    return false
+  }
+}
+
+/** Removes the data loss that `withoutNewTableDataLoss()` kept when the database was empty before the run. It asks only when some is left. */
+export async function withoutEmptyDatabaseDataLoss<T extends DataLossMigration>(migrations: T[], isEmpty: () => Promise<boolean>): Promise<T[]> {
+  if (migrations.every(migration => !migration.dataLoss.length) || !await isEmpty()) return migrations
+  return migrations.map(migration => ({ ...migration, dataLoss: [] }))
 }
 
 export function matchSqliteRecordedHistory(entries: readonly LedgerMigration[], applied: ReadonlySet<string>, recordedLedgers: ReadonlyArray<{ names: string[], table: string }>, readFiles: () => readonly NamedMigration[], database: string, wranglerTable: boolean, identities?: ReadonlyMap<string, string>): Map<string, string> | { problem: string } {

@@ -1637,6 +1637,30 @@ describe("vitehub database migrate with D1 over HTTP", () => {
     }
   })
 
+  it("accepts a full history on an empty database and refuses its data loss on a database with tables", async () => {
+    const files = {
+      "0000_init.sql": "CREATE TABLE notes (id INTEGER PRIMARY KEY, tags TEXT);",
+      "0001_copy.sql": "UPDATE notes SET tags = (SELECT json_group_array(value) FROM json_each(notes.tags));",
+      "0002_drop.sql": "ALTER TABLE notes DROP COLUMN tags;",
+    }
+    const project = await handwrittenD1Project(files)
+    const empty = await createFakeD1(project.rootDir)
+    vi.stubGlobal("fetch", empty.fetch)
+    await expect(project.migrate(["--dry-run"])).resolves.toMatchObject({ exitCode: 0, stderr: "" })
+    await expect(project.migrate()).resolves.toMatchObject({ exitCode: 0, stderr: "" })
+    await expect(empty.rows("SELECT name FROM d1_migrations ORDER BY id")).resolves.toEqual(Object.keys(files).map(name => [name]))
+
+    const existing = await handwrittenD1Project(files)
+    const d1 = await createFakeD1(existing.rootDir, `${files["0000_init.sql"]} CREATE TABLE d1_migrations (name TEXT UNIQUE); INSERT INTO d1_migrations VALUES ('0000_init.sql');`)
+    vi.stubGlobal("fetch", d1.fetch)
+    for (const args of [["--dry-run"], []]) {
+      const refused = await existing.migrate(args)
+      expect(refused.exitCode).toBe(1)
+      expect(refused.stderr).toContain("ALTER TABLE notes DROP COLUMN tags")
+    }
+    await expect(d1.rows("SELECT name FROM pragma_table_info('notes')")).resolves.toEqual([["id"], ["tags"]])
+  })
+
   it("checks and applies numbered files in Wrangler order before unnumbered files", async () => {
     const project = await handwrittenD1Project({
       "!last.sql": "INSERT INTO notes (body) VALUES ('ready');",

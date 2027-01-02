@@ -224,7 +224,7 @@ function readD1Rows(payload: unknown, write: boolean): unknown[] | undefined {
   return rows.every(row => Array.isArray(row) || hasObjectTag(row)) ? rows : undefined
 }
 
-function readRowValue(row: unknown, key: string, index: number): unknown {
+export function readRowValue(row: unknown, key: string, index: number): unknown {
   if (Array.isArray(row)) return row[index]
   return hasObjectTag(row) ? row[key] : undefined
 }

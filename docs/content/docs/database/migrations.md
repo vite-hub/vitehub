@@ -38,7 +38,9 @@ pnpm vitehub database migrate
 To accept it, back up and run `migrate --allow-data-loss`, which also skips the check.
 
 ::details{summary="Tables the data loss check skips"}
-The check skips tables that an earlier migration in the run created or dropped, but not a SQLite rebuild. On Postgres, a name without a schema counts until the run drops or renames the table, or runs a statement that can change the search path, and `TRUNCATE` needs `ONLY` and no `CASCADE`. After a SQLite temporary table, later losses stay in the check.
+On SQLite, libSQL, and D1 over HTTP, the check skips a database that has no tables, no views, and no recorded migrations.
+
+On other databases, it skips tables that an earlier migration in the run created or dropped, but not a SQLite rebuild. On Postgres, a name without a schema counts until the run drops or renames the table, or runs a statement that can change the search path, and `TRUNCATE` needs `ONLY` and no `CASCADE`. After a SQLite temporary table, later losses stay in the check.
 ::
 
 | Database | The check reads |
