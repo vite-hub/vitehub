@@ -55,66 +55,7 @@ const tags = ref(["vue", "nuxt"]);
 
 ## From Reka UI
 
-What to use in ViteHub UI for each Reka UI 2.11 component.
-
-| Reka UI | ViteHub UI |
-| --- | --- |
-| Accordion | `@ui-sdk/vue/accordion` |
-| AlertDialog | `@ui-sdk/vue/alert-dialog` |
-| AspectRatio | Use CSS: `aspect-ratio: 16 / 9` on the element. |
-| Autocomplete | `@ui-sdk/vue/autocomplete` |
-| Avatar | `@ui-sdk/vue/avatar` |
-| Calendar | `@ui-sdk/vue/calendar` |
-| Checkbox | `@ui-sdk/vue/checkbox`, with `CheckboxGroup` for a group |
-| Collapsible | `@ui-sdk/vue/collapsible` |
-| ColorArea, ColorField, ColorSlider, ColorSwatch, ColorSwatchPicker | `@ui-sdk/vue/color-picker`: `ColorPickerArea`, `ColorPickerInput`, `ColorPickerSlider`, `ColorPickerSwatches` |
-| Combobox | `@ui-sdk/vue/combobox` |
-| ConfigProvider | Not needed. Parts read the direction from `dir`, and formatting parts follow the page language or take `locale`. |
-| ContextMenu | `@ui-sdk/vue/menu`, with `MenuContextTrigger` |
-| DateField | `@ui-sdk/vue/date-input` |
-| DatePicker | `@ui-sdk/vue/date-picker` |
-| DateRangeField, DateRangePicker | `@ui-sdk/vue/date-picker` with `mode="range"` |
-| Dialog | `@ui-sdk/vue/dialog` |
-| Drawer | `@ui-sdk/vue/drawer` |
-| DropdownMenu | `@ui-sdk/vue/menu` |
-| Editable | An `<input>` styled as text. Save on `@change`, and put the saved value back on Escape. For names in a list or a grid, `createInlineEdit` from `@ui-sdk/core`. |
-| Field | `@ui-sdk/vue/field` |
-| Form | A native `<form>` with a `Field` for each control. To send it to `server/forms/<name>.ts` and show the server's errors by `name`, use `useFormAction()` from `@vite-hub/forms/vue`. |
-| HoverCard | `@ui-sdk/vue/hover-card` |
-| Label | `@ui-sdk/vue/label` |
-| Listbox | `@ui-sdk/vue/listbox` |
-| Menubar | `@ui-sdk/vue/menubar` |
-| MonthPicker, MonthRangePicker, YearPicker, YearRangePicker | `@ui-sdk/vue/select` with the months or years, and two of them for a range |
-| NavigationMenu | `@ui-sdk/vue/navigation-menu` |
-| NumberField | `@ui-sdk/vue/number-input` |
-| Pagination | `@ui-sdk/vue/pagination` |
-| PinInput | `@ui-sdk/vue/otp-input` |
-| Popover | `@ui-sdk/vue/popover` |
-| Progress | `@ui-sdk/vue/progress`, or `@ui-sdk/vue/meter` for a value in a known range |
-| RadioGroup | `@ui-sdk/vue/radio` |
-| RangeCalendar | `@ui-sdk/vue/calendar` with `mode="range"` |
-| Rating | `@ui-sdk/vue/rating` |
-| ScrollArea | `@ui-sdk/vue/scroll-area` |
-| Select | `@ui-sdk/vue/select` |
-| Separator | `@ui-sdk/vue/separator` |
-| Slider | `@ui-sdk/vue/slider` |
-| Splitter | `@ui-sdk/vue/resizable` |
-| Stepper | `@ui-sdk/vue/tabs` for now. The kit may add a `stepper` entry. |
-| Switch | `@ui-sdk/vue/switch` |
-| Tabs | `@ui-sdk/vue/tabs` |
-| TagGroup | `@ui-sdk/vue/toggle` with `ToggleGroup` and `multiple` to select tags. For tags that people remove, a list with a remove `<button>` in each tag. |
-| TagsInput | `@vite-hub/kit/tags-input` |
-| TimeField | `@ui-sdk/vue/time-input` |
-| TimeRangeField | Two `TimeInput`s |
-| Toast | `@ui-sdk/vue/toast` |
-| Toggle | `@ui-sdk/vue/toggle` |
-| ToggleGroup | `@ui-sdk/vue/toggle`, with `ToggleGroup` |
-| Toolbar | `@ui-sdk/vue/toolbar` |
-| Tooltip | `@ui-sdk/vue/tooltip` |
-| Tree | `@ui-sdk/vue/tree` |
-| VisuallyHidden | Use CSS: `<span data-slot="visually-hidden">`, the ui-sdk convention, with the usual clip rule. |
-| Primitive (`as-child`) | The `#render` slot of each part |
-| FocusScope, DismissableLayer, Presence, RovingFocus | Built into the parts that need them. For your own parts, `createRovingFocus` and the other behaviors are in `@ui-sdk/core`. |
+See [Every Reka UI part](https://vitehub.dev/docs/ui/from-reka-ui#every-reka-ui-part) for the ViteHub UI replacement for each Reka UI 2.11 component.
 
 ## Styles
 

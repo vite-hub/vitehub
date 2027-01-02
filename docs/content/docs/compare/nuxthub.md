@@ -75,7 +75,7 @@ The codemod handles most rewrites and prints follow-ups for the rest:
 | Database | Uses Drizzle 1.0 in `server/databases/default/`. Replace `relations()` with `defineRelations()` and update `db.query` `where` callbacks to objects from the [Drizzle v1 to v2 guide](https://orm.drizzle.team/docs/relations-v1-v2). With `hub.db.casing`, the codemod declares each table with `snakeCase.table()` or `camelCase.table()`, because Drizzle 1.0 sets casing per table. Pass `TURSO_DATABASE_URL` or `DATABASE_URL` explicitly in `connection.url`. |
 | Migrations | ViteHub writes migrations to `server/databases/default/migrations/` and does not apply them during dev or build. Postgres keeps NuxtHub's migration files and reads `_hub_migrations`, also in `migrationsSchema`. For SQLite, libSQL, D1 HTTP, and Cloudflare D1 baselines, see [Keep an existing migrations table](/docs/database/migrations#keep-an-existing-migrations-table). |
 | Cache | Use `defineCachedHandler()` and `defineCachedFunction()` from `nitro/cache` with `vitehub.cache: true`, or mount any other unstorage driver under `nitro.storage.cache`. See [Cache server results](/docs/guides/cache-server-results). |
-| Cloudflare | Bindings keep the same names (`DB`, `KV`, `BLOB`). Pass `databaseId`, `namespaceId`, and `bucketName` so deploys reuse existing resources. Move Hyperdrive to `cloudflare.hyperdriveId` and rename `NUXT_HUB_CLOUDFLARE_*` vars to `CLOUDFLARE_*`. |
+| Cloudflare | Bindings keep the same names (`DB`, `KV`, `BLOB`). Pass `databaseId`, `namespaceId`, and `bucketName` so deploys reuse existing resources. Move `connection.hyperdriveId` to `cloudflare.hyperdriveId` and rename `NUXT_HUB_CLOUDFLARE_*` vars to `CLOUDFLARE_*`. |
 
 ### Modules that expect NuxtHub
 
