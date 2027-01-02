@@ -12,12 +12,12 @@ import type { CommentsDatabase } from "../src/operations-core/store.ts"
 const history = sqliteTable("history", { kind: text("kind").notNull() })
 
 const line = (kind: string): CommentWrites => (changed, database) => {
-  if (!("run" in database)) throw new Error("Expected SQLite")
+  if (!database.run) throw new Error("Expected SQLite")
   return [database.insert(history).select(sql`select ${kind} where ${changed}`)]
 }
 
 const broken: CommentWrites = (_changed, database) => {
-  if (!("run" in database)) throw new Error("Expected SQLite")
+  if (!database.run) throw new Error("Expected SQLite")
   return [database.run(sql`insert into missing_table values (1)`)]
 }
 
@@ -143,4 +143,17 @@ it("rejects app writes before a driver without write groups can save a partial c
   await expect(store.deleteMessage(threadId, replyId, Date.now(), line("remove"))).rejects.toThrow("require batch() or transaction()")
   expect(await read()).toEqual(before)
   expect(await lines()).toEqual([])
+})
+
+it("builds writes through a runtime database that forwards method reads", async () => {
+  const { database, lines, threadId } = await open()
+  const runtime = new Proxy(database, {
+    has: () => false,
+    get(target, key) {
+      const value: unknown = Reflect.get(target, key)
+      return typeof value === "function" ? value.bind(target) : value
+    },
+  })
+  await createCommentsStore(runtime).setStatus(threadId, "resolved", ada, 2, undefined, undefined, line("resolve"))
+  expect(await lines()).toEqual(["resolve"])
 })

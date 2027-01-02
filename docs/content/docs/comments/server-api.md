@@ -98,7 +98,7 @@ An app often keeps its own row for a comment change, such as a history line with
 const [error] = await comments.remove(threadId, {
   by: user,
   writes: (changed, database) => {
-    if (!("run" in database)) throw new Error("Expected SQLite")
+    if (!database.run) throw new Error("Expected SQLite")
     return [database.insert(history).select(sql`select ${user.id}, ${'thread.deleted'} where ${changed}`)]
   },
 })
@@ -106,7 +106,7 @@ if (error) throw error
 ```
 
 - `changed` is true in the Database only when this call changes the comment: `edit` gives new text or mentions, `resolve` or `reopen` changes the status, and `remove` or `removeMessage` finds what it deletes. Use it in the `where` of each statement. A repeated request then saves nothing.
-- Build the statements on `database` and return them without `await`. Use `"run" in database` for SQLite and `"execute" in database` for Postgres.
+- Build the statements on `database` and return them without `await`. Check `database.run` for SQLite and `database.execute` for Postgres.
 - When one statement fails, the comment does not change and the method rejects.
 - This needs a Database with `batch()` or transactions, such as D1, libSQL, or Postgres.
 

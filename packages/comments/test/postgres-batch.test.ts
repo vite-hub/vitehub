@@ -39,6 +39,7 @@ function withBatch(failAt?: number): CommentsDatabase {
     return await runPostgresBatch(pglite, group)
   }
   return new Proxy(pglite, {
+    has: () => false,
     get: (target, property) => property === "batch" ? batch : Reflect.get(target, property),
   }) as unknown as CommentsDatabase
 }
@@ -84,12 +85,12 @@ describe("comments on the Postgres db.batch()", () => {
     const comments = open(database)
     const [, thread] = await comments.create({ subject: { kind: "doc", id: "writes" }, body: "first", author: ada })
     const line: CommentWrites = (changed, target) => {
-      if (!("execute" in target)) throw new Error("Expected Postgres")
+      if (!target.execute) throw new Error("Expected Postgres")
       return [target.execute(sql`insert into history select 'reopen' where ${changed}`)]
     }
     await comments.resolve(thread!.id, { by: ada })
     await expect(comments.reopen(thread!.id, { by: ada, writes: (changed, target) => {
-      if (!("execute" in target)) throw new Error("Expected Postgres")
+      if (!target.execute) throw new Error("Expected Postgres")
       return [...line(changed, target), target.execute(sql`select 1 / 0`)]
     } })).rejects.toThrow()
     expect(await count("history")).toBe(0)
