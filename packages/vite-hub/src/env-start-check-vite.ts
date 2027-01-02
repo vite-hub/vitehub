@@ -95,18 +95,22 @@ export function renderEnvStartCheck(registry: EnvRuntimeRegistry | undefined, ho
  * server still starts. `vite dev` and prerendering do not check. The prerender build runs outside Vite, so it bundles
  * Env with the generated registry, and `useServerEnv()` works in a prerendered route.
  */
-export function envStartCheckVitePlugin(host: ViteHubHost, registry: () => EnvRuntimeRegistry | undefined): Plugin {
+export function envStartCheckVitePlugin(host: ViteHubHost, registry: () => EnvRuntimeRegistry | undefined, resolveProjectRoot: (viteRoot: string) => string): Plugin {
+  let projectRoot: string
   return {
     ...generatedNitroPlugin("vite-hub/env-start-check", envStartCheckPluginFile, () => startCheckPlugin),
     name: "vite-hub/env-start-check",
     apply: "build",
     enforce: "pre",
+    configResolved(config) {
+      projectRoot = resolveProjectRoot(config.root)
+    },
     nitro: {
       name: "vite-hub/env-start-check",
       setup(nitro) {
         nitro.hooks.hook("prerender:config", (config) => {
           config.plugins = config.plugins?.filter(plugin => !plugin.replace(/\\/g, "/").endsWith(`/.vitehub/nitro/${envStartCheckPluginFile}`))
-          config.alias = { ...createViteHubEnvImportAliases(nitro.options.rootDir), ...config.alias }
+          config.alias = { ...createViteHubEnvImportAliases(projectRoot), ...config.alias }
           if (config.noExternals !== true) config.noExternals = [...(config.noExternals || []), "vite-hub", "@vite-hub/env"]
         })
       },

@@ -133,20 +133,21 @@ describe("a Node build", () => {
   }, 30_000);
 });
 
-it("prerenders a route that reads Server Env", async ({ onTestFinished }) => {
-  const app = await mkdtemp(join(tmpdir(), "vitehub-env-prerender-"));
-  onTestFinished(() => rm(app, { force: true, recursive: true, maxRetries: 3 }));
+it.for([".", "app"])("prerenders a route that reads Server Env with Vite root %s", { timeout: 120_000 }, async (dir, { onTestFinished }) => {
+  const project = await mkdtemp(join(tmpdir(), "vitehub-env-prerender-"));
+  const app = join(project, dir);
+  onTestFinished(() => rm(project, { force: true, recursive: true, maxRetries: 3 }));
   await mkdir(join(app, "server/api"), { recursive: true });
-  await symlink(resolve(import.meta.dirname, "../../../node_modules"), join(app, "node_modules"), "dir");
-  await writeFile(join(app, "package.json"), JSON.stringify({ private: true, type: "module" }));
+  await symlink(resolve(import.meta.dirname, "../../../node_modules"), join(project, "node_modules"), "dir");
+  await writeFile(join(project, "package.json"), JSON.stringify({ private: true, type: "module" }));
   await writeFile(join(app, "server/api/greeting.get.ts"), `import { useServerEnv } from "vite-hub/env"\nexport default () => useServerEnv().greeting\n`);
   const { nitro } = (await import("nitro/vite" as string)) as { nitro: () => unknown };
   const builder = await createBuilder({
     logLevel: "silent",
     nitro: { prerender: { routes: ["/api/greeting"], failOnError: true } },
-    plugins: [nitro() as never, vitehub({ host: "node", env: { server: { greeting: env({ default: "hello", source: env.source("PRERENDER_GREETING") }) } } })],
+    plugins: [nitro() as never, vitehub({ host: "node", env: { projectRoot: dir === "app" ? ".." : undefined, server: { greeting: env({ default: "hello", source: env.source("PRERENDER_GREETING") }) } } })],
     root: app,
   });
   await builder.buildApp();
   expect(await readFile(join(app, ".output/public/api/greeting"), "utf8")).toBe("hello");
-}, 120_000);
+});

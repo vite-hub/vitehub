@@ -1454,7 +1454,7 @@ function createViteHubPlugins(options: ViteHubOptions, reportVersionError: boole
     }))
   }
   if (plan.host === "cloudflare") plugins.push({ ...generatedNitroPlugin("vite-hub/cloudflare-worker-env", "cloudflare-worker-env.mjs", renderCloudflareWorkerEnvPlugin, { position: "start" }), apply: "build" })
-  if (envPlugin) plugins.push(envStartCheckVitePlugin(plan.host, () => envPlugin.api.getServerEnvRegistry()))
+  if (envPlugin) plugins.push(envStartCheckVitePlugin(plan.host, () => envPlugin.api.getServerEnvRegistry(), envPlugin.api.resolveProjectRoot))
   const redirects = resolveRedirectsPolicy(options.redirects)
   if (redirects) plugins.push(redirectsVitePlugin(redirects))
   if (options.webContainer) plugins.push(requireOptionalOwner(ownerModules.webContainerVite, "webContainer").webContainerVitePlugin(options.webContainer))
