@@ -1,5 +1,5 @@
 import type { RestCommentThread } from "./rest-transport.ts"
-import type { CommentMessage, CommentThread, CommentUser } from "./types.ts"
+import type { CommentMessage, CommentThread, CommentUser } from "./client-types.ts"
 
 declare const __VITEHUB_APP_BASE_URL__: string | undefined
 
