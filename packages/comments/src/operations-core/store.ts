@@ -460,7 +460,7 @@ export function createCommentsStore(database: CommentsDatabase, tables: Comments
 
   const newer = (now: number) => sql`case when ${threads.updatedAt} >= ${now} then ${threads.updatedAt} + 1 else ${now} end`
 
-  function touching(target: CommentsDatabase, id: string, now: number, values: Partial<typeof threads.$inferInsert> = {}, only?: SQL) {
+  function touching(target: CommentsDatabase, id: string, now: number, values: Partial<typeof threads.$inferInsert>, only?: SQL) {
     const updatedAt = newer(now)
     return target.update(threads).set({ ...values, updatedAt, ...(values.status === "resolved" ? { resolvedAt: updatedAt } : {}) }).where(and(eq(threads.id, id), only))
   }
