@@ -258,13 +258,16 @@ describe("links without a foreign key in new tables", { timeout: 60_000 }, () =>
     expect(await project.folders()).toEqual([])
   })
 
-  it("checks imported factories and column objects that import their SQL names", async () => {
+  it.each([
+    "export const makeTable = (name, columns) => table(name, columns)",
+    "export function makeTable(name, columns) { return table(name, columns) }",
+  ])("checks imported columns and the factory %s", async (factory) => {
     const project = await createProject("sqlite")
     await project.write("server/schema/names.ts", ["export const customerColumn = 'customer_id'"])
     await project.write("server/schema/fields.ts", [
       "import { customerColumn } from './names'",
       "export const columns = { customer: text(customerColumn) }",
-      "export const makeTable = (name, columns) => table(name, columns)",
+      factory,
     ])
     await project.define([
       "import { columns, makeTable } from '../../schema/fields'",
@@ -275,6 +278,20 @@ describe("links without a foreign key in new tables", { timeout: 60_000 }, () =>
     const result = await project.generate()
     expect(result.stderr).toContain("server/databases/default/index.ts:5 feedback.customer_id")
     expect(result.stderr).toContain("server/schema/fields.ts:3 orders.customer_id")
+  })
+
+  it("keeps reasons separate for distinct SQL names with the same normalized name", async () => {
+    const project = await createProject("sqlite")
+    await project.define([
+      customers,
+      "const feedback = table('feedback', {",
+      "  first: text('customer_id'),",
+      "  second: text('customerId'), // No foreign key: external customer",
+      "})",
+    ], "customers, feedback")
+    const result = await project.generate()
+    expect(result.stderr).toContain("feedback.customer_id")
+    expect(result.stderr).not.toContain("feedback.customerId")
   })
 
   it("uses the imported builder's own column name constant", async () => {

@@ -103,6 +103,10 @@ function exportedValues(module: ScannedModule, bindings?: Constants) {
   const exported = new Map<string, Expression>()
   for (const statement of module.program.body) {
     const declaration = statement.type === "ExportNamedDeclaration" ? statement.declaration : statement
+    if (declaration?.type === "FunctionDeclaration" && declaration.id) {
+      values.set(declaration.id.name, declaration)
+      if (statement.type === "ExportNamedDeclaration") exported.set(declaration.id.name, declaration)
+    }
     if (declaration?.type !== "VariableDeclaration" || declaration.kind !== "const") continue
     for (const { id, init } of declaration.declarations) {
       if (id.type !== "Identifier" || !init) continue
@@ -115,7 +119,7 @@ function exportedValues(module: ScannedModule, bindings?: Constants) {
   for (const statement of module.program.body) {
     if (statement.type === "ExportDefaultDeclaration") {
       const value = statement.declaration
-      if (value.type === "ObjectExpression") exported.set("default", value)
+      if (value.type === "ObjectExpression" || value.type === "FunctionDeclaration") exported.set("default", value)
       if (value.type === "Identifier" && values.has(value.name)) exported.set("default", values.get(value.name)!)
     }
     if (statement.type !== "ExportNamedDeclaration" || statement.source) continue
@@ -169,8 +173,9 @@ function resolveExport(module: ScannedModule, name: string, imports: WeakMap<Nod
   }
 }
 
-function readSchemaColumns(modules: Iterable<ScannedModule>, imports: WeakMap<Node, ScannedModule>): Map<string, SchemaColumn> {
+function readSchemaColumns(modules: Iterable<ScannedModule>, imports: WeakMap<Node, ScannedModule>) {
   const columns = new Map<string, SchemaColumn>()
+  const inferred = new Map<string, SchemaColumn | undefined>()
   const owners = new WeakMap<Node, { module: ScannedModule, values: Constants }>()
   const contexts = new Map<ScannedModule, { imported: Constants, tableNames: Set<string>, values: Constants }>()
   const sources = new Map<Expression, ScannedModule>()
@@ -247,7 +252,7 @@ function readSchemaColumns(modules: Iterable<ScannedModule>, imports: WeakMap<No
         }
         if (node.type !== "CallExpression") return
         const candidate = node.callee.type === "Identifier" || node.callee.type === "MemberExpression" ? localValue(node.callee, constants) : undefined
-        const factory = candidate?.type === "ArrowFunctionExpression" || candidate?.type === "FunctionExpression"
+        const factory = candidate?.type === "ArrowFunctionExpression" || candidate?.type === "FunctionExpression" || candidate?.type === "FunctionDeclaration"
           ? candidate
           : node.callee.type === "Identifier" && functions.get(node.callee.name)
         if (factory && factory.body && factory.params.length && !active.has(factory)) {
@@ -288,14 +293,21 @@ function readSchemaColumns(modules: Iterable<ScannedModule>, imports: WeakMap<No
           previousEnd = end
           const bindings = owner?.values ?? constants
           const builder = localValue(property.value, bindings)
-          const name = columnName(builder, (builder && owners.get(builder)?.values) ?? bindings) ?? property.key
-          if (name) columns.set(JSON.stringify([schema, table, nameKey(name)]), { explained, file, line: source.slice(0, start).split("\n").length })
+          const explicit = columnName(builder, (builder && owners.get(builder)?.values) ?? bindings)
+          const name = explicit ?? property.key
+          if (!name) continue
+          const column = { explained, file, line: source.slice(0, start).split("\n").length }
+          columns.set(JSON.stringify([schema, table, name]), column)
+          if (explicit === undefined) {
+            const key = JSON.stringify([schema, table, nameKey(name)])
+            inferred.set(key, inferred.has(key) ? undefined : column)
+          }
         }
       })
     }
     visit(module.program, imported, new Map(), module)
   }
-  return columns
+  return { columns, inferred }
 }
 
 /** Lists the unexplained links of `newTables`. `ddl` is the full snapshot, and `schemaFiles` are the Definition files. */
@@ -324,9 +336,10 @@ export function findMissingForeignKeys({ alias = {}, configDir, ddl, newTables, 
   const matchPaths = config && createPathsMatcher(config)
   const aliases = Object.fromEntries(hostAliases(alias))
   for (const file of schemaFiles) collectModules(normalize(resolve(file)), aliases, matchPaths, modules, imports)
-  const columns = readSchemaColumns(modules.values(), imports)
+  const { columns, inferred } = readSchemaColumns(modules.values(), imports)
   return links.flatMap(({ schema, ...link }) => {
-    const column = columns.get(JSON.stringify([schema, link.table, nameKey(link.column)]))
+    const column = columns.get(JSON.stringify([schema, link.table, link.column]))
+      ?? inferred.get(JSON.stringify([schema, link.table, nameKey(link.column)]))
     return column && !column.explained ? [{ ...link, file: column.file, line: column.line }] : []
   })
 }
