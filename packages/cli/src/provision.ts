@@ -17,7 +17,7 @@ import type {
 
 import type { SetupLink } from "./setup/link.ts"
 
-type ProvisionFeatureContext = Pick<ViteHubCliContext, "cwd" | "env" | "rootDir" | "runHostCli" | "stderr" | "stdout">
+type ProvisionFeatureContext = Pick<ViteHubCliContext, "cwd" | "env" | "rootDir" | "runHostCli" | "stderr" | "stdout"> & { loginTimeout?: string }
 type ProvisionCommand = "run" | "status"
 
 /**
@@ -192,15 +192,21 @@ function hasHostCredentials(host: ProvisionProvider, env: ProvisionFeatureContex
   return Boolean(host === "cloudflare" ? resolveCloudflareProvisionConfig(env) : resolveVercelProvisionConfig(env))
 }
 
-async function withHostCredentials(host: ProvisionProvider, context: ProvisionFeatureContext, projectRoot: string, link?: SetupLink): Promise<ProvisionFeatureContext & { loginTimeout?: string }> {
+async function withHostCredentials(host: ProvisionProvider, context: ProvisionFeatureContext, projectRoot: string, link?: SetupLink): Promise<ProvisionFeatureContext> {
   const credentials = await resolveHostCredentials(host, { cwd: host === "vercel" ? projectRoot : context.rootDir, env: context.env, ...(context.runHostCli ? { run: context.runHostCli } : {}) })
   const target = host === "vercel" ? await (await import("./setup/deploy/vercel.ts")).resolveVercelTarget(projectRoot, context.env, link) : link
-  return { ...context, env: provisionHostEnv(context.env, credentials, target), ...(!credentials.ok && credentials.unknown === "timeout" && { loginTimeout: credentials.fix }) }
+  const env = provisionHostEnv(context.env, credentials, target)
+  if (!credentials.ok && credentials.unknown === "timeout") return { ...context, env, loginTimeout: credentials.fix }
+  if (credentials.ok && credentials.accountTimedOut && !env.CLOUDFLARE_ACCOUNT_ID) {
+    return { ...context, env, loginTimeout: "Wrangler did not answer in time to read the Cloudflare account. Run the command again, or set CLOUDFLARE_ACCOUNT_ID." }
+  }
+  return { ...context, env }
 }
 
 async function planProvision(provider: ProvisionProvider, context: ProvisionFeatureContext, steps: readonly ProvisionStep[], json: boolean): Promise<ProvisionPlan> {
   return await planProvisionSteps(provider, [...steps], {
     env: context.env,
+    ...(context.loginTimeout && { loginTimeout: context.loginTimeout }),
     fetch: globalThis.fetch,
     logger: {
       log: message => (json ? context.stderr : context.stdout).write(`${message}\n`),

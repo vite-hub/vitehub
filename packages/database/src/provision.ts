@@ -110,7 +110,7 @@ export function createDatabaseProvisionStep(
     async plan(context) {
       const config = resolveCloudflareProvisionConfig(context.env)
       if (!config) {
-        context.logger.warn(cloudflareProvisionSkipWarning("database: skipping Cloudflare D1"))
+        context.logger.warn(cloudflareProvisionSkipWarning("database: skipping Cloudflare D1", context.loginTimeout))
         context.markPlanUnchecked?.()
         return []
       }

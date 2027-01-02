@@ -9,12 +9,12 @@ export type CredentialHost = "cloudflare" | "vercel" | "netlify" | "deno"
 export type CredentialSource = "env" | "host-cli"
 
 export type HostCredentials =
-  | { ok: true, host: CredentialHost, source: CredentialSource, token: string, accountId?: string, teamId?: string }
+  | { ok: true, host: CredentialHost, source: CredentialSource, token: string, accountId?: string, accountTimedOut?: boolean, teamId?: string }
   | { ok: false, host: CredentialHost, missing: readonly string[], fix: string, unknown?: "timeout" }
 
 /** Credential status without the token, safe for `status` and JSON output. */
 export type HostCredentialsDescription =
-  | { ok: true, host: CredentialHost, source: CredentialSource, accountId?: string, teamId?: string }
+  | { ok: true, host: CredentialHost, source: CredentialSource, accountId?: string, accountTimedOut?: boolean, teamId?: string }
   | { ok: false, host: CredentialHost, missing: readonly string[], fix: string, unknown?: "timeout" }
 
 export interface HostCliRunResult {
@@ -85,6 +85,7 @@ export async function resolveHostCredentials(host: CredentialHost, context: Host
     if (token === hostCliTimedOut) return { ok: false, host, missing: [], fix: wranglerTimedOutFix, unknown: "timeout" }
     if (token) {
       const accountId = trimmed(context.env.CLOUDFLARE_ACCOUNT_ID) ?? await readWranglerAccountId(context)
+      if (accountId === hostCliTimedOut) return { ok: true, host, source: "host-cli", token, accountTimedOut: true }
       return { ok: true, host, source: "host-cli", token, ...(accountId && { accountId }) }
     }
   }
@@ -106,8 +107,9 @@ async function readWranglerToken(context: HostCredentialsContext): Promise<strin
   return typeof value.token === "string" ? trimmed(value.token) : undefined
 }
 
-async function readWranglerAccountId(context: HostCredentialsContext): Promise<string | undefined> {
+async function readWranglerAccountId(context: HostCredentialsContext): Promise<string | typeof hostCliTimedOut | undefined> {
   const value = await runJson(context, "wrangler", ["whoami", "--json"])
+  if (value === hostCliTimedOut) return value
   if (!isRecord(value) || value.loggedIn !== true || !Array.isArray(value.accounts) || value.accounts.length !== 1) return
   const [account] = value.accounts
   return isRecord(account) && typeof account.id === "string" ? trimmed(account.id) : undefined

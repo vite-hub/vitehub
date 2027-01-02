@@ -4,6 +4,7 @@ import { join, resolve } from "node:path"
 import { pathToFileURL } from "node:url"
 import { promisify } from "node:util"
 
+import { cloudflareProvisionSkipWarning } from "@vite-hub/internal/provision"
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest"
 
 import cliPackageManifest from "../package.json" with { type: "json" }
@@ -1014,6 +1015,27 @@ export default {
     expect(exitCode).toBe(1)
     expect(stderr).toContain("Wrangler did not answer")
     expect(stderr).not.toContain("Provision requires")
+  })
+
+  it("keeps a dry run unchecked when the Wrangler account lookup times out", async () => {
+    const rootDir = await createTempDir()
+    const plan = async (context: ProvisionContext) => {
+      expect(context.env.CLOUDFLARE_API_TOKEN).toBe("login-token")
+      context.markPlanUnchecked?.()
+      context.logger.warn(cloudflareProvisionSkipWarning("skipping", context.loginTimeout))
+      return []
+    }
+    const { exitCode, stdout } = await runCli({
+      args: ["provision", "run", "--host", "cloudflare", "--dry-run", "--json"],
+      ...stepOptions(rootDir, [{ id: "test:cloudflare", provider: "cloudflare", plan }]),
+      runHostCli: async (_, args) => args.includes("whoami")
+        ? { exitCode: null, timedOut: true, stdout: "" }
+        : { exitCode: 0, stdout: JSON.stringify({ type: "oauth", token: "login-token" }) },
+    })
+
+    expect(exitCode).toBe(0)
+    expect(JSON.parse(stdout)).toMatchObject({ checked: false, warnings: [expect.stringContaining("Wrangler did not answer")] })
+    expect(stdout).not.toContain("wrangler login")
   })
 
   it("provisions with the token and account of a wrangler login", async () => {

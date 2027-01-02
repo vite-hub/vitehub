@@ -46,7 +46,7 @@ export function createQueueProvisionStep(
     async plan(context) {
       const config = resolveCloudflareProvisionConfig(context.env)
       if (!config) {
-        context.logger.warn(cloudflareProvisionSkipWarning("queue: skipping Cloudflare queues"))
+        context.logger.warn(cloudflareProvisionSkipWarning("queue: skipping Cloudflare queues", context.loginTimeout))
         context.markPlanUnchecked?.()
         return []
       }

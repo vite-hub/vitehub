@@ -14,6 +14,7 @@ export interface ProvisionLogger {
 }
 
 export interface ProvisionContext {
+  loginTimeout?: string
   env: Record<string, string | undefined>
   fetch: typeof globalThis.fetch
   logger: ProvisionLogger
@@ -115,7 +116,8 @@ export interface CloudflareProvisionConfig {
  * The warning of a Cloudflare Provision Step that skips without credentials. `vitehub provision` and `vitehub deploy`
  * read a `wrangler login` of the Wrangler installed in the project, so the warning names it.
  */
-export function cloudflareProvisionSkipWarning(skipping: string): string {
+export function cloudflareProvisionSkipWarning(skipping: string, loginTimeout?: string): string {
+  if (loginTimeout) return `${skipping}. ${loginTimeout}`
   return `${skipping}, missing CLOUDFLARE_ACCOUNT_ID/CLOUDFLARE_API_TOKEN. Install Wrangler in the project and run \`npx wrangler login\`, or set both variables. With more than one Cloudflare account, also set CLOUDFLARE_ACCOUNT_ID.`
 }
 
