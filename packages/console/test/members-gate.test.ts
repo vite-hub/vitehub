@@ -253,7 +253,7 @@ describe("Console invitations at sign-in", () => {
     const projects = createConsoleProjectStore(db, consoleTestSecret, teamId)
     const shop = await projects.create({ createdBy: "owner", url: "https://shop.example.com" })
     await projects.create({ createdBy: "owner", url: "https://other.example.com" })
-    await writeInvitationApps(db, id, [shop!.id], { [shop!.id]: ["logs:read"] })
+    for (const write of writeInvitationApps(db, id, [shop!.id], { [shop!.id]: ["logs:read"] })) await write
     vi.stubEnv("VITEHUB_CONSOLE_DEFAULT_TEAM", teamId)
     vi.stubEnv("VITEHUB_CONSOLE_AUTO_ACCEPT_INVITES", "true")
 

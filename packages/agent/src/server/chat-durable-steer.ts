@@ -38,6 +38,7 @@ import { agentChannelDeliveryWorkflowStateResolver } from "./route-handlers.ts"
 import { routeAgentInvocationName } from "./route-support.ts"
 import { getAgentChatOptions, getChannelChatOptions, resolveChatAdapterName, resolveChatState } from "./chat-state.ts"
 import { transcriptRecorders, recordTranscriptsOfThread } from "./chat-transcripts.ts"
+import { restoreChatAttachments } from "./chat-attachment-references.ts"
 import { postChatErrorFallback } from "./chat-delivery.ts"
 import { resolveChatAdapters, startWebhookLockHeartbeat } from "./webhook-queue.ts"
 import {
@@ -133,7 +134,7 @@ export async function postDurableSteerErrorFallback(
     delivery.message as ChatSdkMessage,
     options,
     // SAFETY: Durable steer error deliveries persist the chat trigger input captured on admission.
-    delivery.input as AgentChatMessageTriggerInput,
+    restoreChatAttachments(delivery.input, async () => adapter) as AgentChatMessageTriggerInput,
     delivery.run,
     [],
     undefined,
@@ -660,6 +661,12 @@ export function createDurableSteerWorkflowOwnershipResolver(
         stopExecutionHeartbeat()
         await resolved.state.releaseLock(executionLock).catch(() => undefined)
       },
+      restoreInput: (input) =>
+        restoreChatAttachments(input, async () => {
+          const adapters = await resolveChatAdapters(getAgentChatOptions(routeAgent), routeContext)
+          const name = resolveChatAdapterName(adapters, registration)
+          return name === undefined ? undefined : adapters[name]
+        }),
       retrySettlementFailures: true,
       settlementError: claimedPending.message.settlementError,
       settlementStatus: claimedPending.message.settlementStatus,

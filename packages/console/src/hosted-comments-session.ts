@@ -4,7 +4,7 @@ import { authSqliteSchema } from "vite-hub/auth/schema"
 
 import { encodeConsoleBase64url } from "@vite-hub/internal/console-signature"
 
-import { consoleProjects } from "./projects.ts"
+import { consoleProjects } from "./project-table.ts"
 import { consoleSiteGrants } from "./site-access.ts"
 
 import type { ConsoleDatabase } from "./projects.ts"

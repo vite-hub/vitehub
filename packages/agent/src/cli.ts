@@ -54,8 +54,8 @@ interface AgentCliContext {
   fetch?: typeof fetch
   rootDir: string
   spawn?: unknown
-  stderr: { write: (chunk: string | Uint8Array) => unknown }
-  stdout: { write: (chunk: string | Uint8Array) => unknown }
+  stderr: { isTTY?: boolean, write: (chunk: string | Uint8Array) => unknown }
+  stdout: { isTTY?: boolean, write: (chunk: string | Uint8Array) => unknown }
 }
 
 interface AgentCliContributor {
@@ -899,7 +899,9 @@ async function sendDevMessage(
     context.stderr.write("\r\u001b[K\u001B[?25h")
     pendingFallback = false
   }
+  const interactiveStderr = context.stderr.isTTY === true && context.env.TERM !== "dumb" && !context.env.CI
   const startFallback = (fallback: string) => {
+    if (!interactiveStderr) return
     const base = fallback.trim().replace(/\.+$/, "")
     const frames = [".", "..", "..."]
     let frame = 2

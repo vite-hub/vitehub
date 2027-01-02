@@ -26,7 +26,7 @@ export async function seedOwner(sql) {
         id: `${person.userId}-key`,
         key_hash: createHash("sha256").update(person.key).digest("hex"),
         name: "host smoke",
-        project_ids: null,
+        all_projects: 1,
         start: person.key.slice(0, 8),
         team_id: teamId,
         user_id: person.userId,

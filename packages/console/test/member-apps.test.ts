@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { operationRpcRequest, operationRpcResponse } from "../../internal/test-utils/operation-rpc.ts"
 import { decodeCallerHeader, jsonPost, signedSessionCookie } from "./support/auth.ts"
-import { consoleOrigin, consoleTestSecret, openConsoleDatabase } from "./support/database.ts"
+import { consoleOrigin, consoleTestSecret, limitMember, openConsoleDatabase } from "./support/database.ts"
 
 const state = vi.hoisted(() => ({ db: undefined as unknown }))
 
@@ -51,7 +51,9 @@ async function setup() {
     return async (name: string, payload: Record<string, unknown> = {}) =>
       runConsoleOperation(name, payload, { identity: { key: (await verifyConsoleApiKey(database, key))! }, request, surface: "cli" })
   }
-  return { client, database, docs, elsewhere, keyOf, restrict, rows, appIds, run, shop, store }
+  const linksOf = async (table = "console_member_projects") =>
+    Object.fromEntries((await rows(`select project_id, sections from ${table}`)).map(row => [String(row.project_id), row.sections && JSON.parse(String(row.sections))]))
+  return { client, database, docs, elsewhere, keyOf, linksOf, restrict, rows, appIds, run, shop, store }
 }
 
 describe("members.update with projectIds", () => {
@@ -82,7 +84,7 @@ describe("members.update with projectIds", () => {
   it("does not limit owners and admins, refuses a list for them, and drops the list when a member becomes admin", async () => {
     const { appIds, client, docs, restrict, rows, run, shop } = await setup()
     const all = [docs.id, shop.id].sort()
-    for (const memberId of ["m1", "m3"]) await client.execute({ sql: "insert into console_member_apps (member_id, project_ids) values (?, '[]')", args: [memberId] })
+    for (const memberId of ["m1", "m3"]) await limitMember(client, memberId, {})
     expect(await appIds(run("apps.list", {}, "u-ada"))).toEqual(all)
     expect(await appIds(run("apps.list", {}, "u-cy"))).toEqual(all)
     await expect(run("account.whoami", {}, "u-cy")).resolves.toMatchObject({ projectIds: null })
@@ -115,8 +117,8 @@ describe("API keys of a restricted member", () => {
     const team = await keyOf("u-bob")
     const wide = await keyOf("u-bob", { accountWide: true })
     const named = await keyOf("u-bob", { projectIds: [shop.id] })
-    const reversed = await keyOf("u-bob", { projectIds: [shop.id, docs.id] })
-    await expect(reversed("account.whoami")).resolves.toMatchObject({ projectIds: [shop.id, docs.id] })
+    const both = await keyOf("u-bob", { projectIds: [shop.id, docs.id] })
+    await expect(both("account.whoami")).resolves.toMatchObject({ projectIds: [docs.id, shop.id].sort() })
     expect(await appIds(team("apps.list"))).toEqual([docs.id, shop.id].sort())
     await restrict("m2", [docs.id])
     expect(await appIds(team("apps.list"))).toEqual([docs.id])
@@ -125,7 +127,7 @@ describe("API keys of a restricted member", () => {
     await expect(team("apps.check", { id: shop.id })).rejects.toMatchObject({ code: "CONSOLE_PROJECT_NOT_FOUND", status: 404 })
     await expect(wide("account.whoami")).resolves.toMatchObject({ projectIds: [docs.id] })
     await expect(named("account.whoami")).resolves.toMatchObject({ projectIds: [] })
-    await expect(reversed("account.whoami")).resolves.toMatchObject({ projectIds: [docs.id] })
+    await expect(both("account.whoami")).resolves.toMatchObject({ projectIds: [docs.id] })
   })
 
   it("refuses to make a key for an app outside the member's list", async () => {
@@ -135,6 +137,9 @@ describe("API keys of a restricted member", () => {
     expect(refused.status).toBe(400)
     await expect(refused.json()).resolves.toMatchObject({ code: "CONSOLE_API_KEY_PROJECT_UNKNOWN" })
     expect((await createApiKeyFor("u-bob", "t-old", { name: "CI", projectIds: [docs.id] })).status).toBe(201)
+    const empty = await createApiKeyFor("u-bob", "t-old", { name: "CI", projectIds: [] })
+    expect(empty.status).toBe(400)
+    await expect(empty.json()).resolves.toMatchObject({ code: "CONSOLE_API_KEY_INVALID_INPUT" })
   })
 })
 
@@ -192,15 +197,20 @@ describe("cleanup of member app lists", () => {
   })
 
   it("keeps an app in Trash in the lists, takes an app that is deleted forever out of them, and keeps a list that becomes empty", async () => {
-    const { docs, restrict, rows, shop, store } = await setup()
+    const { appIds, docs, linksOf, restrict, run, shop, store } = await setup()
     await restrict("m2", [docs.id, shop.id])
     await store.archive(shop.id, "u-ada")
-    expect(await rows("select project_ids from console_member_apps")).toMatchObject([{ project_ids: JSON.stringify([docs.id, shop.id]) }])
+    expect(await linksOf()).toEqual({ [docs.id]: null, [shop.id]: null })
+    await store.restore(shop.id)
+    expect(await appIds(run("apps.list", {}, "u-bob"))).toEqual([docs.id, shop.id].sort())
+    await store.archive(shop.id, "u-ada")
     await store.purge(shop.id)
-    expect(await rows("select project_ids from console_member_apps")).toMatchObject([{ project_ids: JSON.stringify([docs.id]) }])
+    expect(await linksOf()).toEqual({ [docs.id]: null })
     await store.archive(docs.id, "u-ada")
     await store.purge(docs.id)
-    expect(await rows("select project_ids from console_member_apps")).toMatchObject([{ project_ids: "[]" }])
+    expect(await linksOf()).toEqual({})
+    await store.create({ createdBy: "u-ada", url: "https://later.example.com" })
+    expect(await appIds(run("apps.list", {}, "u-bob"))).toEqual([])
   })
 })
 
@@ -211,7 +221,7 @@ describe("members.update with projectSections", () => {
   it("stores the sections, lists them, and signs them into calls to that app only", async () => {
     const { database, docs, keyOf, run, shop } = await setup()
     const updated = await limit([docs.id, shop.id], { [docs.id]: ["comments:read", "site", "site"] }, run)
-    expect(updated).toMatchObject({ projectIds: [docs.id, shop.id], projectSections: { [docs.id]: ["comments:read", "site"] } })
+    expect(updated).toMatchObject({ projectIds: [docs.id, shop.id].sort(), projectSections: { [docs.id]: ["comments:read", "site"] } })
     const { members } = await run("members.list", {}) as { members: { id: string, projectSections?: Record<string, string[]> }[] }
     expect(members.find(entry => entry.id === "m2")?.projectSections).toEqual({ [docs.id]: ["comments:read", "site"] })
     expect(members.find(entry => entry.id === "m1")).not.toHaveProperty("projectSections")
@@ -233,12 +243,12 @@ describe("members.update with projectSections", () => {
   })
 
   it("keeps the sections of apps that stay when projectIds changes, drops the others, and clears them with an empty object", async () => {
-    const { docs, rows, run, shop } = await setup()
+    const { docs, linksOf, rows, run, shop } = await setup()
     await limit([docs.id, shop.id], { [docs.id]: ["site"], [shop.id]: ["comments:read"] }, run)
     expect(await limit([docs.id], undefined, run)).toMatchObject({ projectIds: [docs.id], projectSections: { [docs.id]: ["site"] } })
     expect(await limit(undefined, { [docs.id]: ["comments"] }, run)).toMatchObject({ projectIds: [docs.id], projectSections: { [docs.id]: ["comments"] } })
     expect(await limit(undefined, {}, run)).not.toHaveProperty("projectSections")
-    expect(await rows("select project_ids, project_sections from console_member_apps")).toMatchObject([{ project_ids: JSON.stringify([docs.id]), project_sections: null }])
+    expect(await linksOf()).toEqual({ [docs.id]: null })
     await limit([docs.id], { [docs.id]: ["site"] }, run)
     expect(await limit(null, undefined, run)).toMatchObject({ projectIds: null })
     expect(await rows("select * from console_member_apps")).toEqual([])
@@ -257,13 +267,14 @@ describe("members.update with projectSections", () => {
   })
 
   it("drops the sections when the member becomes an admin, and when an app is deleted forever or moved", async () => {
-    const { database, docs, rows, run, shop, store } = await setup()
+    const { database, docs, linksOf, rows, run, shop, store } = await setup()
     await limit([docs.id, shop.id], { [docs.id]: ["site"], [shop.id]: ["comments:read"] }, run)
     await store.archive(shop.id, "u-ada")
     await store.purge(shop.id)
-    expect(await rows("select project_sections from console_member_apps")).toMatchObject([{ project_sections: JSON.stringify({ [docs.id]: ["site"] }) }])
+    expect(await linksOf()).toEqual({ [docs.id]: ["site"] })
     await moveConsoleProject(database, docs.id, "t-old", "t-new")
-    expect(await rows("select project_ids, project_sections from console_member_apps")).toMatchObject([{ project_ids: "[]", project_sections: null }])
+    expect(await linksOf()).toEqual({})
+    expect(await rows("select member_id, write_every_app from console_member_apps")).toMatchObject([{ member_id: "m2", write_every_app: null }])
 
     const other = (await store.create({ createdBy: "u-ada", url: "https://other.example.com" }))!
     await limit([other.id], { [other.id]: ["site"] }, run)
@@ -373,7 +384,7 @@ describe("the default access of a member", () => {
     const { appIds, database, docs, rows, run, shop, store } = await setup()
     const callers = stubApp()
     await expect(run("members.update", { id: "m2", access: "write" })).resolves.toMatchObject({ member: { access: "write", projectIds: null, role: "member" } })
-    expect(await rows("select project_ids, project_sections, write_every_app from console_member_apps")).toMatchObject([{ project_ids: "[]", project_sections: null, write_every_app: 1 }])
+    expect(await rows("select write_every_app from console_member_apps")).toMatchObject([{ write_every_app: 1 }])
     const later = (await store.create({ createdBy: "u-ada", label: "Later", url: "https://later.example.com" }))!
     expect(await appIds(run("apps.list", {}, "u-bob"))).toEqual([docs.id, later.id, shop.id].sort())
     expect(await run("account.whoami", {}, "u-bob")).not.toHaveProperty("readOnly")
@@ -395,21 +406,12 @@ describe("the default access of a member", () => {
 
   it("keeps a list row as it was: listed apps, their section limits, and no other app", async () => {
     const { client, docs, rows, run, shop } = await setup()
-    await client.execute({ sql: "insert into console_member_apps (member_id, project_ids, project_sections) values ('m2', ?, ?)", args: [JSON.stringify([docs.id]), JSON.stringify({ [docs.id]: ["comments:read"] })] })
+    await limitMember(client, "m2", { [docs.id]: ["comments:read"] })
     expect(await rows("select write_every_app from console_member_apps")).toMatchObject([{ write_every_app: null }])
     const bob = await consoleOperationMember({ team: "t-old", user: { id: "u-bob" } })
     expect(bob).toMatchObject({ memberProjectIds: [docs.id], projectSections: { [docs.id]: ["comments:read"] }, readOnly: false })
     expect(consoleCallerOf(bob, {}, docs.id)).toEqual(expect.objectContaining({ sections: ["comments:read"] }))
     expect(consoleCallerOf(bob, {}, docs.id)).not.toHaveProperty("readOnly")
-    await expect(run("apps.check", { id: shop.id }, "u-bob")).rejects.toMatchObject({ code: "CONSOLE_PROJECT_NOT_FOUND", status: 404 })
-  })
-
-  it("keeps a list that a Console without write_every_app wrote over a write row", async () => {
-    const { appIds, client, docs, run, shop } = await setup()
-    await run("members.update", { id: "m2", access: "write" })
-    await client.execute({ sql: "update console_member_apps set project_ids = ? where member_id = 'm2'", args: [JSON.stringify([docs.id])] })
-    expect(await appIds(run("apps.list", {}, "u-bob"))).toEqual([docs.id])
-    await expect(consoleOperationMember({ team: "t-old", user: { id: "u-bob" } })).resolves.toMatchObject({ memberProjectIds: [docs.id], readOnly: false })
     await expect(run("apps.check", { id: shop.id }, "u-bob")).rejects.toMatchObject({ code: "CONSOLE_PROJECT_NOT_FOUND", status: 404 })
   })
 
@@ -421,10 +423,10 @@ describe("the default access of a member", () => {
     expect(await rows("select * from console_invitation_apps")).toEqual([])
     const write = await run("invitations.create", { email: "bob@example.com", role: "member", access: "write" }) as { invitation: { id: string } }
     expect(write).toMatchObject({ created: false, invitation: { access: "write", id: read.invitation.id, projectIds: null } })
-    expect(await rows("select project_ids, write_every_app from console_invitation_apps")).toMatchObject([{ project_ids: "[]", write_every_app: 1 }])
+    expect(await rows("select write_every_app from console_invitation_apps")).toMatchObject([{ write_every_app: 1 }])
     await expect(run("invitations.create", { email: "dan@example.com", role: "admin", access: "write" })).rejects.toMatchObject({ code: "CONSOLE_MEMBER_APPS_ROLE_INVALID", status: 400 })
     await expect(run("invitations.accept", { id: read.invitation.id }, "u-bob")).resolves.toMatchObject({ invitation: { access: "write" }, member: { access: "write", projectIds: null, userId: "u-bob" } })
-    expect(await rows("select project_ids, write_every_app from console_member_apps")).toMatchObject([{ project_ids: "[]", write_every_app: 1 }])
+    expect(await rows("select write_every_app from console_member_apps")).toMatchObject([{ write_every_app: 1 }])
     expect(await run("account.whoami", {}, "u-bob")).not.toHaveProperty("readOnly")
   })
 })

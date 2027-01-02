@@ -16,7 +16,7 @@ import { personalTeam } from "./accounts.ts"
 import { consoleErrorDiagnostics } from "./error-diagnostics.ts"
 import { consoleApiKeys } from "./api-keys.ts"
 import { consoleArchivedTeams, teamInTrash, teamNotInTrash } from "./archived-teams.ts"
-import { consoleProjects, projectNotInTrash } from "./projects.ts"
+import { consoleProjects, projectNotInTrash } from "./project-table.ts"
 
 import type { ConsoleDatabase } from "./projects.ts"
 import type { SQL, SQLWrapper } from "drizzle-orm"

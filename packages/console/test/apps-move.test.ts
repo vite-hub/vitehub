@@ -2,11 +2,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { consoleOrigin, consoleTestSecret, openConsoleDatabase } from "./support/database.ts"
 
+import type { ConsoleApiKeyCaller } from "../src/api-keys.ts"
+
 const state = vi.hoisted(() => ({ db: undefined as unknown }))
 
 vi.mock("vite-hub/database", () => ({ useDatabase: () => ({ db: state.db }) }))
 
-const { createConsoleApiKey } = await import("../src/api-keys.ts")
+const { createConsoleApiKey, verifyConsoleApiKey } = await import("../src/api-keys.ts")
 const { createConsoleProjectStore, moveConsoleProject } = await import("../src/projects.ts")
 const { runConsoleOperation } = await import("../server/console-operations/index.ts")
 
@@ -28,7 +30,8 @@ async function setup() {
   const key = async (userId: string, projectIds: string[]) => (await createConsoleApiKey(db, { name: "CI", projectIds, teamId: "t-old", userId }))!.apiKey.id
   const run = (name: string, input: Record<string, unknown>, userId = "u-ada") =>
     runConsoleOperation(name, input, { identity: { user: { id: userId }, team: "t-old" }, request: new Request(consoleOrigin), surface: "cli" })
-  return { app, client, db, key, other, rows, run }
+  const keyLinks = async (id: string) => (await rows("select project_id from console_api_key_projects where key_id = ? order by project_id", [id])).map(row => row.project_id)
+  return { app, client, db, key, keyLinks, old, other, rows, run }
 }
 
 describe("apps.rename", () => {
@@ -71,44 +74,60 @@ describe("apps.move", () => {
   })
 
   it("takes the app out of the API keys of the old team and revokes a key that named only the app", async () => {
-    const { app, key, other, rows, run } = await setup()
+    const { app, key, keyLinks, other, rows, run } = await setup()
     const shared = await key("u-ada", [app.id, other.id])
     const only = await key("u-bob", [app.id])
     const unrelated = await key("u-ada", [other.id])
     await expect(run("apps.move", { confirm: true, id: app.id, to: "t-new" })).resolves.toMatchObject({ revokedKeys: 1 })
-    const left = await rows("select id, project_ids from console_api_keys")
-    expect(left.find(row => row.id === shared)?.project_ids).toBe(JSON.stringify([other.id]))
-    expect(left.find(row => row.id === unrelated)?.project_ids).toBe(JSON.stringify([other.id]))
+    const left = await rows("select id, all_projects from console_api_keys")
+    expect(await keyLinks(shared)).toEqual([other.id])
+    expect(await keyLinks(unrelated)).toEqual([other.id])
     expect(left.map(row => row.id)).not.toContain(only)
-    expect(left.every(row => row.project_ids !== "[]" && row.project_ids !== null)).toBe(true)
+    expect(left.every(row => row.all_projects === 0)).toBe(true)
+  })
+
+  it("leaves a key with no app, not with every app, when its only app is deleted forever", async () => {
+    const { app, db, old } = await setup()
+    const { key } = (await createConsoleApiKey(db, { name: "CI", projectIds: [app.id], teamId: "t-old", userId: "u-ada" }))!
+    const reach = async (): Promise<ConsoleApiKeyCaller["projectIds"] | undefined> => (await verifyConsoleApiKey(db, key))?.projectIds
+    await old.archive(app.id, "u-ada")
+    expect(await reach()).toEqual([app.id])
+    await old.purge(app.id)
+    expect(await reach()).toEqual([])
+  })
+
+  it("takes the app and its section limits out of the waiting invitations of the old team", async () => {
+    const { app, other, rows, run } = await setup()
+    await run("invitations.create", { email: "cy@example.com", projectIds: [app.id, other.id], projectSections: { [app.id]: ["site"] } })
+    await run("apps.move", { confirm: true, id: app.id, to: "t-new" })
+    expect(await rows("select project_id, sections from console_invitation_projects")).toMatchObject([{ project_id: other.id, sections: null }])
+    await expect(run("invitations.list", {})).resolves.toMatchObject({ invitations: [{ access: "apps", projectIds: [other.id] }] })
   })
 
   it("takes the app out of the member app lists of the old team, and moving it back gives no access again", async () => {
     const { app, other, rows, run } = await setup()
-    const listOf = async () => (await rows("select project_ids from console_member_apps where member_id = 'm4'"))[0]?.project_ids
+    const listOf = async () => (await rows("select project_id from console_member_projects where member_id = 'm4'")).map(row => row.project_id)
     const bobApps = async () => ((await run("apps.list", {}, "u-bob")) as { apps: { id: string }[] }).apps.map(found => found.id)
     await run("members.update", { id: "m4", projectIds: [app.id, other.id] })
     await run("apps.move", { confirm: true, id: app.id, to: "t-new" })
-    expect(await listOf()).toBe(JSON.stringify([other.id]))
+    expect(await listOf()).toEqual([other.id])
     await run("members.update", { id: "m4", projectIds: [other.id] })
     await run("apps.move", { confirm: true, id: other.id, to: "t-new" })
-    expect(await listOf()).toBe("[]")
+    expect(await listOf()).toEqual([])
     await run("apps.move", { confirm: true, id: app.id, team: "t-new", to: "t-old" })
     expect(await bobApps()).toEqual([])
   })
 
-  it("updates and revokes scoped API keys in one batch while preserving order, duplicates, unscoped keys, and other teams", async () => {
-    const { app, client, db, key, other, rows } = await setup()
+  it("updates and revokes scoped API keys in one batch and keeps unscoped keys and keys of other apps", async () => {
+    const { app, client, db, key, keyLinks, other, rows } = await setup()
     const third = (await createConsoleProjectStore(db, consoleTestSecret, "t-old").create({ createdBy: "u-ada", url: "https://third.example.com" }))!
     const singleIds = await Promise.all(Array.from({ length: 5 }, () => key("u-ada", [app.id])))
-    const duplicateOnly = await key("u-bob", [app.id])
-    await client.execute({ sql: "update console_api_keys set project_ids = ? where id = ?", args: [JSON.stringify([app.id, app.id]), duplicateOnly] })
-    const orderedMulti = await key("u-ada", [other.id, app.id, third.id])
-    const duplicateMulti = await key("u-ada", [other.id])
-    await client.execute({ sql: "update console_api_keys set project_ids = ? where id = ?", args: [JSON.stringify([app.id, third.id, app.id, other.id]), duplicateMulti] })
+    const duplicateOnly = await key("u-bob", [app.id, app.id])
+    const multi = await key("u-ada", [other.id, app.id, third.id])
     const unscoped = (await createConsoleApiKey(db, { name: "All", teamId: "t-old", userId: "u-ada" }))!.apiKey.id
     const unrelated = await key("u-ada", [other.id])
-    const otherTeamKey = (await createConsoleApiKey(db, { name: "Target", projectIds: [app.id], teamId: "t-new", userId: "u-ada" }))!.apiKey.id
+    const otherTeamKey = (await createConsoleApiKey(db, { name: "Target", projectIds: [app.id], teamId: "t-new", userId: "u-ada" }))!.apiKey
+    expect(otherTeamKey.projectIds).toEqual([])
 
     const statementSql = (stmt: string | { sql: string } | [string, ...unknown[]]) => typeof stmt === "string" ? stmt : Array.isArray(stmt) ? stmt[0] : stmt.sql
     const executed: string[] = []
@@ -125,15 +144,15 @@ describe("apps.move", () => {
 
     const moved = await moveConsoleProject(db, app.id, "t-old", "t-new")
     expect(moved).toMatchObject({ project: { id: app.id, teamId: "t-new" }, revokedKeys: singleIds.length + 1 })
-    expect(executed.filter(sql => sql.includes("console_api_keys"))).toHaveLength(1)
+    expect(executed.filter(sql => /console_api_keys|console_\w+_projects/.test(sql))).toHaveLength(1)
 
-    const left = await rows("select id, project_ids from console_api_keys")
-    const byId = new Map(left.map(row => [String(row.id), row.project_ids]))
-    for (const id of [...singleIds, duplicateOnly]) expect(byId.has(id)).toBe(false)
-    expect(byId.get(orderedMulti)).toBe(JSON.stringify([other.id, third.id]))
-    expect(byId.get(duplicateMulti)).toBe(JSON.stringify([third.id, other.id]))
-    expect(byId.get(unscoped)).toBeNull()
-    expect(byId.get(unrelated)).toBe(JSON.stringify([other.id]))
-    expect(byId.get(otherTeamKey)).toBe(JSON.stringify([app.id]))
+    const left = new Map((await rows("select id, all_projects from console_api_keys")).map(row => [String(row.id), row.all_projects]))
+    for (const id of [...singleIds, duplicateOnly]) expect(left.has(id)).toBe(false)
+    expect(left.get(unscoped)).toBe(1)
+    expect(await keyLinks(unscoped)).toEqual([])
+    expect(await keyLinks(multi)).toEqual([other.id, third.id].sort())
+    expect(await keyLinks(unrelated)).toEqual([other.id])
+    expect(left.get(otherTeamKey.id)).toBe(0)
+    expect(await keyLinks(otherTeamKey.id)).toEqual([])
   })
 })

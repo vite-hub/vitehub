@@ -32,6 +32,7 @@ import {
 import { agentWorkflowExecutionContextKey, agentWorkflowLastAttemptContextKey } from "../internal/workflow-execution.ts"
 import { markParsedAgentWorkflowInput } from "../internal/workflow-parsed-input.ts"
 import { agentWorkflowRetryRegistrar } from "../internal/workflow-retry.ts"
+import { isRuntimeRecord } from "../internal/runtime-type.ts"
 
 import type {
   AgentChannelDeliveryEventInput,
@@ -244,6 +245,13 @@ function portableWorkflowValue(value: unknown, seen = new WeakMap<object, unknow
   return Object.keys(projected).length || Object.keys(value).length === 0 ? projected : unportableWorkflowValue
 }
 
+function dropRepeatedStepInput(result: unknown): void {
+  if (!isRuntimeRecord(result) || !isRuntimeRecord(result.raw) || !Array.isArray(result.raw.steps)) return
+  for (const step of result.raw.steps) {
+    if (isRuntimeRecord(step) && isRuntimeRecord(step.runtimeContext)) delete step.runtimeContext.input
+  }
+}
+
 async function portableWorkflowResult(result: unknown): Promise<unknown> {
   try {
     if (result instanceof Response) {
@@ -262,7 +270,10 @@ async function portableWorkflowResult(result: unknown): Promise<unknown> {
       return responseResult
     }
     const jsonResult = jsonWorkflowValue(result)
-    if (jsonResult !== unportableWorkflowValue) return jsonResult
+    if (jsonResult !== unportableWorkflowValue) {
+      dropRepeatedStepInput(jsonResult)
+      return jsonResult
+    }
     const agentResultKeys = ["artifacts", "finishReason", "raw", "text", "usage", "usageRecord", "warnings"]
     const providerResultMarkerKeys = ["_output", "content", "output", "provider", "steps", "totalUsage"]
     const aiSdkTextResultMarkerKeys = ["_output", "steps", "totalUsage"]
@@ -292,6 +303,7 @@ async function portableWorkflowResult(result: unknown): Promise<unknown> {
       normalizedResult.warnings = (result as Record<string, unknown>).warnings
     }
     const projected = Object.hasOwn(result, "raw") ? portableWorkflowValue(result) : portableWorkflowValue(normalizedResult)
+    dropRepeatedStepInput(projected)
     const jsonProjected = jsonWorkflowValue(projected)
     if (jsonProjected !== unportableWorkflowValue) return jsonProjected
     const { raw: _raw, ...normalized } = toAgentRunResult(result)
@@ -428,6 +440,7 @@ async function executeWorkflowTurn<TRuntimeConfig extends AgentRuntimeConfig, CA
     if (channelDelivery) await channelDelivery.event({ type: "invocation.started", runId }).catch(() => undefined)
     // SAFETY: the Workflow payload preserves the originating Agent call options while crossing the portable runtime boundary.
     let restoredWorkflowInput = workflowInput as AgentRunInput<CALL_OPTIONS>
+    if (channelOwnership?.restoreInput) restoredWorkflowInput = channelOwnership.restoreInput(restoredWorkflowInput)
     if (payload.parsedMessageMeta !== undefined) {
       restoredWorkflowInput = restoreParsedAgentMessageMeta(agent, restoredWorkflowInput, runtimeContext.run, payload.parsedMessageMeta)
     }

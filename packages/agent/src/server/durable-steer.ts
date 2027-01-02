@@ -18,6 +18,8 @@
  *
  * This module does not post chat messages. The caller gives the post as a function. It does not start Invocations.
  */
+import { isAttachmentPart } from "../messages.ts"
+import { hasPendingChatAttachment, retainedUserMessages } from "../internal/input-attachments.ts"
 import { isRuntimeRecord } from "../internal/runtime-type.ts"
 import { resolveInputAgentInvoker } from "../invoker.ts"
 import { requireAtomicAgentStateQueue } from "../internal/state-queue.ts"
@@ -52,8 +54,13 @@ export async function acquireRequiredStateLock(state: StateAdapter, key: string,
   }
 }
 
-export function mergeDurableSteerInput(previous: AgentRunInput | undefined, current: AgentRunInput): AgentRunInput {
+export function mergeDurableSteerInput(entry: DurableSteerQueueMessage | undefined, current: AgentRunInput): AgentRunInput {
+  const previous = entry?.input
   if (!previous?.messages?.length || !current.messages?.length) return current
+  const pendingIds = new Set(entry?.errorDeliveries?.map(delivery => delivery.message.id))
+  const messageId = entry?.run?.messageId
+  pendingIds.add(messageId || previous.messages.findLast(message => message.role === "user")?.id)
+  const retained = new Set(retainedUserMessages(previous.messages, messageId))
   const currentById = new Map<string, NonNullable<typeof current.messages>>()
   for (const message of current.messages) {
     const matches = currentById.get(message.id) ?? []
@@ -64,6 +71,10 @@ export function mergeDurableSteerInput(previous: AgentRunInput | undefined, curr
   const refreshedPrevious = previous.messages.map((message) => {
     const consumed = consumedById.get(message.id) ?? 0
     consumedById.set(message.id, consumed + 1)
+    if (hasPendingChatAttachment(message)) return message
+    if ((pendingIds.has(message.id) || retained.has(message)) && message.parts.some(isAttachmentPart)) {
+      return { ...message, metadata: { ...message.metadata, pendingChatAttachment: true } }
+    }
     return currentById.get(message.id)?.[consumed] ?? message
   })
   const appended = current.messages.filter((message) => {
@@ -365,7 +376,7 @@ export async function restoreDurableSteerQueue(state: StateAdapter, queue: strin
   )
   let restoredMessage = previous
   if (newerMessage?.input && sameInvoker) {
-    const restoredInput = mergeDurableSteerInput(previous.input, newerMessage.input)
+    const restoredInput = mergeDurableSteerInput(previous, newerMessage.input)
     const restoredPrimaryDeliveryId = durableSteerPrimaryDeliveryId(restoredInput)
     restoredMessage = {
       ...previous,

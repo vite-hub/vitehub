@@ -17,6 +17,7 @@ const migrations = consoleMigrationsFolder
 const sections = "20261212120000_member_app_sections"
 const perUser = "20261212180000_mcp_client_per_user"
 const signing = "20261111144000_sign_project_calls"
+const links = "20270102082940_project_link_tables"
 
 beforeAll(() => {
   execFileSync(process.execPath, [resolve(import.meta.dirname, "../scripts/build-upgrade-check.mjs"), command])
@@ -51,7 +52,7 @@ it("reports pending migrations and only MCP connections that need to reconnect",
   using db = new DatabaseSync(resolve(data, "database/sqlite.db"))
   db.exec("PRAGMA foreign_keys=OFF; INSERT INTO console_mcp_connections VALUES ('c', 'u', 'p', 'private-value', 0, 0)")
   const report = check(data, 0)
-  expect(report).toMatchObject({ destructive: [perUser], blocked: [], reconnect: { mcp: 1, apps: 0 } })
+  expect(report).toMatchObject({ destructive: [perUser, links], blocked: [], reconnect: { mcp: 1, apps: 0 } })
   expect(report.pending.slice(0, 2)).toEqual([sections, perUser])
   expect(readdirSync(resolve(data, "database"))).toEqual(["sqlite.db"])
 })

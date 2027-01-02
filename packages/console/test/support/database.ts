@@ -86,6 +86,13 @@ export async function seedConsole(client: Client, seed: ConsoleSeed) {
   }
 }
 
+export async function limitMember(client: Client, memberId: string, apps: Readonly<Record<string, readonly string[] | null>>) {
+  await client.execute({ sql: "insert into console_member_apps (member_id) values (?)", args: [memberId] })
+  for (const [id, sections] of Object.entries(apps)) {
+    await client.execute({ sql: "insert into console_member_projects (member_id, project_id, sections) values (?, ?, ?)", args: [memberId, id, sections && JSON.stringify(sections)] })
+  }
+}
+
 export async function tempDir(prefix: string): Promise<string> {
   const dir = await mkdtemp(resolve(tmpdir(), prefix))
   onTestFinished(async () => { await rm(dir, { force: true, recursive: true }) })

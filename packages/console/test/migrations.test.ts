@@ -9,7 +9,7 @@ import { describe, expect, it, onTestFinished, vi } from "vitest"
 
 import { readStartMigrations, resolveMigrateOnStart } from "../../database/src/internal/migrate-on-start.ts"
 import { ensureDatabaseMigrations } from "../../database/src/runtime/migrate-on-start.ts"
-import { consoleMemberApps, memberAppColumns, memberPolicyFor } from "../src/member-apps.ts"
+import { memberPolicyFor } from "../src/member-apps.ts"
 import { selfHostedDatabase } from "../src/self-hosted-database.ts"
 import { consoleMigrationsFolder, copyMigrationsBefore, openConsoleDatabase, seedConsole, tempDir } from "./support/database.ts"
 
@@ -22,7 +22,7 @@ describe("Console migrations", () => {
   it("add the Comments tables and keep the users, sessions, and teams of an existing Console", async () => {
     const { client } = await openConsoleDatabase({ foreignKeys: false })
     const tables = (await client.execute("select name from sqlite_master where type = 'table'")).rows.map(row => String(row.name))
-    expect(tables).toEqual(expect.arrayContaining(["user", "session", "organization", "member", "console_projects", "vitehub_comment_threads", "vitehub_comment_messages", "vitehub_comment_counters", "vitehub_comment_forge", "console_api_keys", "device_code", "console_site_grants", "console_site_links", "console_mcp_connections", "console_mcp_clients", "console_comment_threads", "console_comment_messages", "console_comment_counters", "console_comment_sessions", "console_member_apps", "console_invitation_apps"]))
+    expect(tables).toEqual(expect.arrayContaining(["user", "session", "organization", "member", "console_projects", "vitehub_comment_threads", "vitehub_comment_messages", "vitehub_comment_counters", "vitehub_comment_forge", "console_api_keys", "device_code", "console_site_grants", "console_site_links", "console_mcp_connections", "console_mcp_clients", "console_comment_threads", "console_comment_messages", "console_comment_counters", "console_comment_sessions", "console_member_apps", "console_invitation_apps", "console_member_projects", "console_invitation_projects", "console_api_key_projects"]))
     for (const name of [
       "20261113093416_comments",
       "20261115091657_cli_auth",
@@ -65,11 +65,9 @@ describe("Console migrations", () => {
     await client.execute(`insert into console_member_apps (member_id, project_ids, project_sections) values ('m1', '["p1"]', '{"p1":["kv:read"]}')`)
     await client.execute(`insert into console_invitation_apps (invitation_id, project_ids, project_sections) values ('i1', '["p1"]', null)`)
 
-    await migrate(db, { migrationsFolder: consoleMigrationsFolder })
+    await migrate(db, { migrationsFolder: await copyMigrationsBefore("20270102082940_project_link_tables") })
     expect((await client.execute("select member_id, project_ids, project_sections, write_every_app from console_member_apps")).rows.map(row => ({ ...row }))).toEqual([{ member_id: "m1", project_ids: '["p1"]', project_sections: '{"p1":["kv:read"]}', write_every_app: null }])
     expect((await client.execute("select invitation_id, project_ids, project_sections, write_every_app from console_invitation_apps")).rows.map(row => ({ ...row }))).toEqual([{ invitation_id: "i1", project_ids: '["p1"]', project_sections: null, write_every_app: null }])
-    const [listed] = await db.select(memberAppColumns).from(consoleMemberApps)
-    expect(memberPolicyFor(["member"], listed)).toEqual({ access: "apps", projectIds: ["p1"], projectSections: { p1: ["kv:read"] }, readOnly: false })
     expect(memberPolicyFor(["member"], undefined)).toMatchObject({ access: "read", projectIds: null, readOnly: true })
     expect(await readFile(resolve(consoleMigrationsFolder, added, "migration.sql"), "utf8")).not.toMatch(/\b(?:DROP TABLE|INSERT INTO|UPDATE|DELETE)\b/)
   })
@@ -134,7 +132,7 @@ describe("Console migrations", () => {
     const options = selfHostedDatabase(root)
     const settings = resolveMigrateOnStart(options)!
     const migrations = readStartMigrations(consoleMigrationsFolder, "sqlite")
-    expect(settings.allowDataLoss).toEqual([removal, "20261212180000_mcp_client_per_user"])
+    expect(settings.allowDataLoss).toEqual([removal, "20261212180000_mcp_client_per_user", "20270102082940_project_link_tables"])
     expect(migrations.map(migration => migration.name)).toContain(removal)
 
     const client = createClient(options.connection)

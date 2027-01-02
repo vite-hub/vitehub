@@ -8,7 +8,7 @@ import { createConsoleApiKey, defaultApiKeyDays } from "./api-keys.ts"
 
 import type { BetterAuthPlugin } from "better-auth"
 import type { DeviceAuthorizationGrant, DeviceCode } from "better-auth/plugins"
-import type { ConsoleDatabase } from "./projects.ts"
+import type { BatchConsoleDatabase } from "./projects.ts"
 
 /** The `client_id` of the ViteHub CLI. The Console accepts no other device client. */
 export const consoleCliClientId = "vitehub-cli"
@@ -40,7 +40,7 @@ const cliGrant: DeviceAuthorizationGrant<typeof requestFields, { client_name: st
 
 export interface ConsoleCliOptions {
   /** The Console Database, where the API keys live. */
-  database: () => ConsoleDatabase
+  database: () => BatchConsoleDatabase
   /** How long a code waits for the person. Defaults to 15 minutes. */
   expiresIn?: `${number}m` | `${number}s`
   /** The polling interval that the CLI must keep. Defaults to 5 seconds. */
