@@ -82,6 +82,18 @@ export function retainedUserMessages(messages: Message[], messageId?: string): M
     && (position >= index - count || hasPendingChatAttachment(message)))
 }
 
+export function historyUserMessages(messages: Message[], messageId?: string): Message[] {
+  const index = messageId
+    ? messages.findIndex(message => message.id === messageId)
+    : messages.findLastIndex(message => message.role === "user")
+  const retained = new Set(retainedUserMessages(messages, messageId))
+  return messages.filter((message, position) => position < index && message.role === "user" && !retained.has(message))
+}
+
+export function overLimitAttachmentNote(part: Pick<AttachmentPart, "mediaType" | "name">): string {
+  return `[Attachment ${JSON.stringify(part.name ?? part.mediaType)} was skipped because the attachments of this turn exceed the size limit.]`
+}
+
 export function inputAttachmentEntry(part: AttachmentPart, message: Message | undefined, origin: InputAttachmentOrigin): InputAttachmentEntry {
   return {
     ...(typeof part.size === "number" ? { bytes: part.size } : {}),

@@ -11,6 +11,7 @@ import {
   teeingAsyncIterableStreamDescriptor,
 } from "./internal/stream-result.ts"
 import { loadAiSdk } from "./internal/ai-sdk-runtime.ts"
+import { markRepeatedStepInput } from "./internal/step-input.ts"
 import { markMessageChannelInstructionConsumer, resolveMessageChannelInstructions } from "./internal/channels.ts"
 import { agentInvocationCallbackContextValues } from "./invocation-context.ts"
 import { boundedIdentity } from "./invocations.ts"
@@ -805,7 +806,7 @@ function createAiSdkRuntimeContext(context: AgentAdapterRunContext) {
   return {
     ...runtime,
     context: context.context,
-    input: context.input,
+    input: markRepeatedStepInput(context.input),
     invoker: context.invoker,
     run: context.runtime.run,
   }

@@ -58,6 +58,7 @@ import { portableAgentWorkflowRunId } from "../src/invocation/workflow-binding.t
 import { resolveInputAgentInvoker } from "../src/invoker.ts"
 import { mergeDurableSteerInput } from "../src/server/durable-steer.ts"
 import { resolveModelAttachments } from "../src/internal/ai-sdk-attachments.ts"
+import { restoreChatAttachments } from "../src/server/chat-attachment-references.ts"
 import { getMessageText, isAttachmentPart, resolveAttachmentData } from "../src/messages.ts"
 import { runAgentWorkflowDefinition } from "../src/runtime/workflow.ts"
 import type { AgentWorkflowTurn } from "../src/runtime/workflow.ts"
@@ -14393,9 +14394,11 @@ describe("server helpers", () => {
 
     async function photoTurns(options: {
       beforeReply?: () => Promise<void>
+      debounceMs?: number
       errorFallbackText?: string
       fileId?: (id: string) => string
       history?: boolean
+      maxImages?: number
       model?: boolean
       rehydrate?: boolean
       replyTo?: Message
@@ -14441,11 +14444,13 @@ describe("server helpers", () => {
         return "completed"
       }
       const seen: Array<Record<string, Buffer>> = []
+      const texts: string[] = []
       const agent = telegramAgent(
         adapter,
         async ({ messages }) => {
           if (options.model) messages = await resolveModelAttachments(messages, undefined, messages.at(-1)?.id)
           const turn: Record<string, Buffer> = {}
+          texts.push(...messages.map(getMessageText))
           for (const message of messages) {
             for (const part of message.parts) {
               if (!isAttachmentPart(part)) continue
@@ -14457,7 +14462,7 @@ describe("server helpers", () => {
           await options.beforeReply?.()
           return "internal output"
         },
-        { concurrency: "steer", delivery: "manual", errorFallbackText: options.errorFallbackText, state, triggerHistory: options.history ? { maxMessages: 10, source: "thread", maxImages: 0 } : "none" },
+        { concurrency: "steer", debounceMs: options.debounceMs, delivery: "manual", errorFallbackText: options.errorFallbackText, state, triggerHistory: options.history ? { maxMessages: 10, source: "thread", maxImages: options.maxImages ?? 0 } : "none" },
       )
       const handler = createChannelWebhookRouteHandler(agent as never)
       const env = caloriesEnv(createBatch)
@@ -14470,6 +14475,7 @@ describe("server helpers", () => {
         download,
         payloads,
         seen,
+        texts,
         largestWrite: () => Math.max(...[...enqueue.mock.calls, ...replaceHead.mock.calls].map(call => JSON.stringify(call).length)),
         expireExecutionLease: async () => {
           const key = acquireLock.mock.calls.findLast(([name]) => name.includes(":execution:"))![0]
@@ -14493,6 +14499,7 @@ describe("server helpers", () => {
 
       expect(Object.keys(turns.seen[0]!)).toEqual(["91301/attachment-1"])
       expect(turns.seen[0]!["91301/attachment-1"]!.equals(photo(91_301))).toBe(true)
+      expect(turns.texts.join()).not.toContain("could not be read")
       for (const id of [91_302, 91_303, 91_304, 91_305]) {
         expect(turns.seen[1]![`${id}/attachment-1`]!.equals(photo(id))).toBe(true)
       }
@@ -14518,6 +14525,60 @@ describe("server helpers", () => {
       })
       await expect(turns.run(turns.payloads[1], "rest")).rejects.toThrow("Chat attachment fetchData() failed.")
       expect(turns.download.mock.calls.some(([id]) => id === "photo-91352")).toBe(true)
+    })
+
+    it("requires each photo of a debounced burst for the model", async () => {
+      const turns = await photoTurns({ debounceMs: 50, history: true, model: true })
+      await Promise.all([turns.receive(91_361), turns.receive(91_362)])
+      await vi.waitFor(() => expect(turns.payloads).toHaveLength(1))
+      expect(turns.payloads[0]!.input!.messages!.filter(message => message.parts.some(isAttachmentPart))).toHaveLength(2)
+      turns.download.mockImplementation(async (id) => {
+        if (id === "photo-91361") throw new Error("photo unavailable")
+        return photo(91_362)
+      })
+      await expect(turns.run(turns.payloads[0], "burst")).rejects.toThrow("Chat attachment fetchData() failed.")
+    })
+
+    it("resolves the Chat adapter again for the next photo after it failed once", async () => {
+      const turns = await photoTurns()
+      await turns.receive(91_365)
+      const resolveAdapter = vi.fn(async () => turns.adapter as Adapter).mockRejectedValueOnce(new Error("token endpoint is unavailable"))
+      const part = restoreChatAttachments(turns.payloads[0]!.input!, resolveAdapter).messages![0]!.parts.find(isAttachmentPart)!
+      await expect(resolveAttachmentData(part)).rejects.toThrow("Chat attachment fetchData() failed.")
+      expect(await resolveAttachmentData(part)).toEqual(photo(91_365))
+      await resolveAttachmentData(part)
+      expect(resolveAdapter).toHaveBeenCalledTimes(2)
+    })
+
+    it("leaves an expired history photo out of a custom Driver turn", async () => {
+      const turns = await photoTurns({ history: true, maxImages: 4 })
+      await turns.receive(91_371)
+      await turns.run(turns.payloads[0], "first")
+      await turns.receive(91_372)
+      expect(turns.payloads[1]!.input!.messages!.filter(message => message.parts.some(isAttachmentPart)).map(message => message.id)).toEqual(["91371", "91372"])
+      turns.download.mockImplementation(async (id) => {
+        if (id === "photo-91371") throw new Error("photo expired")
+        return photo(91_372)
+      })
+      await turns.run(turns.payloads[1], "second")
+      expect(Object.keys(turns.seen[1]!)).toEqual(["91372/attachment-1"])
+    })
+
+    it.each([
+      { name: "waited in the queue", metadata: { earlier: { pendingChatAttachment: true }, current: undefined } },
+      { name: "arrived in the same burst", metadata: { earlier: undefined, current: { chat: { skippedCount: 1 } } } },
+    ])("tells the model which photos over the size limit it does not get when they $name", async ({ metadata }) => {
+      const image = (name: string, bytes: number) => ({ fetchData: async () => new Uint8Array(bytes), mediaType: "image/png", name, type: "image" as const })
+      const [earlier, current] = await resolveModelAttachments([
+        { id: "earlier", metadata: metadata.earlier, parts: [image("first.png", 40), image("second.png", 30), { ...image("third.png", 0), size: 90 }], role: "user" },
+        { id: "current", metadata: metadata.current, parts: [image("fourth.png", 50)], role: "user" },
+      ], { maxBytes: 100 }, "current")
+      expect(current!.parts).toMatchObject([{ name: "fourth.png", type: "image" }])
+      expect(earlier!.parts).toMatchObject([
+        { name: "first.png", type: "image" },
+        { text: expect.stringContaining("second.png"), type: "text" },
+        { text: expect.stringContaining("third.png"), type: "text" },
+      ])
     })
 
     it("downloads the photo again when the Workflow retries an interrupted turn", async () => {
@@ -14589,13 +14650,30 @@ describe("server helpers", () => {
       expect(turns.download).toHaveBeenCalledOnce()
     })
 
-    it("fails the turn and tells the user when the photo cannot be downloaded", async () => {
-      const turns = await photoTurns({ errorFallbackText: "The photo did not arrive." })
+    it("fails the turn of a version that cannot restore a stored photo", async () => {
+      const turns = await photoTurns()
+      await turns.receive(91_335)
+      const messages = turns.payloads[0]!.input!.messages!
+      await expect(resolveModelAttachments(messages, undefined, messages.at(-1)!.id)).rejects.toMatchObject({ code: "AGENT_R0007" })
+
+      const merged = mergeDurableSteerInput({ capabilities: {}, input: { messages } }, {
+        messages: [{ id: "91336", parts: [{ text: "How much was that?", type: "text" }], role: "user" }],
+      }).messages!.map(({ metadata: _metadata, ...message }) => message)
+      const [earlier] = await resolveModelAttachments(merged, undefined, "91336")
+      expect(earlier!.parts.some(isAttachmentPart)).toBe(false)
+      expect(getMessageText(earlier!)).toContain("could not be read")
+    })
+
+    it.each([
+      { errorFallbackText: "The photo did not arrive.", reply: "The photo did not arrive." },
+      { errorFallbackText: undefined, reply: "Sorry, I couldn't download the attachment. Please send it again." },
+    ])("fails the turn and replies \"$reply\" when the photo cannot be downloaded", async ({ errorFallbackText, reply }) => {
+      const turns = await photoTurns({ errorFallbackText })
       turns.download.mockRejectedValue(new Error("file is temporarily unavailable"))
       await turns.receive(91_340)
       await expect(turns.run(turns.payloads[0], "lost-photo")).rejects.toThrow("Chat attachment fetchData() failed.")
       expect(turns.seen).toEqual([])
-      expect(turns.adapter.postMessage).toHaveBeenCalledWith("telegram:456", { markdown: "The photo did not arrive." })
+      expect(turns.adapter.postMessage).toHaveBeenCalledWith("telegram:456", { markdown: reply })
     })
   })
 

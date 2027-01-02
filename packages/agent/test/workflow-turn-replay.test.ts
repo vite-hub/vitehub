@@ -138,15 +138,16 @@ it("saves a photo turn in a Workflow step that accepts 1 MiB", async () => {
   expect(model.prompts[0]).toContain("image/jpeg")
   expect(result).toMatchObject({ raw: { steps: [{}, {}, {}, { finishReason: "stop" }] }, text: "Done." })
   expect(JSON.stringify(result)).not.toContain("base64,")
+})
 
-  const steps = Array.from({ length: 4 }, () => ({ runtimeContext: { input: { data }, name: "photo" } }))
-  const json = await runAgentWorkflowDefinition(agent, {
-    ...attempt,
-    driver: "cloudflare",
-    step: { do: save } as never,
-  }, async () => ({ raw: { steps }, text: "Done." }))
-  expect(json).toEqual({ raw: { steps: steps.map(() => ({ runtimeContext: { name: "photo" } })) }, text: "Done." })
-  expect(steps[0]?.runtimeContext.input.data).toBe(data)
+it("keeps the input that an app puts in the steps of its result", async () => {
+  const { agent, attempt } = workflowTurn({ steps: ["Done."], store: createMemoryAgentInvocationStore(), tools: {} })
+  const save = { do: async (_name: string, _options: unknown, run: () => Promise<unknown>) => await run() } as never
+  const raw = { steps: [{ runtimeContext: { input: "receipt-42" } }] }
+  const normalized = { finishReason: undefined, raw: { ...raw, skipped: () => {} }, text: "Done.", usage: undefined, usageRecord: undefined, warnings: undefined }
+  for (const result of [{ raw, text: "Done." }, normalized]) {
+    expect(await runAgentWorkflowDefinition(agent, { ...attempt, driver: "cloudflare", step: save }, async () => result)).toEqual({ raw, text: "Done." })
+  }
 })
 
 describe.each(stores)("Workflow retry of an interrupted model Driver turn (%s)", (_name, createStore) => {

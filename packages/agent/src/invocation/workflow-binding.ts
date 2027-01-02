@@ -18,7 +18,7 @@ import { agentChannelDeliveryWorkflowContextKey, isAgentChannelDeliveryWorkflowB
 import type { AgentInvocationSnapshot, AgentInvocationStatus } from "../agent-invocation.ts"
 import { agentInvocationResultText, type AgentInvocationRecord } from "../invocations.ts"
 import type { ParsedAgentMessageMetaState } from "../internal/message-meta.ts"
-import { retainedUserMessages } from "../internal/input-attachments.ts"
+import { historyUserMessages } from "../internal/input-attachments.ts"
 import { type Message, materializeMessageAttachmentData, isAttachmentPart, isAttachmentBlob, isArrayBufferValue, isUint8ArrayValue } from "../messages.ts"
 import { agentInvokerInputReplayProvenance, portableResolvedAgentInvokerInput } from "../invoker.ts"
 import { requireAgentWorkflowContextKey } from "../internal/final-channel-output.ts"
@@ -188,14 +188,7 @@ export async function portableAgentWorkflowInput<CALL_OPTIONS>(input: AgentRunIn
   const delivery = workflowInput.context?.[agentChannelDeliveryWorkflowContextKey]
   if (workflowInput.messages) {
     const messages = workflowInput.messages
-    const currentIndex = messageId ? messages.findIndex(message => message.id === messageId) : messages.findLastIndex(message => message.role === "user")
-    const history = new Set<Message>()
-    if (isAgentChannelDeliveryWorkflowBinding(delivery) && delivery.state === "chat" && currentIndex > 0) {
-      const queued = new Set(retainedUserMessages(messages, messageId))
-      for (const message of messages.slice(0, currentIndex)) {
-        if (message.role === "user" && !queued.has(message)) history.add(message)
-      }
-    }
+    const history = new Set(isAgentChannelDeliveryWorkflowBinding(delivery) && delivery.state === "chat" ? historyUserMessages(messages, messageId) : [])
     workflowInput.messages = await portableWorkflowMessages(messages, message => history.has(message))
   }
   if (workflowInput.message && typeof workflowInput.message !== "string") [workflowInput.message] = await portableWorkflowMessages([workflowInput.message])

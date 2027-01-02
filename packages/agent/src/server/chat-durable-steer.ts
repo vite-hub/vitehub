@@ -38,7 +38,7 @@ import { agentChannelDeliveryWorkflowStateResolver } from "./route-handlers.ts"
 import { routeAgentInvocationName } from "./route-support.ts"
 import { getAgentChatOptions, getChannelChatOptions, resolveChatAdapterName, resolveChatState } from "./chat-state.ts"
 import { transcriptRecorders, recordTranscriptsOfThread } from "./chat-transcripts.ts"
-import { restoreChatAttachments } from "./chat-attachment-references.ts"
+import { readHistoryAttachments, restoreChatAttachments } from "./chat-attachment-references.ts"
 import { postChatErrorFallback } from "./chat-delivery.ts"
 import { resolveChatAdapters, startWebhookLockHeartbeat } from "./webhook-queue.ts"
 import {
@@ -662,11 +662,11 @@ export function createDurableSteerWorkflowOwnershipResolver(
         await resolved.state.releaseLock(executionLock).catch(() => undefined)
       },
       restoreInput: (input) =>
-        restoreChatAttachments(input, async () => {
+        readHistoryAttachments(restoreChatAttachments(input, async () => {
           const adapters = await resolveChatAdapters(getAgentChatOptions(routeAgent), routeContext)
           const name = resolveChatAdapterName(adapters, registration)
           return name === undefined ? undefined : adapters[name]
-        }),
+        }), claimedPending.message.run?.messageId),
       retrySettlementFailures: true,
       settlementError: claimedPending.message.settlementError,
       settlementStatus: claimedPending.message.settlementStatus,

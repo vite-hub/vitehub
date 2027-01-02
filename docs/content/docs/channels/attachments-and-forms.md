@@ -12,6 +12,7 @@ navigation.kind: Guide
 Adapter Channels keep incoming images, audio, and files as typed message parts.
 
 - Attachments on the message being answered are current Agent input.
+- When one turn answers several messages, the attachments of each one are current input. A download that fails fails the turn. Attachments of the earlier messages that do not fit in the size limit are skipped, and ViteHub tells the model which ones.
 - History attachments are not current input. ViteHub does not download old media again, and the header marks each one `(not shown)`.
 - Codex and Claude Code Drivers get the 4 newest history photos again. To change that number, or to send history photos to another Driver, set [`triggerHistory.maxImages`](/docs/agents/chat-history-sessions#send-recent-history-photos).
 

@@ -4919,6 +4919,24 @@ cli_auth_credentials_store = "keyring"
     }))
   })
 
+  it.each(["codex", "claude-code"] as const)("tells %s which coalesced images over the size limit it does not get", async (provider) => {
+    const threadId = `thread-attachment-over-limit-${provider}`
+    const started = runtime(threadId, [{ type: "terminal", outcome: "completed" }])
+    const image = (name: string, bytes: number) => ({ fetchData: async () => new Uint8Array(bytes), mediaType: "image/png", name, type: "image" })
+    await createProviderAgentAdapter({ execution: { attachments: { maxBytes: 3 } }, provider }).generate(context(threadId, {
+      messages: [
+        { id: "first", metadata: { pendingChatAttachment: true }, parts: [image("first.png", 1)], role: "user" },
+        { id: "second", metadata: { pendingChatAttachment: true }, parts: [image("second.png", 2)], role: "user" },
+        { id: "current", parts: [{ text: "compare them", type: "text" }, image("current.png", 2)], role: "user" },
+      ],
+      runtime: { ...context(threadId).runtime, run: { messageId: "current", runId: `run-${threadId}`, threadId } },
+    }) as never)
+    expect(started.start).toHaveBeenCalledWith(expect.objectContaining({
+      attachments: [expect.objectContaining({ name: "first.png" }), expect.objectContaining({ name: "current.png" })],
+      text: expect.stringMatching(/compare them[\s\S]*second\.png/),
+    }))
+  })
+
   it("requires application-owned resolution for provider attachment URLs", async () => {
     const threadId = "thread-attachment-url"
     runtime(threadId, [])
