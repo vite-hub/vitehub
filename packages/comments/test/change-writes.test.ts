@@ -1,7 +1,7 @@
 import { sql } from "drizzle-orm"
 import { drizzle } from "drizzle-orm/node-sqlite"
 import { sqliteTable, text } from "drizzle-orm/sqlite-core"
-import { describe, expect, it } from "vitest"
+import { describe, expect, expectTypeOf, it } from "vitest"
 
 import { withSqliteBatch } from "../../database/src/runtime/sqlite-batch.ts"
 import { createCommentsStore } from "../src/operations-core/store.ts"
@@ -10,6 +10,8 @@ import { ada, anchor, commentsMigration, createComments, createDatabase, grace }
 
 import type { Comments, CommentWrites } from "../src/index.ts"
 import type { CommentsDatabase } from "../src/operations-core/store.ts"
+
+expectTypeOf<Promise<unknown>[]>().not.toMatchTypeOf<ReturnType<CommentWrites>>()
 
 const history = sqliteTable("history", { kind: text("kind").notNull() })
 

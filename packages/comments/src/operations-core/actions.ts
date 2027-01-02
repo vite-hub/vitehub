@@ -8,6 +8,7 @@ import { defineActions } from "whoacted"
 import { personOf } from "../identity.ts"
 
 import type { SQL } from "drizzle-orm"
+import type { BatchItem } from "drizzle-orm/batch"
 import type { PgAsyncDatabase, PgQueryResultHKT } from "drizzle-orm/pg-core"
 import type { Action, Agent } from "whoacted"
 import type { CommentsDatabase } from "./store.ts"
@@ -47,7 +48,7 @@ type WriteDatabase =
  * Use a unique request key in your table to prevent duplicate rows in that case.
  * Build the statements on `database` and return them without `await`.
  */
-export type CommentWrites = (changed: SQL, database: WriteDatabase) => PromiseLike<unknown>[]
+export type CommentWrites = (changed: SQL, database: WriteDatabase) => (BatchItem<"sqlite" | "pg"> & PromiseLike<unknown>)[]
 
 /** The writer of a change to stored comments, with the statements of your app that belong to it. */
 export type CommentChange = CommentWriter & { writes?: CommentWrites }
