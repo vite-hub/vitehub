@@ -175,7 +175,7 @@ export default defineAgent({
 - **Separate checkouts.** Build the app and each runner in separate checkouts, because both builds write `.output` and `.vitehub`.
 - **Other exports in the Agent file.** The app build replaces the runner Agent's file with a stub that has only the default export. Put shared values in another file.
 - **Missed Schedules.** The machine must be on when a Schedule is due. After a restart, the Process Runtime catches up missed occurrences inside its catch-up window (one hour by default). See [Schedule configuration](/docs/schedule/configure#configure-the-vite-integration) for `catchUp`.
-- **Webhooks stay in the app.** A runner has no webhook routes, so a webhook Channel in a runner Agent receives no messages.
+- **Channels of a runner Agent.** The runner, not the app, serves a webhook Channel that you declare in the runner Agent's file. The runner listens on `127.0.0.1`, so put a reverse proxy in front of it to receive webhooks. Channels in `server/channels` stay in the app.
 - **App storage stays in the app.** A runner has none of the storage mounts and server assets that you configure in Nitro.
 - **Node.js only.** A runner build is a standalone Node.js server. Any other Nitro `preset`, in `nitro()` or `nitro.config.ts`, stops it with `VITE_HUB_RUNNER_PRESET`.
 - **Empty runner.** If no Agent or Schedule names the value of `VITEHUB_RUNNER`, the build stops with `VITE_HUB_RUNNER_EMPTY`.
