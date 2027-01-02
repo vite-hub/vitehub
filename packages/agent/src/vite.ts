@@ -20,7 +20,7 @@ import { scanModuleText } from "@vite-hub/internal/build/scan-module"
 import { flatAgentSourceSnapshotDir, resolveColocatedAgentWorkspaceRoot, resolveDiscoveredAgentSourceRoot, snapshotFlatAgentSources } from "@vite-hub/internal/build/colocated-agent-files"
 import { providerOutputAliasSources, rebasePublishedProviderSourceLinks, removeProviderOutputArtifactDir, retainProviderOutputAliases, retainProviderOutputSources, rewriteRetainedProviderSourcePaths } from "@vite-hub/internal/build/provider-output-sources"
 import { copyNodeRuntimePackages } from "@vite-hub/internal/build/vercel-runtime-packages"
-import { hostFromNitroPreset } from "@vite-hub/internal/deployment"
+import { hostFromNitroPreset, resolveBuildRunner } from "@vite-hub/internal/deployment"
 import { registerViteHubNitroDevEndpoint, renderViteHubNitroDevHandler } from "@vite-hub/internal/dev-endpoint"
 import { ownModule } from "@vite-hub/internal/build/paths"
 import { writeFileIfChanged } from "@vite-hub/internal/definition-catalog"
@@ -56,7 +56,7 @@ import {
 import { discoverAgentChannelHandlers, discoverBuiltInChannelUses } from "./channel-env-discovery.ts"
 import { agentStateAuthTokenEnvNames, normalizeAgentOptions } from "./config.ts"
 import { agentDeploymentEnv } from "./deployment-env.ts"
-import { agentsMayDeclareWebhookPaths, assertAgentDefaultExport, discoverAgentDefinitions, discoverAgentEvalFiles, discoverAgentOptionsStarts, discoverOpenChannelAuthority, discoverProcessHostAgentNames, isFolderAgentDefinition, runnerAgentOptions } from "./discovery.ts"
+import { agentsMayDeclareWebhookPaths, assertAgentDefaultExport, discoverAgentDefinitions, discoverAgentEvalFiles, discoverAgentOptionsStarts, discoverAllAgentDefinitions, discoverOpenChannelAuthority, discoverProcessHostAgentNames, isFolderAgentDefinition, runnerAgentOptions } from "./discovery.ts"
 import { generatedAgentNameTypes, renderAgentNameTypes } from "./internal/agent-name-types.ts"
 import { removeAgentEvaliteConfig, resolveAgentEvalOptions, writeAgentEvaliteConfig } from "./internal/evalite-config.ts"
 import { resolveProviderRuntimePackages } from "./internal/provider-runtime-packages.ts"
@@ -611,6 +611,17 @@ function generatedAgentRouteCapabilities(options: AgentGeneratedImportOptions) {
       ...workflowCapabilityLoaders.setup,
     ],
   }
+}
+
+function agentDefinitionForTransform(file: string, root: string, serverDirs: string[]) {
+  const matches = (definition: DiscoveredAgentDefinition) => definition.handler.replace(/\\/g, "/") === file
+  const definition = discoverProjectAgentDefinitions(root, serverDirs).find(matches)
+  const runner = resolveBuildRunner()
+  if (!definition && runner && (
+    discoverAllAgentDefinitions({ mode: "vite-suffix", rootDir: root }).some(matches)
+    || discoverAllAgentDefinitions({ mode: "server-agents", scanDirs: serverDirs }).some(matches)
+  )) throw agentDiagnostics.AGENT_RUNNER_MISMATCH({ file, runner })
+  return definition
 }
 
 function discoverProjectAgentDefinitions(root: string, serverDirs = [join(root, "server")]): DiscoveredAgentDefinition[] {
@@ -3318,8 +3329,7 @@ export function hubAgent(options?: AgentOptions): AgentVitePlugin {
         if (projectModule) {
           const agentModule = /\.agent\.(?:c|m)?[jt]s$/i.test(normalizedId)
             || definitionServerDirs.some(directory => normalizedId.startsWith(`${resolve(directory, "agents").replace(/\\/g, "/")}/`))
-          const definition = agentModule && discoverProjectAgentDefinitions(resolved.root, serverDirs)
-            .find(definition => definition.handler.replace(/\\/g, "/") === normalizedId)
+          const definition = agentModule && agentDefinitionForTransform(normalizedId, resolved.root, definitionServerDirs)
           if (definition) {
             const transformed = await transformDiscoveredAgentDefinition(code, value => this.parse(value), normalizedId, definition,
               discoverAgentChannelModules(definitionServerDirs), namedChannelModuleResolver(resolved!))
@@ -3381,8 +3391,7 @@ export function hubAgent(options?: AgentOptions): AgentVitePlugin {
           const roots = serverDirs ?? [join(root, "server")]
           if (!/\.agent\.(?:c|m)?[jt]s$/i.test(file)
             && !roots.some(directory => file.startsWith(`${resolve(directory, "agents").replace(/\\/g, "/")}/`))) return
-          const definition = discoverProjectAgentDefinitions(root, serverDirs)
-            .find(definition => definition.handler.replace(/\\/g, "/") === file)
+          const definition = agentDefinitionForTransform(file, root, roots)
           if (!definition) return
           return await transformDiscoveredAgentDefinition(code, await parseTypeScript(), file, definition,
             discoverAgentChannelModules(roots), resolveId && applicationModuleResolver([root, projectRoot, ...roots], resolveId))

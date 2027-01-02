@@ -67,19 +67,19 @@ export function runnerOptions(options: ViteHubOptions, project: { projectRoot: s
     systemd: options.systemd !== false && { ...systemd, environment: { HOST: "127.0.0.1", ...environment } },
     workspace: options.workspace,
   }, project)
-  return { ...resolved, kv: Boolean(resolved.schedule) }
+  return { ...resolved, kv: resolved.schedule ? { driver: "fs-lite" } : false }
 }
 
 /** `plugins` are those of `runnerOptions()`. The result is without the plugins of the app, and the checks and the run export of the runner. */
-export function runnerPlugins(options: ViteHubOptions, plugins: readonly PluginOption[], runner: string): PluginOption[] {
+export function runnerPlugins(options: ViteHubOptions, plugins: readonly PluginOption[], runner: string, resolved: ViteHubOptions): PluginOption[] {
   return [
-    runnerBuildPlugin(runner),
+    runnerBuildPlugin(runner, resolved),
     ...plugins.filter(plugin => !(plugin && "name" in plugin && appPlugins.has(plugin.name))),
     ...runnerExportPlugin(options),
   ]
 }
 
-function runnerBuildPlugin(runner: string): Plugin {
+function runnerBuildPlugin(runner: string, { agent, schedule }: ViteHubOptions): Plugin {
   return {
     name: "vite-hub/runner-build",
     enforce: "pre",
@@ -104,9 +104,12 @@ function runnerBuildPlugin(runner: string): Plugin {
       const shared = config as typeof config & { [VITEHUB_PROJECT_ROOT]?: string, [VITEHUB_SERVER_DIRS]?: string[] }
       const rootDir = shared[VITEHUB_PROJECT_ROOT] ? resolve(shared[VITEHUB_PROJECT_ROOT]) : resolveViteHubProjectRoot(config.root)
       const serverDirs = shared[VITEHUB_SERVER_DIRS]
-      const found = ownerModules.agentVite?.discoverAgentDefinitionEntries(rootDir, serverDirs).length
-        || ownerModules.scheduleVite?.discoverScheduleDefinitions({ rootDir, serverDirs }).length
-      if (!found) throw viteHubErrorDiagnostics.VITE_HUB_RUNNER_EMPTY({ runner })
+      const serverRootDir = typeof schedule === "object" && schedule.projectRoot
+        ? resolveViteHubProjectRoot(config.root, { projectRoot: schedule.projectRoot })
+        : rootDir
+      const hasAgents = agent && ownerModules.agentVite?.discoverAgentDefinitionEntries(config.root, serverDirs).length
+      const hasSchedules = schedule && ownerModules.scheduleVite?.discoverScheduleDefinitions({ rootDir: config.root, serverDirs, serverRootDir }).length
+      if (!hasAgents && !hasSchedules) throw viteHubErrorDiagnostics.VITE_HUB_RUNNER_EMPTY({ runner })
     },
     resolveId(source, importer) {
       const feature = appDataImports.get(source)

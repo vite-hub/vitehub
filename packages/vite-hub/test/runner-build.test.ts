@@ -112,6 +112,20 @@ export default defineConfig({
     expect(paths).toContain("shop.service")
   }, 180_000)
 
+  it.each(["office", undefined])("rejects a Schedule import of an Agent assigned to %s", async (runner) => {
+    const root = await project({
+      "server/agents/learner.ts": files["server/agents/learner.ts"].replace('runner: "home",', runner ? `runner: "${runner}",` : ""),
+    })
+    vi.stubEnv("VITEHUB_RUNNER", "home")
+    await expect(build(root)).rejects.toThrow("imports an Agent assigned elsewhere")
+  }, 180_000)
+
+  it("ignores disabled integrations when checking for an empty runner", async () => {
+    const root = await project()
+    vi.stubEnv("VITEHUB_RUNNER", "home")
+    await expect(resolveConfig({ configFile: false, logLevel: "silent", plugins: [vitehub({ agent: false, schedule: false })], root }, "build")).rejects.toMatchObject({ code: "VITE_HUB_RUNNER_EMPTY" })
+  })
+
   it("fails when no Agent and no Schedule names the runner", async () => {
     const root = await project()
     vi.stubEnv("VITEHUB_RUNNER", "office")
@@ -127,6 +141,7 @@ export default defineConfig({
   it("keeps the settings of Agents and Schedules and turns off the app", async () => {
     const root = await project()
     const options = runnerOptions({ ...appOptions, auth: true, blob: true, console: true, database: true, mcp: true, schedule: { cron: { learn: "0 0 * * *" }, retention: "7d", runtime: { driver: "process", catchUp: "6h" } }, systemd: { environment: { HOST: "0.0.0.0" } } } as never, { projectRoot: root, viteRoot: root })
+    expect(options.kv).toEqual({ driver: "fs-lite" })
     expect(options.schedule).toEqual({ projectRoot: undefined, retention: "7d", runtime: { driver: "process", catchUp: "6h" } })
     expect(options).toMatchObject({ auth: false, blob: false, console: false, database: false, docker: false, mcp: false, systemd: { environment: { HOST: "0.0.0.0" } } })
   })

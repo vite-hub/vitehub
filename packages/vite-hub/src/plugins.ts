@@ -1888,7 +1888,8 @@ export function viteHubPlugins(options: ViteHubOptions, reportVersionError = tru
   const project = { projectRoot: resolveViteHubProjectRoot(process.cwd()), viteRoot: process.cwd() }
   const runner = resolveBuildRunner()
   if (runner) {
-    return withPrintedDiagnostics(runnerPlugins(options, createViteHubPlugins(runnerOptions(options, project), reportVersionError, layerAliases), runner))
+    const resolved = runnerOptions(options, project)
+    return withPrintedDiagnostics(runnerPlugins(options, createViteHubPlugins(resolved, reportVersionError, layerAliases), runner, resolved))
   }
   if (featureOptionsResolved(options)) return create(options)
   const earlyOptions = { ...options, database: false as const }

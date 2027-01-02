@@ -933,7 +933,7 @@ export function discoverAgentDefinitions(options: DiscoverAgentDefinitionsOption
   return selectRunnerAgents(discoverAllAgentDefinitions(options))
 }
 
-function discoverAllAgentDefinitions(options: DiscoverAgentDefinitionsOptions): DiscoveredAgentDefinition[] {
+export function discoverAllAgentDefinitions(options: DiscoverAgentDefinitionsOptions): DiscoveredAgentDefinition[] {
   if (options.mode === "server-agents") {
     const folderDefinitions = discoverFolderAgentDefinitions(options.scanDirs)
     const folderAgentDirs = new Set(folderDefinitions.map(definition => dirname(definition.handler)))
