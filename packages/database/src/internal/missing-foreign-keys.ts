@@ -14,7 +14,7 @@ import { isAbsolute, normalize, resolve } from "pathe"
 import { argumentExpression, objectProperties, scanSourceFile, staticString, walk } from "@vite-hub/internal/build/scan-module"
 import { hostAliases, readInheritedTsconfig, resolveSourceImport } from "./source-dependencies.ts"
 
-import type { Argument, Expression, ObjectExpression, ScannedModule } from "@vite-hub/internal/build/scan-module"
+import type { Argument, Expression, Node, ObjectExpression, ScannedModule } from "@vite-hub/internal/build/scan-module"
 import type { SnapshotEntity } from "./owned-tables.ts"
 
 export interface MissingForeignKey {
@@ -89,16 +89,19 @@ function columnName(value: Expression | undefined, constants: Constants): string
 function readSchemaColumns(modules: Iterable<ScannedModule>): Map<string, SchemaColumn> {
   const columns = new Map<string, SchemaColumn>()
   for (const { comments, file, program, source } of modules) {
-    const constants = new Map<string, Expression>()
-    for (const statement of program.body) {
-      const declaration = statement.type === "ExportNamedDeclaration" ? statement.declaration : statement
-      if (declaration?.type !== "VariableDeclaration" || declaration.kind !== "const") continue
-      for (const { id, init } of declaration.declarations) {
-        const value = localValue(init ?? undefined, constants)
-        if (id.type === "Identifier" && value) constants.set(id.name, value)
+    const scopes = new WeakMap<Node, Map<string, Expression>>()
+    walk(program, (node, parent) => {
+      const inherited = parent && scopes.get(parent)
+      const constants = !inherited || node.type === "BlockStatement" ? new Map(inherited) : inherited
+      scopes.set(node, constants)
+      if (node.type === "VariableDeclaration") {
+        for (const { id, init } of node.declarations) {
+          if (id.type !== "Identifier") continue
+          const value = node.kind === "const" ? localValue(init ?? undefined, constants) : undefined
+          if (value) constants.set(id.name, value)
+          else constants.delete(id.name)
+        }
       }
-    }
-    walk(program, (node) => {
       if (node.type !== "CallExpression") return
       const table = staticString(localValue(node.arguments[0], constants))
       const object = table === undefined ? undefined : columnsObject(node.arguments[1], constants)
