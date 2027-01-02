@@ -1938,6 +1938,7 @@ describe("agent CLI", () => {
       events: [],
       expectOutput: (output: string) => expect(output).toBe("\u001B[?25l\rThinking...\r\u001b[K\u001B[?25h"),
       metadata: {},
+      tty: true,
     },
     "uses Agent Dev Loop thinking fallback metadata": {
       events: [{ id: "tool-1", input: { command: "ls" }, name: "workspaceShell", type: "tool-call" }],
@@ -1947,14 +1948,27 @@ describe("agent CLI", () => {
         expect(output).not.toContain("Thinking...")
       },
       metadata: { metadata: { thinkingFallback: "Reading PR..." } },
+      tty: true,
     },
     "respects disabled Agent Dev Loop thinking fallback metadata": {
       events: [],
       expectOutput: (output: string) => expect(output).toBe(""),
       metadata: { metadata: { thinkingFallback: null } },
+      tty: true,
     },
-  }))("%s", async (_title, { events, expectOutput, metadata }) => {
-    const stderr = stream()
+    "omits cursor codes and spinner frames when stderr is not a terminal": {
+      events: [{ id: "tool-1", input: { command: "ls" }, name: "workspaceShell", type: "tool-call" }],
+      expectOutput: (output: string) => {
+        expect(output).not.toContain("\u001B[?25l")
+        expect(output).not.toContain("\u001B[?25h")
+        expect(output).not.toContain("\r")
+        expect(output).toContain("[tool] ls")
+      },
+      metadata: { metadata: { thinkingFallback: "Reading PR..." } },
+      tty: false,
+    },
+  }))("%s", async (_title, { events, expectOutput, metadata, tty }) => {
+    const stderr = Object.assign(stream(), { isTTY: tty })
     const fetchAgentStream = routedFetch(() => ndjson([
       { agent: "support", ...metadata, trigger: "chat.message", type: "start" },
       ...events,
@@ -1970,6 +1984,27 @@ describe("agent CLI", () => {
 
     expect(exitCode).toBe(0)
     expectOutput(stderr.output())
+  })
+
+  it.each([
+    { env: { CI: "true" }, label: "CI" },
+    { env: { TERM: "dumb" }, label: "TERM=dumb" },
+  ])("omits cursor codes and spinner frames on a TTY when $label is set", async ({ env }) => {
+    const stderr = Object.assign(stream(), { isTTY: true })
+    const fetchAgentStream = routedFetch(() => ndjson([
+      { agent: "support", trigger: "chat.message", type: "start" },
+      { text: "done", type: "text-delta" },
+      { type: "finish" },
+      { type: "done" },
+    ]), {
+      agents: [{ name: "support", triggers: ["chat.message"] }],
+      root: "/repo",
+    })
+
+    const exitCode = await runAgentDevCli(["hello"], cliContext("/repo", { stderr }, { env: { ...devServerEnv, ...env }, spawn: vi.fn() }), { fetch: fetchAgentStream as never })
+
+    expect(exitCode).toBe(0)
+    expect(stderr.output()).toBe("")
   })
 
   it("loads an Agent Trigger payload from a JSON file", async () => {
