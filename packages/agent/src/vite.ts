@@ -62,6 +62,7 @@ import { removeAgentEvaliteConfig, resolveAgentEvalOptions, writeAgentEvaliteCon
 import { resolveProviderRuntimePackages } from "./internal/provider-runtime-packages.ts"
 import { isPortableAgentWorkflowCapability } from "./internal/final-channel-output.ts"
 import { agentTurnQueueName } from "./internal/turn-queue.ts"
+import { agentRoutesOverlap, generatedWebhookRoute, routeRegexSource, routeSuffixRegexSource } from "./vite/route-patterns.ts"
 import { contributeAgentTurnQueue } from "./vite/turn-queue.ts"
 import { webhookQueuePluginSource } from "./vite/webhook-queue-plugin.ts"
 import { agentRouteUsesParam, defaultAgentChatRoute, normalizeAgentRoute } from "./internal/routes.ts"
@@ -1084,36 +1085,8 @@ function normalizeNitroRoute(route: string): string {
   return normalizeAgentRoute(route)
 }
 
-function escapeRegExp(value: string): string {
-  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
-}
-
-function routeRegexSource(route: false | string | undefined, captureParams: string[] = []): string {
-  if (!route) return "(?!)"
-  const captured = new Set(captureParams)
-  return `^${normalizeNitroRoute(route).split("/").map((part) => {
-    if (!part.startsWith(":")) return escapeRegExp(part)
-    const param = part.slice(1)
-    return captured.has(param) ? `(?<${param}>[^/]+)` : "[^/]+"
-  }).join("/")}$`
-}
-
-function routeSuffixRegexSource(route: false | string | undefined, captureParams: string[] = []): string {
-  const source = routeRegexSource(route, captureParams)
-  return source.startsWith("^") ? source.slice(1) : source
-}
-
 function routeUsesParam(route: false | string | undefined, param: string): boolean {
   return agentRouteUsesParam(route, param)
-}
-
-function agentRoutesOverlap(left: string, right: string): boolean {
-  const leftSegments = normalizeAgentRoute(left).split("/")
-  const rightSegments = normalizeAgentRoute(right).split("/")
-  return leftSegments.length === rightSegments.length && leftSegments.every((segment, index) => {
-    const other = rightSegments[index]!
-    return segment === other || segment.startsWith(":") || other.startsWith(":")
-  })
 }
 
 function validateInspectionRoute(routes: ResolvedAgentModuleOptions["routes"]): void {
@@ -1123,10 +1096,6 @@ function validateInspectionRoute(routes: ResolvedAgentModuleOptions["routes"]): 
   if (conflictingRoute) {
     throw agentDiagnostics.AGENT_B0006({ message: `[vitehub] Agent inspection route conflicts with the generated route ${JSON.stringify(conflictingRoute)}.` })
   }
-}
-
-function generatedWebhookRoute(route: false | string | undefined): string {
-  return route ? normalizeNitroRoute(route) : ""
 }
 
 function isNetlifyHosting(config: ResolvedConfig): boolean {
