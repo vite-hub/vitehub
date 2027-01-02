@@ -44,6 +44,7 @@ export interface MigrationPlan {
    */
   adopted: AdoptedMigration[]
   d1BatchThrough?: string
+  requiresEmptySqlite?: boolean
   pending: PendingMigration[]
   /** Names that another ledger lists and no migration folder matches. They do not block. Set for Postgres. */
   unmatched?: AdoptedMigration[]
@@ -452,7 +453,7 @@ export async function readMigrationPlan(
     if ("problem" in match) return [databaseErrorDiagnostics.DATABASE_MIGRATION_CHECK_FAILED({ database: database.name, problem: match.problem }), undefined]
     const plan = buildMigrationPlan(database, target, options, entries, match.applied, match.adopted)
     const pending = await withoutEmptyDatabaseDataLoss(plan.pending, async () => missing || await withSqliteClient(target, client => isEmptySqlite(async sql => (await client.execute(sql)).rows, [database.cloudflare?.migrationsTable])))
-    return [undefined, { ...plan, pending }]
+    return [undefined, { ...plan, pending, ...pending !== plan.pending && { requiresEmptySqlite: true } }]
   }
   catch (error) {
     return migrationCheckError(database, error)
@@ -498,12 +499,13 @@ export async function adoptSqliteMigrations(
   }
 }
 
-/** Runs the SQLite migrations in process only when a pending migration needs statement splitting. */
+/** Runs the SQLite migrations in process when a migration needs statement splitting or an empty database. */
 export async function migrateSplitSqlite(
   database: ResolvedDrizzleDatabaseConfig,
   options: MigrationPlanOptions,
   check: () => Promise<boolean>,
   onApplied: (name: string) => void,
+  requiresEmpty = false,
 ): Promise<number | undefined> {
   const target = resolveSqliteTarget(database, options)
   if (target?.kind !== "local" && target?.kind !== "libsql") return
@@ -511,15 +513,18 @@ export async function migrateSplitSqlite(
     const sql = readFileSync(migrationSqlFile(database.migrationsDir, entry.tag), "utf8")
     return { ...entry, sql, needsSplit: addStatementBreakpoints(sql) !== sql }
   })
-  if (!scripts.some(script => script.needsSplit)) return
+  if (!requiresEmpty && !scripts.some(script => script.needsSplit)) return
 
   return await withSqliteClient(target, async (client) => {
     const ledgers = await readSqliteLedgers(client, recordedLedgerTables(database.cloudflare?.migrationsTable))
     const match = matchSqliteLedgers(ledgers, scripts, database)
     if ("problem" in match) throw databaseErrorDiagnostics.DATABASE_MIGRATION_CHECK_FAILED({ database: database.name, problem: match.problem })
     const pending = scripts.filter(script => !match.applied.has(script.tag) && !match.adopted.has(script.tag))
-    if (!pending.some(script => script.needsSplit)) return
+    if (!requiresEmpty && !pending.some(script => script.needsSplit)) return
     if (!await check()) return 1
+    if (requiresEmpty && (pending.length !== scripts.length || !await isEmptySqlite(async sql => (await client.execute(sql)).rows, [database.cloudflare?.migrationsTable]))) {
+      throw databaseErrorDiagnostics.DATABASE_MIGRATION_CHECK_FAILED({ database: database.name, problem: "Could not confirm that the database is still empty. Run the migration check again." })
+    }
 
     const appliedAt = new Date().toISOString()
     await client.migrate([

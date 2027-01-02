@@ -6,7 +6,7 @@ import { describe, expect, it, onTestFinished } from "vitest"
 
 import { listD1Migrations } from "../src/internal/d1-migrations.ts"
 import { readStartMigrations } from "../src/internal/migrate-on-start.ts"
-import { readMigrationPlan } from "../src/internal/migration-plan.ts"
+import { migrateSplitSqlite, readMigrationPlan } from "../src/internal/migration-plan.ts"
 import { isEmptySqlite } from "../src/internal/sqlite-ledger.ts"
 import { migrateOnStart, readMigrationStatus } from "../src/runtime/migrate-on-start.ts"
 import { tempDir, writeMigrations } from "./support/temp.ts"
@@ -159,6 +159,27 @@ describe.each([
   ])("refuses the loss on a database with %s", async (_name, setup) => {
     await expect(losses(await createProject(history, setup), d1)).resolves.toEqual([expect.stringContaining("drops column")])
   })
+})
+
+it("stops a SQLite batch if the database changes during the CLI check", async () => {
+  const project = await createProject(historiesWithUnprovenLoss["a table function"], "")
+  const database = { connection: { url: `file:${join(project.root, "app.sqlite")}` }, dialect: "sqlite", migrationsDir: project.migrationsDir, name: "default" } as ResolvedDrizzleDatabaseConfig
+  const options = { env: {}, projectRoot: project.root }
+  const [, plan] = await readMigrationPlan(database, options)
+  expect(plan?.requiresEmptySqlite).toBe(true)
+  await expect(migrateSplitSqlite(database, options, async () => {
+    await project.client.execute("CREATE TABLE other (id INTEGER)")
+    return true
+  }, () => {}, plan?.requiresEmptySqlite)).rejects.toMatchObject({ code: "DATABASE_MIGRATION_CHECK_FAILED" })
+})
+
+it.each([true, false])("stops startup when the second catalog read fails (D1 over HTTP: %s)", async (d1) => {
+  const project = await createProject(historiesWithUnprovenLoss["a table function"], "")
+  let reads = 0
+  project.beforeQuery = (sql) => {
+    if (sql.includes("json_group_array(name)") && ++reads === 2) throw new Error("not authorized")
+  }
+  await expect(migrateOnStart([startDatabase(project, d1)], { log: () => {} })).rejects.toMatchObject({ code: "DATABASE_MIGRATION_CHECK_FAILED" })
 })
 
 it.each([null, "", false])("rejects an invalid D1 ledger count of %j", async (count) => {

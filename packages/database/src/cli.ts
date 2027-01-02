@@ -643,6 +643,7 @@ async function runDrizzleKit(
   }
   const dryRun = feature === "migrate" && args.includes("--dry-run")
   const allowDataLoss = args.includes("--allow-data-loss")
+  const emptySqlite = new Set<ResolvedDrizzleDatabaseConfig>()
   const d1Batches = new Map<ResolvedDrizzleDatabaseConfig, string>()
   const upToDate = new Map<ResolvedDrizzleDatabaseConfig, MigrationPlan>()
   if (feature === "migrate" && (dryRun || !allowDataLoss)) {
@@ -660,6 +661,7 @@ async function runDrizzleKit(
       }
       const check = await checkPendingMigrations(database, projectRoot, context, { allowDataLoss, dryRun }, plan)
       exitCode = Math.max(exitCode, check.exitCode)
+      if (database && check.plan?.requiresEmptySqlite) emptySqlite.add(database)
       if (database && check.plan?.d1BatchThrough) d1Batches.set(database, check.plan.d1BatchThrough)
       if (database && check.plan && !check.plan.pending.length && check.plan.applied) upToDate.set(database, check.plan)
     }
@@ -694,7 +696,7 @@ async function runDrizzleKit(
       if (result !== 0) return result
       continue
     }
-    if (feature === "migrate" && run.database?.dialect === "sqlite") {
+    if (feature === "migrate" && run.database?.dialect === "sqlite" && !emptySqlite.has(run.database)) {
       const result = await adoptSqliteMigrations(run.database, projectRoot, context)
       if (result !== 0) return result
     }
@@ -705,7 +707,7 @@ async function runDrizzleKit(
     }
     if (feature === "migrate" && database) await ensureLocalDatabaseDirectory(database, projectRoot, context)
     if (feature === "migrate" && run.database?.dialect === "sqlite") {
-      const result = await migrateSplitSqliteDatabase(run.database, args, context, { bin: drizzleKitBin, configFile: toConfigPath(projectRoot, configFile), projectRoot })
+      const result = await migrateSplitSqliteDatabase(run.database, args, context, emptySqlite.has(run.database), { bin: drizzleKitBin, configFile: toConfigPath(projectRoot, configFile), projectRoot })
       if (result === 0) continue
       if (result !== undefined) return result
     }
@@ -1358,6 +1360,7 @@ async function migrateSplitSqliteDatabase(
   database: ResolvedDrizzleDatabaseConfig,
   args: string[],
   context: ViteHubCliContext,
+  requiresEmpty: boolean,
   { bin, configFile, projectRoot }: { bin: string, configFile: string, projectRoot: string },
 ): Promise<number | undefined> {
   const { migrateSplitSqlite } = await import("./internal/migration-plan.ts")
@@ -1378,6 +1381,7 @@ async function migrateSplitSqliteDatabase(
         return false
       },
       name => context.stdout.write(`[vitehub] Database "${database.name}": applied ${name}.\n`),
+      requiresEmpty,
     )
   }
   catch (error) {
