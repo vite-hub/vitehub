@@ -533,7 +533,7 @@ When the process temporary directory is inside the service working directory, th
 By default, every pass clones the repository's default branch and the PR's base branch, copies the clone into a new provider workspace, and installs dependencies before the model starts. With `warmWorkspaces: true`, each open PR keeps one entry in `<dataDir>/pr-workspaces`: the host clone and the provider workspace, which becomes the Driver's `cwd`.
 
 - A pass keeps the workspace when the previous pass finished without an error, it starts on the head that pass pushed or left, and the tracked tree is clean. `node_modules` and build caches stay, and the install is skipped while `.git/vitehub-install.json` matches the dependency inputs.
-- Any other pass empties the workspace and checks the head out again. The pnpm store in `.git/vitehub-install-home` stays, so the install links instead of downloading.
+- Any other pass empties the workspace and checks the head out again. All entries install from one pnpm store and metadata cache in `<dataDir>/pnpm-store`, so the install copies packages instead of downloading them.
 - The provider's `.git` is always a fresh copy of the host clone without credentials or hooks. The host clone is fetched instead of cloned.
 - A pass that ends without recording its result, such as after a crash, leaves the workspace marked failed, so the next pass resets it.
 - Entries go when the PR closes or leaves the filter, after `idleDays` (default `7`) without a pass, and least recently used first while they use more than `budgetGb` (default `60`) or the disk has less than `minFreePercent` (default `15`) free. The host sweeps at startup and every `sweepMinutes` (default `60`).
