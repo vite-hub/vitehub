@@ -124,7 +124,8 @@ export interface GitHubInstallOptions {
   /** Install capacity shared with other installs. Defaults to one install at a time, queued for two minutes. */
   slots?: GitHubInstallSlots;
   /**
-   * A shared pnpm store outside the workspaces. Its corepack directory caches pinned pnpm versions.
+   * A shared pnpm store outside the workspaces. Its corepack directory caches pinned pnpm versions,
+   * and its cache directory holds the registry metadata that pnpm checks a lockfile against.
    * Installs copy files out of it and never link them, so a pass that edits `node_modules` cannot
    * change what another pull request receives. A relative path starts at this process's working
    * directory. Defaults to a store inside each workspace.
@@ -234,7 +235,7 @@ async function installWorkspace(target: string, signal?: AbortSignal, run?: GitH
       if (pnpm.parsed.withoutHook !== undefined) await writeFile(lockfile, pnpm.parsed.withoutHook);
       if (store) env.COREPACK_HOME = join(store, "corepack");
       command = "corepack";
-      args = [`pnpm@${version("pnpm", "10.34.6")}`, "install", "--frozen-lockfile", ...pnpmProtectedFlags, ...store ? [`--store-dir=${store}`, "--package-import-method=copy"] : []];
+      args = [`pnpm@${version("pnpm", "10.34.6")}`, "install", "--frozen-lockfile", ...pnpmProtectedFlags, ...store ? [`--store-dir=${store}`, `--config.cache-dir=${join(store, "cache")}`, "--package-import-method=copy"] : []];
     }
     else if (await exists(join(source, "package-lock.json")) || await exists(join(source, "npm-shrinkwrap.json"))) {
       const npmVersion = version("npm", "11.6.3");
