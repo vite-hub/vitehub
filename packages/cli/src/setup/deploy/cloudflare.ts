@@ -447,6 +447,7 @@ async function optional<T>(request: Promise<T>): Promise<T | undefined> {
  */
 export const listCloudflareDeployments: ListDeployments = async (context, { limit, includeLive }) => {
   const accountId = context.link.account?.id ?? context.credentials.accountId
+  if (!accountId && context.credentials.accountTimedOut) throw setupFailure(cliErrorDiagnostics.SETUP_ACCOUNT_TIMEOUT(), setupExitCodes.error)
   if (!accountId) throw setupFailure(cliErrorDiagnostics.SETUP_DEPLOYMENTS_ACCOUNT_REQUIRED({ host: "cloudflare" }), setupExitCodes.inputNeeded, { missing: [{ field: "CLOUDFLARE_ACCOUNT_ID" }], rerun: "vitehub link --host cloudflare --account <id>" })
   const client = createCloudflareProvisionClient({ accountId, token: context.credentials.token }, context.fetch)
   const script = `/workers/scripts/${encodeURIComponent(context.link.project.name)}`

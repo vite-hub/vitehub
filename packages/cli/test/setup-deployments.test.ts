@@ -89,6 +89,21 @@ function liveCommit(sha: string): (text: string) => string {
 }
 
 describe("vitehub deployments", () => {
+  it("reports a Wrangler account timeout when the link has no account", async () => {
+    const root = await createProject({
+      ...projectFiles("cloudflare"),
+      ".vitehub/link.json": JSON.stringify({ ...links.cloudflare, account: undefined }),
+    })
+    const result = await runSetup<{ error: SetupError }>(["deployments", "--json"], root, {}, {
+      runHostCli: async (_, args) => args.includes("whoami")
+        ? { exitCode: null, timedOut: true, stdout: "" }
+        : { exitCode: 0, stdout: JSON.stringify({ type: "oauth", token: TOKEN }) },
+    })
+
+    expect(result.exitCode).toBe(1)
+    expect(result.json.error.code).toBe("SETUP_ACCOUNT_TIMEOUT")
+  })
+
   it.each(["deployments", "status"])("uses the linked Cloudflare account for %s when the environment names another account", async (command) => {
     const root = await createProject(projectFiles("cloudflare"))
     const api = hostApi(cloudflareRoutes())
