@@ -84,25 +84,25 @@ function agentOptionsObject(source: string, file: string, name: string) {
   const module = scanModuleText(source, file)
   const { exported, resolveBinding } = agentModuleBindings(module, name)
   const seen = new Set<Expression>()
-  function optionsFor(value: Expression | undefined): Extract<Expression, { type: "ObjectExpression" }> | undefined {
+  function optionsFor(value: Expression | undefined, argument = false): Extract<Expression, { type: "ObjectExpression" }> | undefined {
     const call = resolveBinding(value && unwrapExpression(value))
     if (call?.type === "ConditionalExpression") {
       if (seen.has(call)) return
       seen.add(call)
-      const left = optionsFor(call.consequent)
-      const right = optionsFor(call.alternate)
+      const left = optionsFor(call.consequent, argument)
+      const right = optionsFor(call.alternate, argument)
       seen.delete(call)
       if (left && right && findProperty(left, "runner") && findProperty(right, "runner")) return left
       return
     }
+    if (argument) return call?.type === "ObjectExpression" ? call : undefined
     if (call?.type !== "CallExpression") return
     const factory = resolveBinding(call.callee)
     if (factory?.type === "Identifier") {
       if (!agentFactoryNames(source).includes(factory.name)) return
     }
     else if (factory?.type !== "MemberExpression" || factory.computed || factory.property.type !== "Identifier" || factory.property.name !== "defineAgent") return
-    const options = resolveBinding(argumentExpression(call.arguments[0]))
-    return options?.type === "ObjectExpression" ? options : undefined
+    return optionsFor(argumentExpression(call.arguments[0]), true)
   }
   return optionsFor(exported)
 }

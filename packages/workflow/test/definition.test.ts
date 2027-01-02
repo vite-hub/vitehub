@@ -70,6 +70,7 @@ describe("workflow definitions", () => {
     await writeFile(join(rootDir, "src", "namespace.agent.ts"), 'import * as api from "vite-hub/agent"; const dailyAgent = api.defineAgent({ runner: "home" }); export default dailyAgent')
     setAgentProjectAliases(rootDir, { "@": join(rootDir, "src") })
     await writeFile(join(rootDir, "src", "project.agent.ts"), 'import selectedAgent from "@/daily"; export default selectedAgent')
+    await writeFile(join(rootDir, "src", "options.agent.ts"), 'export default defineAgent(flag ? { runner: "home" } : { runner: "home" })')
     await writeFile(join(rootDir, "src", "conditional.agent.ts"), 'const selectedAgent = flag ? defineAgent({ runner: "home" }) : defineAgent({ runner: "home" }); export default selectedAgent')
     await writeFile(join(rootDir, "src", "selected.agent.ts"), 'const dailyAgent = defineAgent({ runner: "home" }); const selectedAgent = dailyAgent; export default selectedAgent')
     expect(discoverWorkflowDefinitions({ rootDir })).toEqual([expect.objectContaining({ name: "daily", source: "vite-suffix" })])

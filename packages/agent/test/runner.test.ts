@@ -156,6 +156,36 @@ describe("Agent discovery with a runner", () => {
     expect(() => check(file)).toThrow("cannot separate Agents")
   })
 
+  it.each(['{ runner: "home" }', '{ runner: "office" }', "unknownOptions", "{}"])("checks conditional options with %s", async (other) => {
+    const discover = await project({
+      "server/agents/learner.ts": `const options = flag ? { runner: "home" } : ${other}; export default defineAgent(options)`,
+    })
+    if (other !== '{ runner: "home" }') expect(discover).toThrow("one literal runner")
+    else {
+      expect(discover()[0]?.runner).toBe("home")
+      vi.stubEnv("VITEHUB_RUNNER", "home")
+      expect(discover()).toHaveLength(1)
+    }
+  })
+
+  it("keeps helpers from an excluded Agent through a runner barrel", async () => {
+    const barrel = 'export * from "./local"; export * from "./remote"'
+    const local = 'export const local = defineAgent({ driver }); export const helper = 1'
+    const { root } = await project({
+      "server/agents/local.ts": 'export { local as default } from "../../barrel"',
+      "server/agents/remote.ts": 'export { remote as default } from "../../barrel"',
+      "barrel.ts": barrel,
+      "local.ts": local,
+      "remote.ts": 'export const remote = defineAgent({ runner: "home" })',
+    })
+    vi.stubEnv("VITEHUB_RUNNER", "home")
+    const check = createRunnerAgentImportCheck(root)
+    const source = check(join(root, "local.ts").replaceAll("\\", "/"))
+    expect(source).toContain("export const helper")
+    expect(source).not.toContain("defineAgent")
+    expect(check(join(root, "barrel.ts").replaceAll("\\", "/"))).toContain('from "./local"')
+  })
+
   it("keeps unresolved named branches in placement checks", async () => {
     const discover = await project({
       "server/agents/learner.ts": 'import first from "../../first"; import { second } from "../../barrel"; export default flag ? first : second',

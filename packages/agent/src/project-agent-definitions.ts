@@ -6,13 +6,17 @@ import { readFileSync } from "node:fs"
 import { join } from "node:path"
 
 import { agentExportTargets, agentImplementationChain } from "@vite-hub/internal/build/colocated-agent-files"
-import { scanModuleText, walk } from "@vite-hub/internal/build/scan-module"
+import { exportNames, scanModuleText, walk } from "@vite-hub/internal/build/scan-module"
 import { resolveBuildRunner } from "@vite-hub/internal/deployment"
 
 import { agentDiagnostics } from "./agent-diagnostics.ts"
 import { discoverAgentDefinitions, discoverAllAgentDefinitions, selectRunnerAgents } from "./discovery.ts"
 
 import type { DiscoveredAgentDefinition } from "./types.ts"
+
+function hasOtherExports(file: string, bindings: AgentImportBindings) {
+  return exportNames(readFileSync(file, "utf8"), file).some(name => !bindings.has(name))
+}
 
 function placementIndex(root: string, serverDirs: string[]) {
   const all = [
@@ -49,7 +53,7 @@ export function createAgentImportResolver(): (file: string, root: string, server
       indexes.set(key, index)
     }
     const definition = index.get(file)
-    if (definition && ![...definition.values()].some(Boolean)) throw agentDiagnostics.AGENT_RUNNER_MISMATCH({ file, runner })
+    if (definition && ![...definition.values()].some(Boolean) && !hasOtherExports(file, definition)) throw agentDiagnostics.AGENT_RUNNER_MISMATCH({ file, runner })
     return definition
   }
 }
@@ -66,7 +70,10 @@ export function excludedAgentDeclarations(code: string, file: string, bindings: 
     if (statement.type === "ExportAllDeclaration" && !statement.exported) {
       const names = [...bindings.keys()].filter(name => agentExportTargets(file, code, name)[0]?.starSource === statement.source.value)
       for (const name of names) excluded.delete(name)
-      if (names.length && names.every(name => !bindings.get(name))) ranges.push({ start: statement.start, end: statement.end })
+      if (names.length && names.every(name => !bindings.get(name))) {
+        const target = agentExportTargets(file, code, names[0]!)[0]
+        if (target && !hasOtherExports(target.file, bindings)) ranges.push({ start: statement.start, end: statement.end })
+      }
       continue
     }
     if (statement.type === "ExportNamedDeclaration" && statement.source) {
@@ -112,7 +119,7 @@ export function createRunnerAgentImportCheck(root: string, serverDirs: string[] 
   return (file) => {
     const bindings = lookup(file, root, serverDirs)
     if (!bindings || ![...bindings.values()].some(item => !item || item.runner)) return
-    if ([...bindings.values()].every(item => !item || item.runner)) throw agentDiagnostics.AGENT_RUNNER_MISMATCH({ file, runner: resolveBuildRunner() })
+    if ([...bindings.values()].every(item => !item || item.runner) && !hasOtherExports(file, bindings)) throw agentDiagnostics.AGENT_RUNNER_MISMATCH({ file, runner: resolveBuildRunner() })
     let code = readFileSync(file, "utf8")
     for (const { start, end, replacement = "" } of excludedAgentDeclarations(code, file, bindings).reverse()) code = code.slice(0, start) + replacement + code.slice(end)
     return code

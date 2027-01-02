@@ -2,14 +2,7 @@ import { readdirSync } from "node:fs"
 import { basename, dirname, extname, isAbsolute, relative, resolve } from "node:path"
 import { transformWithOxc } from "vite"
 
-import {
-  createDirectoryDefinitionSource,
-  discoverDefinitions,
-  isGitRepositoryDirectory,
-  listMatchingFiles,
-  mergeDefinitions,
-  normalizeSuffixDefinitionName,
-} from "@vite-hub/internal/definition-catalog"
+import { createDirectoryDefinitionSource, discoverDefinitions, isGitRepositoryDirectory, listMatchingFiles, mergeDefinitions, normalizeSuffixDefinitionName } from "@vite-hub/internal/definition-catalog"
 import { argumentExpression, exportNames, findProperty, moduleTokens, objectProperties, scanModuleText, scanSourceFile, staticValue, unwrapExpression, walk } from "@vite-hub/internal/build/scan-module"
 import { createModuleSuffixDefinitionSource } from "@vite-hub/internal/build/suffix-definitions"
 import { deriveFromSource, readSourceText } from "@vite-hub/internal/source-files"
@@ -424,6 +417,14 @@ function isWorkspaceAgentDefinition(source: string, file: string): boolean {
 
 function agentLiteral(definition: DiscoveredAgentDefinition, name: string): { value: unknown } | undefined {
   const seen = new Set<string>()
+  function literals(expression: Expression, scope: Scope, visited = new Set<Binding>()): ({ value: unknown } | undefined)[] {
+    const { node, scope: at } = resolveValue(expression, scope, visited)
+    if (node.type === "ConditionalExpression") {
+      return [...literals(node.consequent, at, new Set(visited)), ...literals(node.alternate, at, new Set(visited))]
+    }
+    if (node.type !== "ObjectExpression" || !findProperty(node, name)) return [undefined]
+    return [{ value: literalOption(node, name, at) }]
+  }
   function read(file: string, binding: string): ({ value: unknown } | undefined)[] {
     const key = JSON.stringify([file, binding])
     if (seen.has(key)) return [undefined]
@@ -438,9 +439,8 @@ function agentLiteral(definition: DiscoveredAgentDefinition, name: string): { va
     if (!calls.length) return [undefined]
     return calls.flatMap((call, index) => {
       if (values[index]) return values[index]
-      const options = call && agentOptions(call)
-      if (options && findProperty(options.node, name)) return [{ value: literalOption(options.node, name, options.scope) }]
-      return [undefined]
+      const argument = call && argumentExpression(call.call.arguments[0])
+      return call && argument ? literals(argument, call.scope) : [undefined]
     })
   }
   const values = read(definition.handler, "default")

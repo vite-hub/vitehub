@@ -1400,7 +1400,7 @@ async function transformDiscoveredAgentDefinition(
   const onlyRemote = remote.length === bindings.size
     && !exportNames(code, file).some(name => !bindings.has(name))
     && !scanModuleText(code, file).program.body.some(statement => statement.type === "ExportAllDeclaration")
-  if (!onlyRemote && (bindings.size > 1 || remote.length)) {
+  if (!onlyRemote && (bindings.size > 1 || remote.length || !definition)) {
     for (const { start, end, replacement = "" } of excludedAgentDeclarations(code, file, bindings)) output.overwrite(start, end, replacement)
   }
   if (remote.length) {
