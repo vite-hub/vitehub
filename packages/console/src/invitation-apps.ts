@@ -5,57 +5,63 @@
 import { APIError, createAuthEndpoint, createAuthMiddleware, getOAuthState, sessionMiddleware } from "better-auth/api"
 import { organization as organizationPlugin } from "better-auth/plugins"
 import { and, eq, exists, gt, notExists, sql } from "drizzle-orm"
-import { integer, sqliteTable, text } from "drizzle-orm/sqlite-core"
+import { index, integer, primaryKey, sqliteTable, text } from "drizzle-orm/sqlite-core"
 import { authSqliteSchema } from "vite-hub/auth/schema"
 import { z } from "zod"
 
 import { defaultTeamId, defaultTeamInvitation, isPasskeyEmail } from "./accounts.ts"
 import { teamNotInTrash } from "./archived-teams.ts"
-import { consoleMemberApps, memberAppColumns, projectSectionsIn } from "./member-apps.ts"
+import { consoleMemberApps, consoleMemberProjects, linkedApps, memberAppColumns, projectLinks } from "./member-apps.ts"
+import { consoleProjects } from "./project-table.ts"
 import { readConsoleRuntimeEnv } from "./runtime-env.ts"
 
 import type { ConsoleProjectSections } from "@vite-hub/internal/console-operations"
-import type { ConsoleDatabase } from "./projects.ts"
+import type { BatchConsoleDatabase } from "./projects.ts"
 import type { BetterAuthPlugin } from "better-auth"
-import type { RuntimeDrizzleDatabase } from "@vite-hub/database"
 
 const { invitation, member, organization, session, user } = authSqliteSchema
 const membershipLimit = 100
-type InvitationDatabase = ConsoleDatabase & Pick<RuntimeDrizzleDatabase<Record<string, never>>, "batch">
 
 /** One row for each invitation that gives only some apps of its team, or write access to every app. See `consoleMemberApps`. */
 export const consoleInvitationApps = sqliteTable("console_invitation_apps", {
   invitationId: text("invitation_id").primaryKey().references(() => invitation.id, { onDelete: "cascade" }),
-  projectIds: text("project_ids", { mode: "json" }).$type<string[]>().notNull(),
-  projectSections: text("project_sections", { mode: "json" }).$type<ConsoleProjectSections>(),
   writeEveryApp: integer("write_every_app", { mode: "boolean" }),
 })
 
+/** One row for each app that a limited invitation gives. See `consoleMemberProjects`. */
+export const consoleInvitationProjects = sqliteTable("console_invitation_projects", {
+  invitationId: text("invitation_id").notNull().references(() => consoleInvitationApps.invitationId, { onDelete: "cascade" }),
+  projectId: text("project_id").notNull().references(() => consoleProjects.id, { onDelete: "cascade" }),
+  sections: text("sections", { mode: "json" }).$type<string[]>(),
+}, table => [
+  primaryKey({ columns: [table.invitationId, table.projectId] }),
+  index("console_invitation_projects_project_idx").on(table.projectId),
+])
+
+/** The stored access of an invitation, for a query that joins `console_invitation_apps`. */
+export const invitationAppColumns = { apps: linkedApps(consoleInvitationApps.invitationId, consoleInvitationProjects, consoleInvitationProjects.invitationId), writeEveryApp: consoleInvitationApps.writeEveryApp }
+
 /**
- * Prepare a policy write for the same batch as the invitation write. Section limits stay only for apps in the list.
- * `"read"` removes the row, so the new member reads every app, and `"write"` writes every app.
+ * Prepare the policy writes for the same batch as the invitation write. Section limits stay only for apps in the list.
+ * `"read"` leaves no row, so the new member reads every app, and `"write"` writes every app.
  */
-export function writeInvitationApps(db: ConsoleDatabase, invitationId: string, projectIds: readonly string[] | "read" | "write", projectSections?: Readonly<ConsoleProjectSections> | null) {
+export function writeInvitationApps(db: BatchConsoleDatabase, invitationId: string, projectIds: readonly string[] | "read" | "write", projectSections?: Readonly<ConsoleProjectSections> | null) {
   const pending = and(eq(invitation.id, invitationId), eq(invitation.status, "pending"))
-  if (projectIds === "read") return db.delete(consoleInvitationApps).where(and(eq(consoleInvitationApps.invitationId, invitationId), exists(db.select({ id: invitation.id }).from(invitation).where(pending))))
+  const remove = db.delete(consoleInvitationApps).where(and(eq(consoleInvitationApps.invitationId, invitationId), exists(db.select({ id: invitation.id }).from(invitation).where(pending))))
+  if (projectIds === "read") return [remove]
   const writeEveryApp = projectIds === "write" ? true : null
-  const ids = projectIds === "write" ? [] : [...new Set(projectIds)]
-  const sections = projectIds === "write" ? null : projectSectionsIn(projectSections, ids)
-  const values = db.select({
-    invitationId: invitation.id,
-    projectIds: sql<string[]>`${JSON.stringify(ids)}`.as("project_ids"),
-    projectSections: sql<ConsoleProjectSections | null>`${sections ? JSON.stringify(sections) : null}`.as("project_sections"),
-    writeEveryApp: sql<boolean | null>`${writeEveryApp}`.as("write_every_app"),
-  }).from(invitation).where(pending)
-  return db.insert(consoleInvitationApps).select(values)
-    .onConflictDoUpdate({ target: consoleInvitationApps.invitationId, set: { projectIds: ids, projectSections: sections, writeEveryApp } })
+  return [
+    remove,
+    db.insert(consoleInvitationApps).select(db.select({ invitationId: invitation.id, writeEveryApp: sql<boolean | null>`${writeEveryApp}`.as("write_every_app") }).from(invitation).where(pending)),
+    db.insert(consoleInvitationProjects).select(projectLinks(invitation, pending, projectIds === "write" ? [] : projectIds, projectSections)),
+  ]
 }
 
 const notFound = { status: 404, code: "CONSOLE_INVITATION_NOT_FOUND", message: "There is no pending invitation with this id, or it expired.", fix: "Ask a team owner or admin to resend it." } as const
 const wrongRecipient = { status: 403, code: "CONSOLE_INVITATION_RECIPIENT", message: "This invitation was sent to another email address than the one of your Console account.", fix: "Sign in with the invited email, or ask for a new invitation." } as const
 
 /** Accept a pending invitation and return the policy written to the new membership. */
-export async function acceptConsoleInvitation(db: InvitationDatabase, invitationId: string, userId: string, target?: { sessionId: string, defaultTeamId?: string }) {
+export async function acceptConsoleInvitation(db: BatchConsoleDatabase, invitationId: string, userId: string, target?: { sessionId: string, defaultTeamId?: string }) {
   const [person] = await db.select({ email: user.email, name: user.name }).from(user).where(eq(user.id, userId))
   const now = new Date()
   const pending = and(eq(invitation.id, invitationId), eq(invitation.status, "pending"), gt(invitation.expiresAt, now), teamNotInTrash(invitation.organizationId),
@@ -76,13 +82,16 @@ export async function acceptConsoleInvitation(db: InvitationDatabase, invitation
   const created = db.select({ id: member.id }).from(member).where(eq(member.id, memberId))
   const join = db.insert(member).select(sql`select ${memberId}, ${invitation.organizationId}, ${userId}, coalesce(${invitation.role}, 'member'), ${now.getTime()}
     from ${invitation} where ${and(pending, eq(invitation.organizationId, teamId), exists(recipient), notExists(existing), notExists(full))}`).returning()
-  const policy = db.insert(consoleMemberApps).select(db.select({ memberId: sql<string>`${memberId}`.as("member_id"), projectIds: consoleInvitationApps.projectIds, projectSections: consoleInvitationApps.projectSections, writeEveryApp: consoleInvitationApps.writeEveryApp })
+  const policy = db.insert(consoleMemberApps).select(db.select({ memberId: sql<string>`${memberId}`.as("member_id"), writeEveryApp: consoleInvitationApps.writeEveryApp })
     .from(consoleInvitationApps).innerJoin(invitation, eq(invitation.id, consoleInvitationApps.invitationId))
     .where(and(eq(invitation.id, invitationId), sql`trim(coalesce(${invitation.role}, 'member')) = 'member'`, exists(created))))
-    .returning(memberAppColumns)
+  const limited = db.select({ id: consoleMemberApps.memberId }).from(consoleMemberApps).where(eq(consoleMemberApps.memberId, memberId))
+  const links = db.insert(consoleMemberProjects).select(db.select({ memberId: sql<string>`${memberId}`.as("member_id"), projectId: consoleInvitationProjects.projectId, sections: consoleInvitationProjects.sections })
+    .from(consoleInvitationProjects).where(and(eq(consoleInvitationProjects.invitationId, invitationId), exists(limited))))
   const claim = db.update(invitation).set({ status: "accepted" }).where(and(pending, exists(created))).returning()
-  const statements = [join, policy, claim] as const
-  const [[joined], [apps], [accepted]] = await (target ? db.batch([...statements,
+  const stored = db.select(memberAppColumns).from(consoleMemberApps).where(eq(consoleMemberApps.memberId, memberId))
+  const statements = [join, policy, links, claim, stored] as const
+  const [[joined], , , [accepted], [apps]] = await (target ? db.batch([...statements,
     db.update(session).set({ activeOrganizationId: teamId, updatedAt: now }).where(and(eq(session.id, target.sessionId), eq(session.userId, userId), exists(created))),
   ]) : db.batch([...statements]))
   if (joined && accepted) return { apps, invitation: accepted, member: joined, person, team: found.team }
@@ -92,7 +101,7 @@ export async function acceptConsoleInvitation(db: InvitationDatabase, invitation
 }
 
 /** Keep the standard organization routes, with atomic invitation acceptance on the Console route. */
-export function consoleOrganization(options: { database: () => InvitationDatabase }): BetterAuthPlugin {
+export function consoleOrganization(options: { database: () => BatchConsoleDatabase }): BetterAuthPlugin {
   const plugin = organizationPlugin({ creatorRole: "owner" })
   return {
     ...plugin,

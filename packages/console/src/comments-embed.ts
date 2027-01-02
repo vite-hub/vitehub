@@ -2,7 +2,7 @@ import { and, eq, inArray, ne } from "drizzle-orm"
 import { authSqliteSchema } from "vite-hub/auth/schema"
 
 import { attribute } from "./page.ts"
-import { consoleProjects, projectNotInTrash } from "./projects.ts"
+import { consoleProjects, projectNotInTrash } from "./project-table.ts"
 
 import type { ConsoleDatabase } from "./projects.ts"
 

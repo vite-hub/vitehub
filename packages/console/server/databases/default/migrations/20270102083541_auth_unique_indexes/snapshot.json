@@ -3,11 +3,15 @@
   "dialect": "sqlite",
   "id": "e0a8a896-e7ca-4b3e-b37d-c3112471820e",
   "prevIds": [
-    "d2bcc397-4bd2-4a07-b43d-de340c47d542"
+    "4886d5f9-79d4-42b0-a62c-9ca0416c802d"
   ],
   "ddl": [
     {
       "name": "account",
+      "entityType": "tables"
+    },
+    {
+      "name": "console_api_key_projects",
       "entityType": "tables"
     },
     {
@@ -39,6 +43,10 @@
       "entityType": "tables"
     },
     {
+      "name": "console_invitation_projects",
+      "entityType": "tables"
+    },
+    {
       "name": "console_mcp_clients",
       "entityType": "tables"
     },
@@ -48,6 +56,10 @@
     },
     {
       "name": "console_member_apps",
+      "entityType": "tables"
+    },
+    {
+      "name": "console_member_projects",
       "entityType": "tables"
     },
     {
@@ -277,6 +289,26 @@
       "entityType": "columns"
     },
     {
+      "table": "console_api_key_projects",
+      "name": "key_id",
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "console_api_key_projects",
+      "name": "project_id",
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
       "table": "console_api_keys",
       "name": "id",
       "type": "text",
@@ -338,11 +370,11 @@
     },
     {
       "table": "console_api_keys",
-      "name": "project_ids",
-      "type": "text",
-      "notNull": false,
+      "name": "all_projects",
+      "type": "integer",
+      "notNull": true,
       "autoincrement": false,
-      "default": null,
+      "default": "false",
       "generated": null,
       "entityType": "columns"
     },
@@ -838,7 +870,17 @@
     },
     {
       "table": "console_invitation_apps",
-      "name": "project_ids",
+      "name": "write_every_app",
+      "type": "integer",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "console_invitation_projects",
+      "name": "invitation_id",
       "type": "text",
       "notNull": true,
       "autoincrement": false,
@@ -847,19 +889,19 @@
       "entityType": "columns"
     },
     {
-      "table": "console_invitation_apps",
-      "name": "project_sections",
+      "table": "console_invitation_projects",
+      "name": "project_id",
       "type": "text",
-      "notNull": false,
+      "notNull": true,
       "autoincrement": false,
       "default": null,
       "generated": null,
       "entityType": "columns"
     },
     {
-      "table": "console_invitation_apps",
-      "name": "write_every_app",
-      "type": "integer",
+      "table": "console_invitation_projects",
+      "name": "sections",
+      "type": "text",
       "notNull": false,
       "autoincrement": false,
       "default": null,
@@ -958,7 +1000,17 @@
     },
     {
       "table": "console_member_apps",
-      "name": "project_ids",
+      "name": "write_every_app",
+      "type": "integer",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "console_member_projects",
+      "name": "member_id",
       "type": "text",
       "notNull": true,
       "autoincrement": false,
@@ -967,19 +1019,19 @@
       "entityType": "columns"
     },
     {
-      "table": "console_member_apps",
-      "name": "project_sections",
+      "table": "console_member_projects",
+      "name": "project_id",
       "type": "text",
-      "notNull": false,
+      "notNull": true,
       "autoincrement": false,
       "default": null,
       "generated": null,
       "entityType": "columns"
     },
     {
-      "table": "console_member_apps",
-      "name": "write_every_app",
-      "type": "integer",
+      "table": "console_member_projects",
+      "name": "sections",
+      "type": "text",
       "notNull": false,
       "autoincrement": false,
       "default": null,
@@ -1778,6 +1830,16 @@
     },
     {
       "table": "oauth_access_token",
+      "name": "grant_id",
+      "type": "text",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "oauth_access_token",
       "name": "expires_at",
       "type": "integer",
       "notNull": false,
@@ -1809,6 +1871,26 @@
     {
       "table": "oauth_access_token",
       "name": "confirmation",
+      "type": "text",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "oauth_access_token",
+      "name": "act",
+      "type": "text",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "oauth_access_token",
+      "name": "access_token_claims",
       "type": "text",
       "notNull": false,
       "autoincrement": false,
@@ -1908,6 +1990,26 @@
     },
     {
       "table": "oauth_client",
+      "name": "id_token_signed_response_alg",
+      "type": "text",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "oauth_client",
+      "name": "sector_identifier",
+      "type": "text",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "oauth_client",
       "name": "scopes",
       "type": "text",
       "notNull": false,
@@ -1949,6 +2051,16 @@
     {
       "table": "oauth_client",
       "name": "updated_at",
+      "type": "integer",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "oauth_client",
+      "name": "expires_at",
       "type": "integer",
       "notNull": false,
       "autoincrement": false,
@@ -2088,6 +2200,26 @@
     },
     {
       "table": "oauth_client",
+      "name": "frontchannel_logout_uri",
+      "type": "text",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "oauth_client",
+      "name": "frontchannel_logout_session_required",
+      "type": "integer",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "oauth_client",
       "name": "token_endpoint_auth_method",
       "type": "text",
       "notNull": false,
@@ -2159,6 +2291,16 @@
     {
       "table": "oauth_client",
       "name": "dpop_bound_access_tokens",
+      "type": "integer",
+      "notNull": false,
+      "autoincrement": false,
+      "default": "false",
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "oauth_client",
+      "name": "require_pushed_authorization_requests",
       "type": "integer",
       "notNull": false,
       "autoincrement": false,
@@ -2418,6 +2560,16 @@
     },
     {
       "table": "oauth_refresh_token",
+      "name": "grant_id",
+      "type": "text",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "oauth_refresh_token",
       "name": "resources",
       "type": "text",
       "notNull": false,
@@ -2508,6 +2660,26 @@
     },
     {
       "table": "oauth_refresh_token",
+      "name": "acr",
+      "type": "text",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "oauth_refresh_token",
+      "name": "amr",
+      "type": "text",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "oauth_refresh_token",
       "name": "confirmation",
       "type": "text",
       "notNull": false,
@@ -2570,6 +2742,16 @@
       "table": "oauth_resource",
       "name": "refresh_token_ttl",
       "type": "integer",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "oauth_resource",
+      "name": "access_token_format",
+      "type": "text",
       "notNull": false,
       "autoincrement": false,
       "default": null,
@@ -3561,6 +3743,20 @@
       "entityType": "indexes"
     },
     {
+      "table": "console_api_key_projects",
+      "name": "console_api_key_projects_project_idx",
+      "columns": [
+        {
+          "value": "project_id",
+          "isExpression": false
+        }
+      ],
+      "isUnique": false,
+      "where": null,
+      "origin": "manual",
+      "entityType": "indexes"
+    },
+    {
       "table": "console_api_keys",
       "name": "console_api_keys_key_hash_uidx",
       "columns": [
@@ -3639,6 +3835,46 @@
       ],
       "isUnique": false,
       "where": null,
+      "origin": "manual",
+      "entityType": "indexes"
+    },
+    {
+      "table": "console_comment_messages",
+      "name": "console_comment_messages_created",
+      "columns": [
+        {
+          "value": "created_at",
+          "isExpression": false
+        },
+        {
+          "value": "id",
+          "isExpression": false
+        }
+      ],
+      "isUnique": false,
+      "where": null,
+      "origin": "manual",
+      "entityType": "indexes"
+    },
+    {
+      "table": "console_comment_messages",
+      "name": "console_comment_messages_attachments",
+      "columns": [
+        {
+          "value": "id",
+          "isExpression": false
+        },
+        {
+          "value": "thread_id",
+          "isExpression": false
+        },
+        {
+          "value": "attachments",
+          "isExpression": false
+        }
+      ],
+      "isUnique": false,
+      "where": "attachments <> '[]'",
       "origin": "manual",
       "entityType": "indexes"
     },
@@ -3907,11 +4143,57 @@
       "entityType": "indexes"
     },
     {
+      "table": "console_comment_threads",
+      "name": "console_comment_threads_resolved_by",
+      "columns": [
+        {
+          "value": "id",
+          "isExpression": false
+        },
+        {
+          "value": "resolved_by",
+          "isExpression": false
+        }
+      ],
+      "isUnique": false,
+      "where": "resolved_by IS NOT NULL",
+      "origin": "manual",
+      "entityType": "indexes"
+    },
+    {
+      "table": "console_invitation_projects",
+      "name": "console_invitation_projects_project_idx",
+      "columns": [
+        {
+          "value": "project_id",
+          "isExpression": false
+        }
+      ],
+      "isUnique": false,
+      "where": null,
+      "origin": "manual",
+      "entityType": "indexes"
+    },
+    {
       "table": "console_mcp_connections",
       "name": "console_mcp_connections_owner_idx",
       "columns": [
         {
           "value": "user_id",
+          "isExpression": false
+        }
+      ],
+      "isUnique": false,
+      "where": null,
+      "origin": "manual",
+      "entityType": "indexes"
+    },
+    {
+      "table": "console_member_projects",
+      "name": "console_member_projects_project_idx",
+      "columns": [
+        {
+          "value": "project_id",
           "isExpression": false
         }
       ],
@@ -4037,6 +4319,24 @@
       "entityType": "indexes"
     },
     {
+      "table": "console_site_grants",
+      "name": "console_site_grants_project_active_idx",
+      "columns": [
+        {
+          "value": "project_id",
+          "isExpression": false
+        },
+        {
+          "value": "expires_at",
+          "isExpression": false
+        }
+      ],
+      "isUnique": false,
+      "where": "revoked_at IS NULL",
+      "origin": "manual",
+      "entityType": "indexes"
+    },
+    {
       "table": "console_site_links",
       "name": "console_site_links_secret_hash_uidx",
       "columns": [
@@ -4075,6 +4375,28 @@
       ],
       "isUnique": false,
       "where": null,
+      "origin": "manual",
+      "entityType": "indexes"
+    },
+    {
+      "table": "console_site_links",
+      "name": "console_site_links_project_kind_active_idx",
+      "columns": [
+        {
+          "value": "project_id",
+          "isExpression": false
+        },
+        {
+          "value": "kind",
+          "isExpression": false
+        },
+        {
+          "value": "expires_at",
+          "isExpression": false
+        }
+      ],
+      "isUnique": false,
+      "where": "revoked_at IS NULL",
       "origin": "manual",
       "entityType": "indexes"
     },
@@ -4149,9 +4471,103 @@
       "entityType": "indexes"
     },
     {
+      "table": "invitation",
+      "name": "invitation_inviterId_idx",
+      "columns": [
+        {
+          "value": "inviter_id",
+          "isExpression": false
+        }
+      ],
+      "isUnique": false,
+      "where": null,
+      "origin": "manual",
+      "entityType": "indexes"
+    },
+    {
+      "table": "invitation",
+      "name": "invitation_email_status_idx",
+      "columns": [
+        {
+          "value": "email",
+          "isExpression": false
+        },
+        {
+          "value": "status",
+          "isExpression": false
+        }
+      ],
+      "isUnique": false,
+      "where": null,
+      "origin": "manual",
+      "entityType": "indexes"
+    },
+    {
+      "table": "invitation",
+      "name": "invitation_lower_email_status_expires_idx",
+      "columns": [
+        {
+          "value": "lower(email)",
+          "isExpression": true
+        },
+        {
+          "value": "status",
+          "isExpression": false
+        },
+        {
+          "value": "expires_at",
+          "isExpression": false
+        }
+      ],
+      "isUnique": false,
+      "where": null,
+      "origin": "manual",
+      "entityType": "indexes"
+    },
+    {
+      "table": "invitation",
+      "name": "invitation_org_status_expires_idx",
+      "columns": [
+        {
+          "value": "organization_id",
+          "isExpression": false
+        },
+        {
+          "value": "status",
+          "isExpression": false
+        },
+        {
+          "value": "expires_at",
+          "isExpression": false
+        }
+      ],
+      "isUnique": false,
+      "where": null,
+      "origin": "manual",
+      "entityType": "indexes"
+    },
+    {
       "table": "member",
       "name": "member_organizationId_idx",
       "columns": [
+        {
+          "value": "organization_id",
+          "isExpression": false
+        }
+      ],
+      "isUnique": false,
+      "where": null,
+      "origin": "manual",
+      "entityType": "indexes"
+    },
+    {
+      "table": "member",
+      "name": "member_userId_organizationId_idx",
+      "columns": [
+        {
+          "value": "user_id",
+          "isExpression": false
+        },
         {
           "value": "organization_id",
           "isExpression": false
@@ -4233,11 +4649,89 @@
       "entityType": "indexes"
     },
     {
+      "table": "oauth_access_token",
+      "name": "oauthAccessToken_grantId_idx",
+      "columns": [
+        {
+          "value": "grant_id",
+          "isExpression": false
+        }
+      ],
+      "isUnique": false,
+      "where": null,
+      "origin": "manual",
+      "entityType": "indexes"
+    },
+    {
+      "table": "account",
+      "name": "account_providerId_accountId_uidx",
+      "columns": [
+        {
+          "value": "provider_id",
+          "isExpression": false
+        },
+        {
+          "value": "account_id",
+          "isExpression": false
+        }
+      ],
+      "isUnique": true,
+      "where": null,
+      "origin": "manual",
+      "entityType": "indexes"
+    },
+    {
+      "table": "member",
+      "name": "member_userId_organizationId_uidx",
+      "columns": [
+        {
+          "value": "user_id",
+          "isExpression": false
+        },
+        {
+          "value": "organization_id",
+          "isExpression": false
+        }
+      ],
+      "isUnique": true,
+      "where": null,
+      "origin": "manual",
+      "entityType": "indexes"
+    },
+    {
+      "table": "passkey",
+      "name": "passkey_credentialID_uidx",
+      "columns": [
+        {
+          "value": "credential_id",
+          "isExpression": false
+        }
+      ],
+      "isUnique": true,
+      "where": null,
+      "origin": "manual",
+      "entityType": "indexes"
+    },
+    {
       "table": "oauth_client",
       "name": "oauthClient_userId_idx",
       "columns": [
         {
           "value": "user_id",
+          "isExpression": false
+        }
+      ],
+      "isUnique": false,
+      "where": null,
+      "origin": "manual",
+      "entityType": "indexes"
+    },
+    {
+      "table": "oauth_client",
+      "name": "oauthClient_createdAt_idx",
+      "columns": [
+        {
+          "value": "created_at",
           "isExpression": false
         }
       ],
@@ -4298,6 +4792,24 @@
       "columns": [
         {
           "value": "user_id",
+          "isExpression": false
+        }
+      ],
+      "isUnique": false,
+      "where": null,
+      "origin": "manual",
+      "entityType": "indexes"
+    },
+    {
+      "table": "oauth_consent",
+      "name": "oauthConsent_userId_clientId_idx",
+      "columns": [
+        {
+          "value": "user_id",
+          "isExpression": false
+        },
+        {
+          "value": "client_id",
           "isExpression": false
         }
       ],
@@ -4392,10 +4904,52 @@
     },
     {
       "table": "session",
+      "name": "session_expiresAt_idx",
+      "columns": [
+        {
+          "value": "expires_at",
+          "isExpression": false
+        }
+      ],
+      "isUnique": false,
+      "where": null,
+      "origin": "manual",
+      "entityType": "indexes"
+    },
+    {
+      "table": "session",
       "name": "session_userId_idx",
       "columns": [
         {
           "value": "user_id",
+          "isExpression": false
+        }
+      ],
+      "isUnique": false,
+      "where": null,
+      "origin": "manual",
+      "entityType": "indexes"
+    },
+    {
+      "table": "session",
+      "name": "session_active_organization_idx",
+      "columns": [
+        {
+          "value": "active_organization_id",
+          "isExpression": false
+        }
+      ],
+      "isUnique": false,
+      "where": "active_organization_id IS NOT NULL",
+      "origin": "manual",
+      "entityType": "indexes"
+    },
+    {
+      "table": "user",
+      "name": "user_createdAt_idx",
+      "columns": [
+        {
+          "value": "created_at",
           "isExpression": false
         }
       ],
@@ -4410,6 +4964,20 @@
       "columns": [
         {
           "value": "identifier",
+          "isExpression": false
+        }
+      ],
+      "isUnique": false,
+      "where": null,
+      "origin": "manual",
+      "entityType": "indexes"
+    },
+    {
+      "table": "verification",
+      "name": "verification_expiresAt_idx",
+      "columns": [
+        {
+          "value": "expires_at",
           "isExpression": false
         }
       ],
@@ -4487,6 +5055,46 @@
       ],
       "isUnique": false,
       "where": null,
+      "origin": "manual",
+      "entityType": "indexes"
+    },
+    {
+      "table": "vitehub_comment_messages",
+      "name": "vitehub_comment_messages_created",
+      "columns": [
+        {
+          "value": "created_at",
+          "isExpression": false
+        },
+        {
+          "value": "id",
+          "isExpression": false
+        }
+      ],
+      "isUnique": false,
+      "where": null,
+      "origin": "manual",
+      "entityType": "indexes"
+    },
+    {
+      "table": "vitehub_comment_messages",
+      "name": "vitehub_comment_messages_attachments",
+      "columns": [
+        {
+          "value": "id",
+          "isExpression": false
+        },
+        {
+          "value": "thread_id",
+          "isExpression": false
+        },
+        {
+          "value": "attachments",
+          "isExpression": false
+        }
+      ],
+      "isUnique": false,
+      "where": "attachments <> '[]'",
       "origin": "manual",
       "entityType": "indexes"
     },
@@ -4681,12 +5289,60 @@
       "entityType": "indexes"
     },
     {
+      "table": "vitehub_comment_threads",
+      "name": "vitehub_comment_threads_resolved_by",
+      "columns": [
+        {
+          "value": "id",
+          "isExpression": false
+        },
+        {
+          "value": "resolved_by",
+          "isExpression": false
+        }
+      ],
+      "isUnique": false,
+      "where": "resolved_by IS NOT NULL",
+      "origin": "manual",
+      "entityType": "indexes"
+    },
+    {
       "table": "account",
       "name": "account_user_id_user_id_fk",
       "columns": [
         "user_id"
       ],
       "tableTo": "user",
+      "columnsTo": [
+        "id"
+      ],
+      "onUpdate": "NO ACTION",
+      "onDelete": "CASCADE",
+      "nameExplicit": false,
+      "entityType": "fks"
+    },
+    {
+      "table": "console_api_key_projects",
+      "name": "fk_console_api_key_projects_key_id_console_api_keys_id_fk",
+      "columns": [
+        "key_id"
+      ],
+      "tableTo": "console_api_keys",
+      "columnsTo": [
+        "id"
+      ],
+      "onUpdate": "NO ACTION",
+      "onDelete": "CASCADE",
+      "nameExplicit": false,
+      "entityType": "fks"
+    },
+    {
+      "table": "console_api_key_projects",
+      "name": "fk_console_api_key_projects_project_id_console_projects_id_fk",
+      "columns": [
+        "project_id"
+      ],
+      "tableTo": "console_projects",
       "columnsTo": [
         "id"
       ],
@@ -4831,6 +5487,36 @@
       "entityType": "fks"
     },
     {
+      "table": "console_invitation_projects",
+      "name": "fk_console_invitation_projects_invitation_id_console_invitation_apps_invitation_id_fk",
+      "columns": [
+        "invitation_id"
+      ],
+      "tableTo": "console_invitation_apps",
+      "columnsTo": [
+        "invitation_id"
+      ],
+      "onUpdate": "NO ACTION",
+      "onDelete": "CASCADE",
+      "nameExplicit": false,
+      "entityType": "fks"
+    },
+    {
+      "table": "console_invitation_projects",
+      "name": "fk_console_invitation_projects_project_id_console_projects_id_fk",
+      "columns": [
+        "project_id"
+      ],
+      "tableTo": "console_projects",
+      "columnsTo": [
+        "id"
+      ],
+      "onUpdate": "NO ACTION",
+      "onDelete": "CASCADE",
+      "nameExplicit": false,
+      "entityType": "fks"
+    },
+    {
       "table": "console_mcp_connections",
       "name": "fk_console_mcp_connections_user_id_user_id_fk",
       "columns": [
@@ -4852,6 +5538,36 @@
         "member_id"
       ],
       "tableTo": "member",
+      "columnsTo": [
+        "id"
+      ],
+      "onUpdate": "NO ACTION",
+      "onDelete": "CASCADE",
+      "nameExplicit": false,
+      "entityType": "fks"
+    },
+    {
+      "table": "console_member_projects",
+      "name": "fk_console_member_projects_member_id_console_member_apps_member_id_fk",
+      "columns": [
+        "member_id"
+      ],
+      "tableTo": "console_member_apps",
+      "columnsTo": [
+        "member_id"
+      ],
+      "onUpdate": "NO ACTION",
+      "onDelete": "CASCADE",
+      "nameExplicit": false,
+      "entityType": "fks"
+    },
+    {
+      "table": "console_member_projects",
+      "name": "fk_console_member_projects_project_id_console_projects_id_fk",
+      "columns": [
+        "project_id"
+      ],
+      "tableTo": "console_projects",
       "columnsTo": [
         "id"
       ],
@@ -5236,10 +5952,40 @@
       "entityType": "fks"
     },
     {
+      "table": "console_api_key_projects",
+      "name": "console_api_key_projects_pk",
+      "columns": [
+        "key_id",
+        "project_id"
+      ],
+      "nameExplicit": false,
+      "entityType": "pks"
+    },
+    {
+      "table": "console_invitation_projects",
+      "name": "console_invitation_projects_pk",
+      "columns": [
+        "invitation_id",
+        "project_id"
+      ],
+      "nameExplicit": false,
+      "entityType": "pks"
+    },
+    {
       "table": "console_member_apps",
       "name": "console_member_apps_pk",
       "columns": [
         "member_id"
+      ],
+      "nameExplicit": false,
+      "entityType": "pks"
+    },
+    {
+      "table": "console_member_projects",
+      "name": "console_member_projects_pk",
+      "columns": [
+        "member_id",
+        "project_id"
       ],
       "nameExplicit": false,
       "entityType": "pks"
@@ -5612,298 +6358,6 @@
       ],
       "nameExplicit": false,
       "entityType": "uniques"
-    },
-    {
-      "table": "session",
-      "name": "session_active_organization_idx",
-      "columns": [
-        {
-          "value": "active_organization_id",
-          "isExpression": false
-        }
-      ],
-      "isUnique": false,
-      "where": "active_organization_id IS NOT NULL",
-      "origin": "manual",
-      "entityType": "indexes"
-    },
-    {
-      "table": "invitation",
-      "name": "invitation_lower_email_status_expires_idx",
-      "columns": [
-        {
-          "value": "lower(email)",
-          "isExpression": true
-        },
-        {
-          "value": "status",
-          "isExpression": false
-        },
-        {
-          "value": "expires_at",
-          "isExpression": false
-        }
-      ],
-      "isUnique": false,
-      "where": null,
-      "origin": "manual",
-      "entityType": "indexes"
-    },
-    {
-      "table": "invitation",
-      "name": "invitation_org_status_expires_idx",
-      "columns": [
-        {
-          "value": "organization_id",
-          "isExpression": false
-        },
-        {
-          "value": "status",
-          "isExpression": false
-        },
-        {
-          "value": "expires_at",
-          "isExpression": false
-        }
-      ],
-      "isUnique": false,
-      "where": null,
-      "origin": "manual",
-      "entityType": "indexes"
-    },
-    {
-      "table": "console_site_grants",
-      "name": "console_site_grants_project_active_idx",
-      "columns": [
-        {
-          "value": "project_id",
-          "isExpression": false
-        },
-        {
-          "value": "expires_at",
-          "isExpression": false
-        }
-      ],
-      "isUnique": false,
-      "where": "revoked_at IS NULL",
-      "origin": "manual",
-      "entityType": "indexes"
-    },
-    {
-      "table": "console_site_links",
-      "name": "console_site_links_project_kind_active_idx",
-      "columns": [
-        {
-          "value": "project_id",
-          "isExpression": false
-        },
-        {
-          "value": "kind",
-          "isExpression": false
-        },
-        {
-          "value": "expires_at",
-          "isExpression": false
-        }
-      ],
-      "isUnique": false,
-      "where": "revoked_at IS NULL",
-      "origin": "manual",
-      "entityType": "indexes"
-    },
-    {
-      "table": "oauth_client",
-      "name": "id_token_signed_response_alg",
-      "type": "text",
-      "notNull": false,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "entityType": "columns"
-    },
-    {
-      "table": "oauth_client",
-      "name": "sector_identifier",
-      "type": "text",
-      "notNull": false,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "entityType": "columns"
-    },
-    {
-      "table": "oauth_client",
-      "name": "expires_at",
-      "type": "integer",
-      "notNull": false,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "entityType": "columns"
-    },
-    {
-      "table": "oauth_client",
-      "name": "frontchannel_logout_uri",
-      "type": "text",
-      "notNull": false,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "entityType": "columns"
-    },
-    {
-      "table": "oauth_client",
-      "name": "frontchannel_logout_session_required",
-      "type": "integer",
-      "notNull": false,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "entityType": "columns"
-    },
-    {
-      "table": "oauth_client",
-      "name": "require_pushed_authorization_requests",
-      "type": "integer",
-      "notNull": false,
-      "autoincrement": false,
-      "default": "false",
-      "generated": null,
-      "entityType": "columns"
-    },
-    {
-      "table": "oauth_resource",
-      "name": "access_token_format",
-      "type": "text",
-      "notNull": false,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "entityType": "columns"
-    },
-    {
-      "table": "oauth_refresh_token",
-      "name": "grant_id",
-      "type": "text",
-      "notNull": false,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "entityType": "columns"
-    },
-    {
-      "table": "oauth_refresh_token",
-      "name": "acr",
-      "type": "text",
-      "notNull": false,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "entityType": "columns"
-    },
-    {
-      "table": "oauth_refresh_token",
-      "name": "amr",
-      "type": "text",
-      "notNull": false,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "entityType": "columns"
-    },
-    {
-      "table": "oauth_access_token",
-      "name": "grant_id",
-      "type": "text",
-      "notNull": false,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "entityType": "columns"
-    },
-    {
-      "table": "oauth_access_token",
-      "name": "act",
-      "type": "text",
-      "notNull": false,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "entityType": "columns"
-    },
-    {
-      "table": "oauth_access_token",
-      "name": "access_token_claims",
-      "type": "text",
-      "notNull": false,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "entityType": "columns"
-    },
-    {
-      "table": "oauth_access_token",
-      "name": "oauthAccessToken_grantId_idx",
-      "columns": [
-        {
-          "value": "grant_id",
-          "isExpression": false
-        }
-      ],
-      "isUnique": false,
-      "where": null,
-      "origin": "manual",
-      "entityType": "indexes"
-    },
-    {
-      "table": "account",
-      "name": "account_providerId_accountId_uidx",
-      "columns": [
-        {
-          "value": "provider_id",
-          "isExpression": false
-        },
-        {
-          "value": "account_id",
-          "isExpression": false
-        }
-      ],
-      "isUnique": true,
-      "where": null,
-      "origin": "manual",
-      "entityType": "indexes"
-    },
-    {
-      "table": "member",
-      "name": "member_userId_organizationId_uidx",
-      "columns": [
-        {
-          "value": "user_id",
-          "isExpression": false
-        },
-        {
-          "value": "organization_id",
-          "isExpression": false
-        }
-      ],
-      "isUnique": true,
-      "where": null,
-      "origin": "manual",
-      "entityType": "indexes"
-    },
-    {
-      "table": "passkey",
-      "name": "passkey_credentialID_uidx",
-      "columns": [
-        {
-          "value": "credential_id",
-          "isExpression": false
-        }
-      ],
-      "isUnique": true,
-      "where": null,
-      "origin": "manual",
-      "entityType": "indexes"
     }
   ],
   "renames": []

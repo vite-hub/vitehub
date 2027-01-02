@@ -155,11 +155,11 @@ export async function createApiKeyFor(userId: string, sessionTeam: unknown, body
   const days = field("days") ?? defaultApiKeyDays
   const valid = typeof name === "string" && name.trim().length > 0 && name.length <= 100
     && typeof teamId === "string" && teamId.length > 0
-    && (projectIds === null || (Array.isArray(projectIds) && projectIds.every(id => typeof id === "string")))
+    && (projectIds === null || (Array.isArray(projectIds) && projectIds.length > 0 && projectIds.every(id => typeof id === "string")))
     && typeof days === "number" && Number.isInteger(days) && days >= 1 && days <= maxApiKeyDays
-  if (!valid) return consoleProblem(400, "CONSOLE_API_KEY_INVALID_INPUT", `Send { "name": "CI" }, with an optional "teamId", "projectIds" of that team, and "days" from 1 to ${maxApiKeyDays}.`)
+  if (!valid) return consoleProblem(400, "CONSOLE_API_KEY_INVALID_INPUT", `Send { "name": "CI" }, with an optional "teamId", one or more "projectIds" of that team, and "days" from 1 to ${maxApiKeyDays}.`)
   const { db } = useDatabase("default")
-  const ids: string[] | null = Array.isArray(projectIds) && projectIds.length ? projectIds.map(String) : null
+  const ids: string[] | null = Array.isArray(projectIds) ? projectIds.map(String) : null
   if (ids) {
     const reached = await memberAppIds(db, teamId, userId)
     const known = new Set((await listConsoleProjects(db, teamId)).map(project => project.id).filter(id => !reached || reached.includes(id)))

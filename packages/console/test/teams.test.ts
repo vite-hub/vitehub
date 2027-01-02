@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { jsonPost } from "./support/auth.ts"
-import { consoleOrigin, consoleTestSecret, openConsoleDatabase, seedConsole } from "./support/database.ts"
+import { consoleOrigin, consoleTestSecret, limitMember, openConsoleDatabase, seedConsole } from "./support/database.ts"
 
 import type { Client } from "@libsql/client"
 
@@ -80,7 +80,7 @@ describe("GET /api/project-team", () => {
     await createConsoleProjectStore(db, consoleTestSecret, "t1").create({ createdBy: "u-owner", url })
     expect((await lookup(owner)).body).toEqual({ teamId: null })
     expect((await lookup(owner, { app: shop.id })).body).toEqual({ teamId: "t2" })
-    await client.execute("insert into console_member_apps (member_id, project_ids) values ('m4', '[]')")
+    await limitMember(client, "m4", {})
     expect((await lookup(owner, { app: shop.id })).body).toEqual({ teamId: null })
     expect((await lookup(owner)).body).toEqual({ teamId: "t1" })
   })

@@ -1759,7 +1759,8 @@ describe("vitehub database migrate with D1 over HTTP", () => {
       "0018_console_indexes.sql",
       "0019_console_auth_and_site_access_indexes.sql",
       "0020_oauth_columns.sql",
-      "0021_auth_unique_indexes.sql",
+      "0021_project_link_tables.sql",
+      "0022_auth_unique_indexes.sql",
     ]
     const { migrationsDir, ...project } = await createProject()
     project.database.cloudflare = { binding: "DB", databaseId: "database-id", http: true, migrationsDir }
@@ -1781,8 +1782,8 @@ describe("vitehub database migrate with D1 over HTTP", () => {
     expect(columns).toContain("key_sealed")
     expect(columns).toContain("public_key")
     expect(columns).not.toContain("token_sealed")
-    await expect(d1.rows("SELECT name FROM pragma_table_info('console_member_apps') WHERE name = 'project_sections'")).resolves.toEqual([["project_sections"]])
-    await expect(d1.rows("SELECT name FROM pragma_table_info('console_invitation_apps') WHERE name = 'project_sections'")).resolves.toEqual([["project_sections"]])
+    await expect(d1.rows("SELECT name FROM pragma_table_info('console_member_projects') WHERE name = 'sections'")).resolves.toEqual([["sections"]])
+    await expect(d1.rows("SELECT name FROM pragma_table_info('console_invitation_projects') WHERE name = 'sections'")).resolves.toEqual([["sections"]])
     const ownerColumns = (await d1.rows("SELECT name FROM pragma_table_info('console_mcp_connections')")).flat()
     expect(ownerColumns).toContain("user_id")
     expect(ownerColumns).not.toContain("project_id")

@@ -110,7 +110,7 @@ it("installs from a store outside the workspace and copies files out of it", asy
   const store = join(root, "..", "shared-store");
   await installGitHubPullRequestWorkspace(root, undefined, undefined, { store });
   expect((await readFile(join(root, ".git", "args.txt"), "utf8")).split("\n")).toEqual([
-    "pnpm@10.34.6", "install", "--frozen-lockfile", "--ignore-scripts", "--ignore-pnpmfile", "--config.manage-package-manager-versions=false", `--store-dir=${store}`, "--package-import-method=copy", "",
+    "pnpm@10.34.6", "install", "--frozen-lockfile", "--ignore-scripts", "--ignore-pnpmfile", "--config.manage-package-manager-versions=false", `--store-dir=${store}`, `--config.cache-dir=${join(store, "cache")}`, "--package-import-method=copy", "",
   ]);
 });
 it("shares a store given as a relative path instead of creating one in each temporary install folder", async () => {

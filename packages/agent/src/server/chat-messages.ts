@@ -30,6 +30,7 @@ import { chatMessageHeaderPartType, formatChatHeaderTime, formatChatMessageHeade
 import type { ChatOmittedAttachment } from "../internal/input-attachments.ts"
 import type { AgentChatMessage, AgentChatOptions } from "../types.ts"
 import { agentDiagnostics } from "../agent-diagnostics.ts"
+import { chatAttachmentFetchData } from "./chat-attachment-references.ts"
 import { firstString } from "./route-support.ts"
 
 export { firstString }
@@ -175,21 +176,7 @@ function attachmentPartFromAttachment(attachment: Attachment, index: number): At
         : "file"
   const mediaType = declaredMediaType ?? (type === "image" ? imageAttachmentMediaType(attachment) : undefined)
   const data = isAttachmentData(attachment.data) ? attachment.data : undefined
-  const fetchData = typeof attachment.fetchData === "function"
-    ? async () => {
-        try {
-          const value = await attachment.fetchData?.()
-          const resolved = isAttachmentData(value) ? value : undefined
-          if (!resolved) {
-            throw agentDiagnostics.AGENT_R0816({ message: "[vitehub] Chat attachment fetchData() did not return supported attachment data." })
-          }
-          return resolved
-        } catch (cause) {
-          if (cause instanceof Error && cause.message.startsWith("[vitehub] Chat attachment fetchData()")) throw cause
-          throw agentDiagnostics.AGENT_R0817({ message: "[vitehub] Chat attachment fetchData() failed.", cause })
-        }
-      }
-    : undefined
+  const fetchData = chatAttachmentFetchData(attachment)
   const url = typeof attachment.url === "string" && attachment.url ? attachment.url : undefined
   if (!data && !fetchData && !url) return undefined
   const part = objectWithoutUndefined({

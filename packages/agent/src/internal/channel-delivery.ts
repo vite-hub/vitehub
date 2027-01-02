@@ -7,6 +7,7 @@ import type {
   AgentChannelDeliveryEventInput,
   AgentChannelDeliveryInspection,
   AgentChannelDeliveryStatus,
+  AgentRunInput,
   AgentRuntimeContext,
   AgentWaitUntil,
 } from "../types.ts"
@@ -103,6 +104,7 @@ export interface AgentChannelDeliveryWorkflowOwnership {
   checkpoint?(status: "completed" | "failed"): Promise<void>
   handedOff?: boolean
   releaseExecutionCustody?(): Promise<void>
+  restoreInput?<CALL_OPTIONS>(input: AgentRunInput<CALL_OPTIONS>): AgentRunInput<CALL_OPTIONS>
   retrySettlementFailures?: boolean
   settlementError?: string
   settlementStatus?: "completed" | "failed"

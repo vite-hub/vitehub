@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from "vitest"
 
 import type { GenericEndpointContext } from "better-auth"
 import { adoptGitHubEmail, bindGitHubInvitations, readConsoleAccount, sessionTeam } from "../src/accounts.ts"
+import { setMemberApps } from "../src/member-apps.ts"
 import { createConsoleProjectStore } from "../src/projects.ts"
 import { consoleTestSecret, openConsoleDatabase } from "./support/database.ts"
 
@@ -179,9 +180,7 @@ describe("readConsoleAccount", () => {
     const store = createConsoleProjectStore(db, consoleTestSecret, "t2")
     const shop = await store.create({ createdBy: "u1", url: "https://shop.example.com" })
     const docs = await store.create({ createdBy: "u1", url: "https://docs.example.com" })
-    const sections = JSON.stringify({ [shop!.id]: ["kv", "logs:read"] })
-    const ids = JSON.stringify([shop!.id, docs!.id])
-    await db.run(sql`INSERT INTO console_member_apps (member_id, project_ids, project_sections) VALUES ('m3', ${ids}, ${sections}), ('m2', ${ids}, ${sections})`)
+    for (const memberId of ["m3", "m2"]) await setMemberApps(db, memberId, [shop!.id, docs!.id], { [shop!.id]: ["kv", "logs:read"] })
     const { projects } = await readConsoleAccount(db, { id: "u2", name: "Bob" }, "t2")
     expect(Object.fromEntries(projects.map(project => [project.id, project.memberSections]))).toEqual({ [shop!.id]: ["kv", "logs:read"], [docs!.id]: undefined })
     const admin = await readConsoleAccount(db, { id: "u1", name: "Ada" }, "t2")
