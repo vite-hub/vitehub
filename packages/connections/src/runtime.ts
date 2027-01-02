@@ -1083,11 +1083,11 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
       const url = new URL(provider.authorizationEndpoint)
       const scopes = [...new Set([...(provider.identityScopes ?? []), ...(loaded.scopes ?? [])])]
       for (const [parameter, value] of Object.entries({
-        ...provider.authorizationParams,
-        client_id: clientId,
+        ...provider.authorizationParams, client_id: clientId,
         code_challenge: await codeChallenge(verifier), code_challenge_method: "S256",
         redirect_uri: redirect.toString(), response_type: "code", scope: scopes.join(" "), state,
       })) url.searchParams.set(parameter, value)
+      if (!scopes.length) url.searchParams.delete("scope")
       if (isChatGPTProvider(loaded.provider) && nonce && host) {
         url.searchParams.set("nonce", nonce)
         url.searchParams.set("ext_agent_host_id", host)
