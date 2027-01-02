@@ -1,11 +1,11 @@
 <script module lang="ts">
-  type RollNumberFn = typeof import("@vite-hub/ui/motion/core").rollNumber;
+  type RollNumberFn = typeof import("../../../src/motion/helpers/number.ts").rollNumber;
 
   let loadedRollNumber: RollNumberFn | undefined;
   let pendingRollNumber: Promise<RollNumberFn> | undefined;
 
   function loadRollNumber(): Promise<RollNumberFn> {
-    return (pendingRollNumber ??= import("@vite-hub/ui/motion/core").then(
+    return (pendingRollNumber ??= import("../../../src/motion/helpers/number.ts").then(
       (motion) => (loadedRollNumber = motion.rollNumber),
       (error) => {
         pendingRollNumber = undefined;

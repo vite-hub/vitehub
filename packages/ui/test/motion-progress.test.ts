@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { createProgress } from "../src/motion/progress.ts";
+import { createProgress } from "../src/motion/create-progress.ts";
 import { forceReducedMotion } from "../src/motion/reduced-motion.ts";
 
 describe("createProgress", () => {

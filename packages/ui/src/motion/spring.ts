@@ -1,4 +1,5 @@
 import { onReducedMotionChange, prefersReducedMotion } from "./reduced-motion.ts";
+import { motionSettings } from "./settings.ts";
 
 /** How stiff a spring is and how fast it loses its speed. */
 export interface SpringPreset {
@@ -71,7 +72,7 @@ let revision = 0;
 let watchingReducedMotion = false;
 let frameId = 0;
 let lastTime = 0;
-let slowFactor = 1;
+let slowFactor: number | undefined;
 
 function drainFlushes(): void {
   if (!flushes.size) return;
@@ -98,15 +99,17 @@ export function cancelFrameFlush(fn: () => void): void {
 }
 
 /**
- * Makes every spring run `factor` times slower, such as 4 to record at ¼×. 1 is real time. It also slows tweens.
+ * Makes every spring run `factor` times slower, such as 4 to record at ¼×. 1 is real time. It also slows tweens,
+ * and every other copy of this module on the page that has no factor of its own.
  */
 export function setMotionSlowFactor(factor: number): void {
   if (!(factor > 0)) throw new RangeError(`The motion slow factor must be above 0. It is ${factor}.`);
   slowFactor = factor;
+  motionSettings.slowFactor = factor;
 }
 
 export function getMotionSlowFactor(): number {
-  return slowFactor;
+  return slowFactor ?? motionSettings.slowFactor ?? 1;
 }
 
 function frame(time: number): void {
@@ -123,7 +126,7 @@ function frame(time: number): void {
 }
 
 function runFrame(time: number): void {
-  const step = Math.min(0.032, lastTime ? (time - lastTime) / 1000 : 0.016) / slowFactor;
+  const step = Math.min(0.032, lastTime ? (time - lastTime) / 1000 : 0.016) / getMotionSlowFactor();
   lastTime = time;
   const batch = Array.from(live);
   const frameSteps = Array.from(steps);

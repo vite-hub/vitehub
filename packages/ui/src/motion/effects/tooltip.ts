@@ -1,4 +1,4 @@
-import { isMotionOff } from "../layer.ts";
+import { isMotionOff } from "../opt-out.ts";
 import { onReducedMotionChange, prefersReducedMotion } from "../reduced-motion.ts";
 import type { MotionEffect } from "../registry.ts";
 import { tooltipWrapper, writeMotionStyle } from "../registry.ts";

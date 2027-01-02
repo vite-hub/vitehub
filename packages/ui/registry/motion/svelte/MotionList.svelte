@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { createMotionList } from "@vite-hub/ui/motion";
+  import { createMotionList } from "../../../src/motion/list.ts";
   import type { Snippet } from "svelte";
   import { createAttachmentKey } from "svelte/attachments";
   import type { Attachment } from "svelte/attachments";

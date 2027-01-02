@@ -1,4 +1,4 @@
-import type { IconEnter, IconExit } from "@vite-hub/ui/motion";
+import type { IconEnter, IconExit } from "../../src/motion/helpers/icon.ts";
 
 export type { IconEnter, IconExit };
 

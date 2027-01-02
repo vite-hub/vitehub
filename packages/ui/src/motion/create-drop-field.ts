@@ -1,4 +1,4 @@
-import { isMotionOff } from "./layer.ts";
+import { isMotionOff } from "./opt-out.ts";
 import { prefersReducedMotion } from "./reduced-motion.ts";
 import { onEachFrame } from "./spring.ts";
 

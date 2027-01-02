@@ -1,6 +1,6 @@
 import { cubicBezier, playTween } from "./helpers/tween.ts";
 import { visualCopy } from "./helpers/visual-copy.ts";
-import { isMotionOff } from "./layer.ts";
+import { isMotionOff } from "./opt-out.ts";
 import { prefersReducedMotion } from "./reduced-motion.ts";
 import { writeMotionStyle } from "./registry.ts";
 import { cancelFrameFlush, createSpring, flushAfterFrame, springs } from "./spring.ts";

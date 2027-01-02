@@ -1,4 +1,4 @@
-import { isMotionOff } from "../layer.ts";
+import { isMotionOff } from "../opt-out.ts";
 import { prefersReducedMotion } from "../reduced-motion.ts";
 import { createSpring } from "../spring.ts";
 import type { Spring } from "../spring.ts";

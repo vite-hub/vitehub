@@ -1,5 +1,5 @@
 import { cubicBezier, easeOut, playTween } from "./helpers/tween.ts";
-import { isMotionOff } from "./layer.ts";
+import { isMotionOff } from "./opt-out.ts";
 import { prefersReducedMotion } from "./reduced-motion.ts";
 import { createSpring, onEachFrame, springs } from "./spring.ts";
 

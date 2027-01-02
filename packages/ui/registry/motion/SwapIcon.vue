@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import "./motion.css";
-import { swapIcon } from "@vite-hub/ui/motion";
+import { swapIcon } from "../../src/motion/helpers/icon.ts";
 import { nextTick, ref, useTemplateRef, watch } from "vue";
 import type { SwapIconProps, SwapIconSlots } from "./types.ts";
 
