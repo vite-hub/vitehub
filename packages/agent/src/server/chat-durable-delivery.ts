@@ -34,6 +34,7 @@ import { agentDiagnostics } from "../agent-diagnostics.ts"
 import type { ViteAgentRouteRuntimeConfig, ViteAgentRouteRuntimeContext } from "./route-runtime.ts"
 import { recordChannelDeliveryEvidence } from "./channel-delivery-evidence.ts"
 import { chatRegistrationOrigin } from "./chat-state.ts"
+import { referenceChatAttachments } from "./chat-attachment-references.ts"
 import { startChatTypingRefresh, type ChatTypingRefresh } from "./chat-delivery.ts"
 import { startWebhookLockHeartbeat } from "./webhook-queue.ts"
 import {
@@ -148,7 +149,7 @@ export async function runDurableChatDelivery(params: RunDurableChatDeliveryParam
   let workflowRunContext = runContext
   let workflowSettlementError: DurableSteerQueueMessage["settlementError"]
   let workflowSettlementStatus: DurableSteerQueueMessage["settlementStatus"]
-  if (steerKey) workflowInput = await portableAgentWorkflowInput(workflowInput, run?.messageId)
+  if (steerKey) workflowInput = await portableAgentWorkflowInput(referenceChatAttachments(workflowInput, thread.adapter), run?.messageId)
   const currentErrorDelivery: DurableSteerErrorDelivery = {
     capabilities: workflowCapabilities,
     input: workflowInput,

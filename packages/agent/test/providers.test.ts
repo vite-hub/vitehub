@@ -35,7 +35,7 @@ import { agentRuntimeModule, channelsRuntimeModule, hubAgent } from "../src/vite
 
 import type { AgentMessageDeliveryKind, AgentRunContext, AgentRunHandler, AgentRunInput } from "../src/index.ts"
 import type { AgentChannelChatRouteStandardSchemaV1 } from "../src/server.ts"
-import type { Adapter, ChatInstance, StreamChunk, WebhookOptions } from "chat"
+import type { Adapter, Attachment, ChatInstance, StreamChunk, WebhookOptions } from "chat"
 
 import { hubEmail } from "../../email/src/vite.ts"
 import { generateProviderOutputs } from "../../schedule/src/internal/provider-output.ts"
@@ -56,7 +56,7 @@ import { resolveProviderRuntimePackages } from "../src/internal/provider-runtime
 import { createAgentInvocationContextStore } from "../src/invocation-context.ts"
 import { portableAgentWorkflowRunId } from "../src/invocation/workflow-binding.ts"
 import { resolveInputAgentInvoker } from "../src/invoker.ts"
-import { getMessageText } from "../src/messages.ts"
+import { getMessageText, isAttachmentPart, resolveAttachmentData } from "../src/messages.ts"
 import { runAgentWorkflowDefinition } from "../src/runtime/workflow.ts"
 import type { AgentWorkflowTurn } from "../src/runtime/workflow.ts"
 import { createDiscordGatewayRouteHandler, createTelegramPollingRouteHandler } from "../src/server.ts"
@@ -14379,6 +14379,185 @@ describe("server helpers", () => {
       }),
     ).rejects.toThrow("requires reconstructable State across Agent Workflow custody")
     expect(run).not.toHaveBeenCalled()
+  })
+
+  describe("photos of a steered durable turn", () => {
+    const photoBytes = 171 * 1024
+    const photo = (id: number) => Buffer.alloc(photoBytes, id % 251)
+    const photoRequest = (messageId: number) => telegramUpdateRequest(messageId, {
+      message: { photo: [{ file_id: `photo-${messageId}`, file_size: photoBytes }] },
+      text: null,
+    })
+
+    async function photoTurns(options: { beforeReply?: () => Promise<void>; errorFallbackText?: string; fileId?: (id: string) => string; rehydrate?: boolean; replyTo?: Message } = {}) {
+      const state = Object.assign(await createChannelState(), { workflowCustody: true })
+      const enqueue = vi.spyOn(state, "enqueue")
+      const replaceHead = vi.spyOn(state, "queueReplaceHead")
+      const acquireLock = vi.spyOn(state, "acquireLock")
+      const adapter = createTestChatAdapter({ replyTo: options.replyTo })
+      const receive = adapter.handleWebhook.getMockImplementation() as Adapter["handleWebhook"]
+      const download = vi.fn(async (fileId: string) => photo(Number(fileId.split("-")[1])))
+      if (options.rehydrate !== false) {
+        Object.assign(adapter, {
+          rehydrateAttachment: (attachment: Attachment) => ({ ...attachment, fetchData: () => download(attachment.fetchMetadata!.fileId!) }),
+        })
+      }
+      adapter.handleWebhook.mockImplementation(async (request: Request, webhookOptions?: WebhookOptions) => {
+        const { message: { photo: [{ file_id: fileId }] } } = await request.clone().json() as { message: { photo: [{ file_id: string }] } }
+        const chat = adapter._chatInstance()!
+        const process: ChatInstance["processMessage"] = chat.processMessage.bind(chat)
+        const received = vi.spyOn(chat, "processMessage").mockImplementation((target, threadId, message, processOptions) => {
+          for (const attachment of (message as Message).attachments) {
+            attachment.fetchData = () => download(fileId)
+            attachment.fetchMetadata = { fileId: options.fileId?.(fileId) ?? fileId }
+          }
+          return process(target, threadId, message, processOptions)
+        })
+        try {
+          return await receive(request, webhookOptions)
+        } finally {
+          received.mockRestore()
+        }
+      })
+      const payloads: Array<{ input?: AgentRunInput }> = []
+      const createBatch = vi.fn(async ([{ id, params }]: Array<{ id: string; params: { input?: AgentRunInput } }>) => {
+        payloads.push(structuredClone(params))
+        return [{ id, status: async () => ({ status: "queued" }) }]
+      })
+      const inline = async (...args: Parameters<typeof runAgentInline>) => {
+        await runAgentInline(...args)
+        return "completed"
+      }
+      const seen: Array<Record<string, Buffer>> = []
+      const agent = telegramAgent(
+        adapter,
+        async ({ messages }) => {
+          const turn: Record<string, Buffer> = {}
+          for (const message of messages) {
+            for (const part of message.parts) {
+              if (!isAttachmentPart(part)) continue
+              const data = await resolveAttachmentData(part)
+              turn[`${message.id}/${part.id}`] = typeof data === "string" ? Buffer.from(data.split(",")[1]!, "base64") : Buffer.from(data as Uint8Array)
+            }
+          }
+          seen.push(turn)
+          await options.beforeReply?.()
+          return "internal output"
+        },
+        { concurrency: "steer", delivery: "manual", errorFallbackText: options.errorFallbackText, state },
+      )
+      const handler = createChannelWebhookRouteHandler(agent as never)
+      const env = caloriesEnv(createBatch)
+      setWorkflowRuntimeConfig({ driver: "cloudflare" })
+      setActiveCloudflareEnv(env)
+      resetCloudflareAfterTest()
+      await state.connect()
+      return {
+        adapter,
+        download,
+        payloads,
+        seen,
+        largestWrite: () => Math.max(...[...enqueue.mock.calls, ...replaceHead.mock.calls].map(call => JSON.stringify(call).length)),
+        expireExecutionLease: async () => {
+          const key = acquireLock.mock.calls.findLast(([name]) => name.includes(":execution:"))![0]
+          await state.forceReleaseLock(key)
+        },
+        receive: async (messageId: number) => await handler(photoRequest(messageId), "telegram", caloriesRuntime(env)),
+        run: async (payload: { input?: AgentRunInput } | undefined, id: string) =>
+          await runAgentWorkflowDefinition(agent as never, caloriesTurn(id, payload), inline as never),
+      }
+    }
+
+    it("stores a reference to each photo of an album and reads the photos in the Workflow", async () => {
+      const turns = await photoTurns()
+      for (const id of [91_301, 91_302, 91_303, 91_304, 91_305]) expect((await turns.receive(id)).status).toBe(200)
+      expect(turns.download).not.toHaveBeenCalled()
+      expect(turns.payloads).toHaveLength(1)
+
+      await turns.run(turns.payloads[0], "album-first")
+      expect(turns.payloads).toHaveLength(2)
+      await turns.run(turns.payloads[1], "album-rest")
+
+      expect(Object.keys(turns.seen[0]!)).toEqual(["91301/attachment-1"])
+      expect(turns.seen[0]!["91301/attachment-1"]!.equals(photo(91_301))).toBe(true)
+      for (const id of [91_302, 91_303, 91_304, 91_305]) {
+        expect(turns.seen[1]![`${id}/attachment-1`]!.equals(photo(id))).toBe(true)
+      }
+      expect(turns.largestWrite()).toBeLessThan(photoBytes)
+      expect(Math.max(...turns.payloads.map(payload => JSON.stringify(payload).length))).toBeLessThan(photoBytes)
+    }, 15_000)
+
+    it("downloads the photo again when the Workflow retries an interrupted turn", async () => {
+      const interrupted = deferred<void>()
+      const beforeReply = vi.fn(async () => {}).mockImplementationOnce(() => interrupted.promise)
+      const turns = await photoTurns({ beforeReply })
+      await turns.receive(91_306)
+      const first = turns.run(turns.payloads[0], "interrupted")
+      await vi.waitFor(() => expect(beforeReply).toHaveBeenCalledOnce())
+      await turns.expireExecutionLease()
+
+      await turns.run(turns.payloads[0], "interrupted")
+      interrupted.resolve(undefined)
+      await first.catch(() => undefined)
+
+      expect(turns.seen).toHaveLength(2)
+      for (const turn of turns.seen) expect(turn["91306/attachment-1"]!.equals(photo(91_306))).toBe(true)
+      expect(turns.download).toHaveBeenCalledTimes(2)
+    })
+
+    it("stores a reference to the photo of the message that the user replied to", async () => {
+      const replyTo = new Message({
+        attachments: [{ fetchData: async () => photo(7), fetchMetadata: { fileId: "photo-7" }, type: "image" }],
+        author: { fullName: "Test User", isBot: false, isMe: false, userId: "123", userName: "testuser" },
+        formatted: { children: [], type: "root" },
+        id: "replied-photo",
+        metadata: { dateSent: new Date("2026-06-10T11:30:00.000Z"), edited: false },
+        raw: {},
+        text: "",
+        threadId: "telegram:456",
+      })
+      const turns = await photoTurns({ replyTo })
+      await turns.receive(91_310)
+      expect(JSON.stringify(turns.payloads[0]).length).toBeLessThan(photoBytes)
+
+      await turns.run(turns.payloads[0], "reply-photo")
+      expect(turns.seen[0]!["91310/reply-input-attachment-1"]!.equals(photo(7))).toBe(true)
+    })
+
+    it("reads the photo data that an earlier version stored", async () => {
+      const turns = await photoTurns()
+      await turns.receive(91_320)
+      const payload = structuredClone(turns.payloads[0]!)
+      for (const message of payload.input!.messages!) {
+        message.parts = message.parts.map(part => isAttachmentPart(part)
+          ? { data: `data:image/jpeg;base64,${photo(91_320).toString("base64")}`, id: part.id, mediaType: part.mediaType, type: part.type }
+          : part)
+      }
+      await turns.run(payload, "earlier-version")
+      expect(turns.seen[0]!["91320/attachment-1"]!.equals(photo(91_320))).toBe(true)
+      expect(turns.download).not.toHaveBeenCalled()
+    })
+
+    it.each([
+      { name: "the adapter cannot download it again", options: { rehydrate: false } },
+      { name: "its provider metadata holds a URL", options: { fileId: () => "https://signed.example/photo.jpg?token=secret" } },
+    ])("stores the photo data when $name", async ({ options }) => {
+      const turns = await photoTurns(options)
+      await turns.receive(91_330)
+      expect(JSON.stringify(turns.payloads[0])).not.toContain("signed.example")
+      await turns.run(turns.payloads[0], "stored-data")
+      expect(turns.seen[0]!["91330/attachment-1"]!.equals(photo(91_330))).toBe(true)
+      expect(turns.download).toHaveBeenCalledOnce()
+    })
+
+    it("fails the turn and tells the user when the photo cannot be downloaded", async () => {
+      const turns = await photoTurns({ errorFallbackText: "The photo did not arrive." })
+      turns.download.mockRejectedValue(new Error("file is temporarily unavailable"))
+      await turns.receive(91_340)
+      await expect(turns.run(turns.payloads[0], "lost-photo")).rejects.toThrow("Chat attachment fetchData() failed.")
+      expect(turns.seen).toEqual([])
+      expect(turns.adapter.postMessage).toHaveBeenCalledWith("telegram:456", { markdown: "The photo did not arrive." })
+    })
   })
 
   it("activates Cloudflare Workflow delivery for steered manual discovered Agents", async () => {

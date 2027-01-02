@@ -111,6 +111,35 @@ function workflowTurn(options: { instructions?: string, model?: ReturnType<typeo
   return { agent, attempt, invocations, model }
 }
 
+it("saves a photo turn in a Workflow step that accepts 1 MiB", async () => {
+  const lookup = vi.fn(async () => ({ found: "order-42" }))
+  const { agent, attempt, model } = workflowTurn({
+    steps: [{ id: "call-1", tool: "lookup" }, { id: "call-2", tool: "lookup" }, { id: "call-3", tool: "lookup" }, "Done."],
+    store: createMemoryAgentInvocationStore(),
+    tools: { lookup: { execute: lookup } },
+  })
+  const data = `data:image/jpeg;base64,${Buffer.alloc(300 * 1024, 7).toString("base64")}`
+  const save = vi.fn(async (_name: string, _options: unknown, run: () => Promise<unknown>) => {
+    const result = await run()
+    const size = JSON.stringify(result).length
+    if (size > 1024 * 1024) throw new Error(`Step result is ${size} bytes.`)
+    return result
+  })
+
+  const result = await runAgentWorkflowDefinition(agent, {
+    ...attempt,
+    driver: "cloudflare",
+    payload: { input: { messages: [{ id: "photo", parts: [{ data, mediaType: "image/jpeg", type: "image" }], role: "user" }] } },
+    step: { do: save } as never,
+  }, runAgentInline)
+
+  expect(save).toHaveBeenCalledOnce()
+  expect(model.prompts).toHaveLength(4)
+  expect(model.prompts[0]).toContain("image/jpeg")
+  expect(result).toMatchObject({ raw: { steps: [{}, {}, {}, { finishReason: "stop" }] }, text: "Done." })
+  expect(JSON.stringify(result)).not.toContain("base64,")
+})
+
 describe.each(stores)("Workflow retry of an interrupted model Driver turn (%s)", (_name, createStore) => {
   async function interruptTurn(options: { steps: ModelStep[], stepLog?: boolean, storedStep?: (step: AgentInvocationStep) => AgentInvocationStep, tools: Tools, reached: Promise<unknown> | { afterStep: string } }) {
     const backing = await createStore()
