@@ -1,10 +1,12 @@
 import { sql } from "drizzle-orm"
+import { drizzle } from "drizzle-orm/node-sqlite"
 import { sqliteTable, text } from "drizzle-orm/sqlite-core"
 import { describe, expect, it } from "vitest"
 
+import { withSqliteBatch } from "../../database/src/runtime/sqlite-batch.ts"
 import { createCommentsStore } from "../src/operations-core/store.ts"
 import { tenantCommentsStore } from "../src/operations-core/tenant-store.ts"
-import { ada, anchor, createComments, createDatabase, grace } from "./harness.ts"
+import { ada, anchor, commentsMigration, createComments, createDatabase, grace } from "./harness.ts"
 
 import type { Comments, CommentWrites } from "../src/index.ts"
 import type { CommentsDatabase } from "../src/operations-core/store.ts"
@@ -12,13 +14,13 @@ import type { CommentsDatabase } from "../src/operations-core/store.ts"
 const history = sqliteTable("history", { kind: text("kind").notNull() })
 
 const line = (kind: string): CommentWrites => (changed, database) => {
-  if (!database.run) throw new Error("Expected SQLite")
+  if (database.execute) throw new Error("Expected SQLite")
   return [database.insert(history).select(sql`select ${kind} where ${changed}`)]
 }
 
 const broken: CommentWrites = (_changed, database) => {
-  if (!database.run) throw new Error("Expected SQLite")
-  return [database.run(sql`insert into missing_table values (1)`)]
+  if (database.execute) throw new Error("Expected SQLite")
+  return [database.insert(history).select(sql`select kind from missing_table`)]
 }
 
 async function open() {
@@ -156,4 +158,19 @@ it("builds writes through a runtime database that forwards method reads", async 
   })
   await createCommentsStore(runtime).setStatus(threadId, "resolved", ada, 2, undefined, undefined, line("resolve"))
   expect(await lines()).toEqual(["resolve"])
+})
+
+it("only exposes deferred SQLite builders and rolls back a failed synchronous batch", async () => {
+  const database = withSqliteBatch(drizzle(":memory:"))
+  database.$client.exec(commentsMigration)
+  database.run(sql`create table history (kind text not null)`)
+  const comments = await createComments({}, database as unknown as CommentsDatabase)
+  const [, thread] = await comments.create({ page: "/", anchor, body: "First", author: ada })
+  const writes: CommentWrites = (changed, target) => {
+    expect(target).not.toHaveProperty("run")
+    return [...line("resolve")(changed, target), ...broken(changed, target)]
+  }
+  await expect(comments.resolve(thread!.id, { by: ada, writes })).rejects.toThrow(/missing_table/)
+  expect(database.select().from(history).all()).toEqual([])
+  expect((await comments.get(thread!.id))[1]).toEqual(thread)
 })

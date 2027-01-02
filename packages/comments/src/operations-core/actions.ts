@@ -38,8 +38,8 @@ export interface CommentWriter {
 
 type Builders = "insert" | "update" | "delete" | "select"
 type WriteDatabase =
-  | (Pick<CommentsDatabase, Builders | "run"> & { execute?: never })
-  | (Pick<PgAsyncDatabase<PgQueryResultHKT>, Builders | "execute"> & { run?: never })
+  | (Pick<CommentsDatabase, Builders> & { execute?: never })
+  | Pick<PgAsyncDatabase<PgQueryResultHKT>, Builders | "execute">
 
 /**
  * Statements of your app that save in the same write as a comment change. `changed` is true in the Database only when

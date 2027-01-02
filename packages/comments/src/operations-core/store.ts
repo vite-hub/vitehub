@@ -469,8 +469,17 @@ export function createCommentsStore(database: CommentsDatabase, tables: Comments
 
   function appWrites(writes: CommentWrites | undefined, changed: SQL, target: CommentsDatabase) {
     if (!writes) return []
-    if (!groups()) throw commentsErrors.COMMENTS_WRITES_UNSUPPORTED()
-    return writes(changed, target)
+    if (postgres) {
+      if (!groups()) throw commentsErrors.COMMENTS_WRITES_UNSUPPORTED()
+      return writes(changed, target)
+    }
+    if (typeof driver.batch !== "function") throw commentsErrors.COMMENTS_WRITES_UNSUPPORTED()
+    return writes(changed, {
+      delete: target.delete.bind(target),
+      insert: target.insert.bind(target),
+      select: target.select.bind(target),
+      update: target.update.bind(target),
+    })
   }
 
   /** A write that changes nothing and holds the thread until the batch or transaction ends, which Postgres needs. */

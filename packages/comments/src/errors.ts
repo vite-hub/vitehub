@@ -57,7 +57,7 @@ export const commentsErrors = /*#__PURE__*/ defineErrors({
     },
     COMMENTS_WRITES_UNSUPPORTED: {
       why: "The Database cannot save app writes and a comment change together.",
-      fix: "Use a Database driver with `batch()` or `transaction()`, or omit `writes`.",
+      fix: "Use a driver with `batch()` or a Postgres transaction, or omit `writes`.",
     },
   },
 })

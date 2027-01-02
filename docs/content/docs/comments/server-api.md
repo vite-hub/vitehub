@@ -98,7 +98,7 @@ An app often keeps its own row for a comment change, such as a history line with
 const [error] = await comments.remove(threadId, {
   by: user,
   writes: (changed, database) => {
-    if (!database.run) throw new Error("Expected SQLite")
+    if (database.execute) throw new Error("Expected SQLite")
     return [database.insert(history).select(sql`select ${user.id}, ${'thread.deleted'} where ${changed}`)]
   },
 })
@@ -106,9 +106,9 @@ if (error) throw error
 ```
 
 - `changed` is true in the Database only when this call changes the comment: `edit` gives new text or mentions, `resolve` or `reopen` changes the status, and `remove` or `removeMessage` finds what it deletes. Use it in the `where` of each statement. A retry saves nothing while the requested state still holds. If someone reopens a thread, a retry of the original resolve request resolves it again. To prevent duplicate history rows across such changes, give each request a unique key and enforce it in your table.
-- Build the statements on `database` and return them without `await`. Check `database.run` for SQLite and `database.execute` for Postgres.
+- Build the statements on `database` and return them without `await`. Check `database.execute` for Postgres. SQLite exposes only `insert`, `update`, `delete`, and `select` because `run` can execute before the batch starts.
 - When one statement fails, the comment does not change and the method rejects.
-- This needs a Database with `batch()` or transactions, such as D1, libSQL, or Postgres.
+- SQLite needs `batch()`, as on D1 and libSQL. Postgres supports `batch()` or transactions.
 
 A route of your own can do work for a comment before it calls `create` or `reply`, such as storing pasted images. Look up the retry key first to skip that work if the first comment has already been saved. A lookup does not reserve the key: overlapping calls can both get `null`. If the work must happen only once, make it idempotent separately.
 
