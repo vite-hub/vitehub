@@ -102,6 +102,11 @@ describe("AI gateway capabilities", () => {
     expectTypeOf(languageModel(openrouter(), "google/gemini-3-flash")).toEqualTypeOf<LanguageModelV4>()
     languageModel(openrouter(), "m", { api: "messages" })
     languageModel(openai(), "m", { api: "responses" })
+    languageModel(openai({ binding: "OPENAI" }), "m", { api: "responses" })
+    // @ts-expect-error A binding supplies the credential.
+    anthropic({ apiKey: "k", binding: "CLAUDE" })
+    // @ts-expect-error Cloudflare has no OpenRouter provider.
+    openrouter({ binding: "ROUTER" })
     languageModel(cloudflare(), "workers-ai/@cf/meta/llama-3.3-70b-instruct-fp8-fast")
     languageModel(defineAiGateway({ apiKey: "k", baseURL: { codex: "https://proxy.example/v1" }, name: "internal" }), "m", { api: "responses" })
     // @ts-expect-error A codex-only gateway has no Chat Completions URL.
