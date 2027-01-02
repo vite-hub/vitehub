@@ -34,6 +34,7 @@ import { agentDiagnostics } from "../agent-diagnostics.ts"
 import type { ViteAgentRouteRuntimeConfig, ViteAgentRouteRuntimeContext } from "./route-runtime.ts"
 import { recordChannelDeliveryEvidence } from "./channel-delivery-evidence.ts"
 import { chatRegistrationOrigin } from "./chat-state.ts"
+import { referenceChatAttachments } from "./chat-attachment-references.ts"
 import { startChatTypingRefresh, type ChatTypingRefresh } from "./chat-delivery.ts"
 import { startWebhookLockHeartbeat } from "./webhook-queue.ts"
 import {
@@ -148,7 +149,7 @@ export async function runDurableChatDelivery(params: RunDurableChatDeliveryParam
   let workflowRunContext = runContext
   let workflowSettlementError: DurableSteerQueueMessage["settlementError"]
   let workflowSettlementStatus: DurableSteerQueueMessage["settlementStatus"]
-  if (steerKey) workflowInput = await portableAgentWorkflowInput(workflowInput, run?.messageId)
+  if (steerKey) workflowInput = await portableAgentWorkflowInput(referenceChatAttachments(workflowInput, thread.adapter), run?.messageId)
   const currentErrorDelivery: DurableSteerErrorDelivery = {
     capabilities: workflowCapabilities,
     input: workflowInput,
@@ -194,7 +195,7 @@ export async function runDurableChatDelivery(params: RunDurableChatDeliveryParam
       const sameInvoker =
         !previous?.message?.input || (previous.message.settlementStatus === undefined && durableSteerInvokerKey(previous.message) === workflowInvokerKey)
       const coalesceHead = sameInvoker && (await state.state.queueDepth(steerQueue)) === 1
-      if (coalesceHead) workflowInput = mergeDurableSteerInput(previous?.message?.input, workflowInput)
+      if (coalesceHead) workflowInput = mergeDurableSteerInput(previous?.message, workflowInput)
       const queued: DurableSteerQueueEntry = {
         enqueuedAt: Date.now(),
         expiresAt: Number.MAX_SAFE_INTEGER,
@@ -241,7 +242,7 @@ export async function runDurableChatDelivery(params: RunDurableChatDeliveryParam
       const coalesceHead = sameInvoker && (await state.state.queueDepth(steerQueue)) === 1
       if (coalesceHead) {
         reclaimedMessage = previous?.message
-        workflowInput = mergeDurableSteerInput(previous?.message?.input, workflowInput)
+        workflowInput = mergeDurableSteerInput(previous?.message, workflowInput)
         workflowErrorDeliveries = mergeDurableSteerErrorDeliveries(previous?.message?.errorDeliveries, [currentErrorDelivery])
         reclaimedEntry = previous
       } else if (previous?.message?.input) {

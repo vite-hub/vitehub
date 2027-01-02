@@ -67,14 +67,19 @@ export function chatOmittedAttachments(data: unknown): ChatOmittedAttachment[] {
     : []
 }
 
+export function hasPendingChatAttachment(message: Message): boolean {
+  return message.metadata?.pendingChatAttachment === true
+}
+
 export function retainedUserMessages(messages: Message[], messageId?: string): Message[] {
   const index = messageId
     ? messages.findIndex(message => message.id === messageId)
     : messages.findLastIndex(message => message.role === "user")
   const chat = messages[index]?.metadata?.chat
   const skippedCount = isRuntimeRecord(chat) ? chat.skippedCount : undefined
-  if (typeof skippedCount !== "number" || !Number.isSafeInteger(skippedCount) || skippedCount <= 0) return []
-  return messages.slice(Math.max(0, index - skippedCount), index).filter(message => message.role === "user")
+  const count = typeof skippedCount === "number" && Number.isSafeInteger(skippedCount) && skippedCount > 0 ? skippedCount : 0
+  return messages.filter((message, position) => position < index && message.role === "user"
+    && (position >= index - count || hasPendingChatAttachment(message)))
 }
 
 export function inputAttachmentEntry(part: AttachmentPart, message: Message | undefined, origin: InputAttachmentOrigin): InputAttachmentEntry {
