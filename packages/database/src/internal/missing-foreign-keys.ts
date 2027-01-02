@@ -31,7 +31,7 @@ interface SchemaColumn {
   line: number
 }
 
-const reason = /\bno foreign key\b[^\w\n]+\w/i
+const reason = /\bno foreign key\b[^\p{L}\p{N}\n]+[\p{L}\p{N}]/iu
 
 function nameKey(name: string): string {
   return `_${(name.match(/[A-Z]?[a-z0-9]+|[A-Z]+/g) ?? []).map(word => word.toLowerCase()).join("_")}`

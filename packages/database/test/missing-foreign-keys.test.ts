@@ -65,7 +65,7 @@ describe("links without a foreign key in new tables", { timeout: 60_000 }, () =>
     expect(result.stderr).toContain("DATABASE_GENERATE_FOREIGN_KEY_MISSING")
     expect(result.stderr).toContain("server/databases/default/index.ts:6 feedback.customer_id, which looks like a link to customers")
     expect(await project.folders()).toEqual([])
-    await define(" // No foreign key: feedback outlives its customer.")
+    await define(" // No foreign key: 顧客削除後も履歴を保持する。")
     await expect(project.generate()).resolves.toEqual({ exitCode: 0, stderr: "" })
     expect(await project.folders()).toHaveLength(1)
   })
