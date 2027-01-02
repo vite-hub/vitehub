@@ -1,4 +1,5 @@
 import { fromBase64 } from "./internal/base64.ts"
+import { isOptionalFetchData, markOptionalFetchData } from "./internal/optional-fetch-data.ts"
 import { isRuntimeRecord, isUnbrandedValue } from "./internal/runtime-type.ts"
 import type { AgentUsageRecord } from "./types.ts"
 import { messageDiagnostics } from "./message-diagnostics.ts"
@@ -215,7 +216,8 @@ export function currentInputAttachments(messages: Message[], messageId?: string)
 
 export function resolveAttachmentData(part: AttachmentPart): Promise<AttachmentData | undefined> {
   if (typeof part.fetchData !== "function") return Promise.resolve(isAttachmentData(part.data) ? part.data : undefined)
-  return Promise.resolve().then(() => part.fetchData!()).then(data => isAttachmentData(data) ? data : undefined)
+  const resolved = Promise.resolve().then(() => part.fetchData!()).then(data => isAttachmentData(data) ? data : undefined)
+  return isOptionalFetchData(part.fetchData) ? resolved.catch(() => undefined) : resolved
 }
 
 export function memoizeMessageAttachmentData(messages: Message[]): Message[] {
@@ -228,10 +230,8 @@ export function memoizeMessageAttachmentData(messages: Message[]): Message[] {
       messageChanged = true
       const fetchData = part.fetchData
       let resolution: Promise<AttachmentData> | undefined
-      return {
-        ...part,
-        fetchData: () => resolution ??= Promise.resolve().then(() => fetchData.call(part)),
-      }
+      const memoizedFetchData = () => resolution ??= Promise.resolve().then(() => fetchData.call(part))
+      return { ...part, fetchData: isOptionalFetchData(fetchData) ? markOptionalFetchData(memoizedFetchData) : memoizedFetchData }
     })
     return messageChanged ? { ...message, parts } : message
   })

@@ -15,8 +15,8 @@
  *   A Driver that skips unreadable attachments of earlier messages sends the note next to the reference to the model.
  *   An already answered message gets no note, so that version does not ask for an old attachment.
  * - Built-in Drivers skip and report a failed attachment of an already answered message. A custom Driver has no such
- *   rule, so `optionalHistoryAttachments` makes that `fetchData()` give no data. It stays lazy, so unread history costs
- *   no download.
+ *   rule, so `optionalHistoryAttachments` marks that `fetchData`: a direct call still rejects, and
+ *   `resolveAttachmentData()` gives `undefined`. It stays lazy, so unread history costs no download.
  *
  * This module does not download attachments for a model, store files, or read the durable queue.
  */
@@ -24,8 +24,9 @@ import type { Adapter, Attachment } from "chat"
 
 import { agentDiagnostics } from "../agent-diagnostics.ts"
 import { historyUserMessages } from "../internal/input-attachments.ts"
+import { markOptionalFetchData } from "../internal/optional-fetch-data.ts"
 import { isRuntimeRecord } from "../internal/runtime-type.ts"
-import { type AttachmentData, type AttachmentPart, isAttachmentData, isAttachmentPart, type Message, type MessagePart, resolveAttachmentData } from "../messages.ts"
+import { type AttachmentData, type AttachmentPart, isAttachmentData, isAttachmentPart, type Message, type MessagePart } from "../messages.ts"
 import type { AgentRunInput } from "../types.ts"
 
 type AttachmentReference = Pick<Attachment, "fetchMetadata" | "mimeType" | "name" | "size" | "type">
@@ -99,12 +100,13 @@ export function restoreChatAttachments<CALL_OPTIONS>(
 ): AgentRunInput<CALL_OPTIONS> {
   let adapter: Promise<RehydratingAdapter | undefined> | undefined
   const currentAdapter = async () => {
+    const lookup = adapter ??= resolveAdapter()
     let resolved: RehydratingAdapter | undefined
     try {
-      resolved = await (adapter ??= resolveAdapter())
+      resolved = await lookup
       return resolved
     } finally {
-      if (!resolved) adapter = undefined
+      if (!resolved && adapter === lookup) adapter = undefined
     }
   }
   return mapAttachments(input, (part) => {
@@ -126,9 +128,8 @@ export function optionalHistoryAttachments<CALL_OPTIONS>(input: AgentRunInput<CA
   const history = new Set(historyUserMessages(input.messages, messageId))
   const optional = (part: MessagePart): MessagePart => {
     if (!isAttachmentPart(part) || !part.fetchData) return part
-    // SAFETY: resolveAttachmentData() reads an undefined result as an attachment without data.
-    const fetchData = async () => await resolveAttachmentData(part).catch(() => undefined) as AttachmentData
-    return { ...part, fetchData }
+    const { fetchData } = part
+    return { ...part, fetchData: markOptionalFetchData(() => fetchData()) }
   }
   return {
     ...input,

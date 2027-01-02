@@ -14581,6 +14581,44 @@ describe("server helpers", () => {
       expect(Object.keys(turns.seen[1]!)).toEqual(["91372/attachment-1"])
     })
 
+    it("rejects a direct fetchData() of an expired history photo in steered and retried turns of a custom Driver", async () => {
+      const interrupted = deferred<void>()
+      const reads: Array<Record<string, unknown>> = []
+      const turns = await photoTurns({
+        driver: { run: async ({ messages }) => {
+          const turn: Record<string, unknown> = {}
+          for (const message of messages) {
+            for (const part of message.parts.filter(isAttachmentPart)) {
+              const direct = await Promise.resolve(part.fetchData!()).then(() => "data", error => error.code)
+              const resolved = await resolveAttachmentData({ ...part }).then(data => data && "data", error => error.code)
+              turn[message.id] = [direct, resolved]
+            }
+          }
+          if (reads.push(turn) === 2) await interrupted.promise
+          return "internal output"
+        } },
+        history: true,
+        maxImages: 4,
+      })
+      await turns.receive(91_375)
+      await turns.run(turns.payloads[0], "first")
+      await turns.receive(91_376)
+      await turns.receive(91_377)
+      turns.download.mockImplementation(async (id) => {
+        if (id === "photo-91375") throw new Error("photo expired")
+        return photo(91_376)
+      })
+      const first = turns.run(turns.payloads[1], "interrupted")
+      await vi.waitFor(() => expect(reads).toHaveLength(2))
+      await turns.expireExecutionLease()
+      await turns.run(turns.payloads[1], "interrupted")
+      interrupted.resolve(undefined)
+      await first.catch(() => undefined)
+      await turns.run(turns.payloads[2], "steered")
+      const second = { 91375: ["AGENT_R0817", undefined], 91376: ["data", "data"] }
+      expect(reads.slice(1)).toEqual([second, second, { ...second, 91377: ["data", "data"] }])
+    })
+
     it.each(["custom", "model"] as const)("downloads a history photo only when the %s Driver reads it", async (kind) => {
       const model = new MockLanguageModelV3({ doGenerate: async () => textGeneration("Done.") })
       const read: string[] = []
@@ -14616,6 +14654,7 @@ describe("server helpers", () => {
       const [earlier] = restored.mock.calls[0]![0].filter(message => message.parts.some(isAttachmentPart))
       await expect(resolveAttachmentData(earlier!.parts.find(isAttachmentPart)!)).rejects.toMatchObject({ code: "AGENT_R0817" })
       expect(JSON.stringify(model.doGenerateCalls[1]!.prompt).match(/"type":"file"/g)).toHaveLength(1)
+      restored.mockRestore()
     })
 
     it.each([
