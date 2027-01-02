@@ -90,18 +90,40 @@ function columnsObject(argument: Argument | undefined, constants: Constants): Ob
   return columns?.type === "ObjectExpression" ? columns : undefined
 }
 
-function columnName(value: Expression | undefined, constants: Constants): string | undefined {
+function columnName(value: Expression | undefined, constants: Constants, owners: WeakMap<Node, { values: Constants }>): string | undefined {
+  const seen = new Set<Expression>()
   let call = value
-  while (call?.type === "CallExpression" && call.callee.type === "MemberExpression" && call.callee.object.type === "CallExpression") call = call.callee.object
+  while (call?.type === "CallExpression" && !seen.has(call)) {
+    seen.add(call)
+    constants = owners.get(call)?.values ?? constants
+    if (call.callee.type !== "MemberExpression") break
+    const receiver = localValue(call.callee.object, constants)
+    if (receiver?.type !== "CallExpression") break
+    call = receiver
+  }
   return call?.type === "CallExpression" ? staticString(localValue(call.arguments[0], constants)) : undefined
 }
 
 type Factory = Extract<Node, { params: unknown, body: unknown, async: boolean }>
 
+const tableBuilders = ["table", "pgTable", "sqliteTable"]
+
 function exportedValues(module: ScannedModule, bindings?: Constants) {
   const values = new Map(bindings)
   const exported = new Map<string, Expression>()
   for (const statement of module.program.body) {
+    if (statement.type === "ImportDeclaration") {
+      for (const specifier of statement.specifiers) {
+        if (specifier.type === "ImportSpecifier" && specifier.imported.type === "Identifier" && tableBuilders.includes(specifier.imported.name)) {
+          values.set(specifier.local.name, specifier.imported)
+        }
+      }
+    }
+    if (statement.type === "ExportNamedDeclaration" && statement.source) {
+      for (const { local, exported: name } of statement.specifiers) {
+        if (local.type === "Identifier" && name.type === "Identifier" && tableBuilders.includes(local.name)) exported.set(name.name, local)
+      }
+    }
     const declaration = statement.type === "ExportNamedDeclaration" ? statement.declaration : statement
     if (declaration?.type === "FunctionDeclaration" && declaration.id) {
       values.set(declaration.id.name, declaration)
@@ -119,7 +141,7 @@ function exportedValues(module: ScannedModule, bindings?: Constants) {
   for (const statement of module.program.body) {
     if (statement.type === "ExportDefaultDeclaration") {
       const value = statement.declaration
-      if (value.type === "ObjectExpression" || value.type === "FunctionDeclaration") exported.set("default", value)
+      if (value.type === "ObjectExpression" || value.type === "FunctionDeclaration" || value.type === "FunctionExpression" || value.type === "ArrowFunctionExpression") exported.set("default", value)
       if (value.type === "Identifier" && values.has(value.name)) exported.set("default", values.get(value.name)!)
     }
     if (statement.type !== "ExportNamedDeclaration" || statement.source) continue
@@ -183,7 +205,7 @@ function readSchemaColumns(modules: Iterable<ScannedModule>, imports: WeakMap<No
     const { program } = module
     const imported = new Map<string, Expression>()
     const namespaces = new Map<string, ScannedModule>()
-    const tableNames = new Set(["table", "pgTable", "sqliteTable"])
+    const tableNames = new Set(tableBuilders)
     for (const statement of program.body) {
       if (statement.type !== "ImportDeclaration") continue
       const dependency = imports.get(statement)
@@ -295,7 +317,7 @@ function readSchemaColumns(modules: Iterable<ScannedModule>, imports: WeakMap<No
           previousEnd = end
           const bindings = owner?.values ?? constants
           const builder = localValue(property.value, bindings)
-          const explicit = columnName(builder, (builder && owners.get(builder)?.values) ?? bindings)
+          const explicit = columnName(builder, bindings, owners)
           const name = explicit ?? property.key
           if (!name) continue
           const column = { explained, file, line: source.slice(0, start).split("\n").length }

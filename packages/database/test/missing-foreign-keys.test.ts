@@ -304,13 +304,30 @@ describe("links without a foreign key in new tables", { timeout: 60_000 }, () =>
     expect(result.stderr).not.toContain("feedback.customerId")
   })
 
+  it("follows re-exported builders and default arrow factories", async () => {
+    const project = await createProject("sqlite")
+    await project.write("server/schema/builders.ts", [
+      "export { sqliteTable as makeTable } from 'drizzle-orm/sqlite-core'",
+      "export default (name, columns) => table(name, columns)",
+    ])
+    await project.define([
+      "import make, { makeTable } from '../../schema/builders'",
+      customers,
+      "const feedback = makeTable('feedback', { customer: text('customer_id') })",
+      "const orders = make('orders', { customer: text('customer_id') })",
+    ], "customers, feedback, orders")
+    const { stderr } = await project.generate()
+    expect(stderr).toContain("feedback.customer_id")
+    expect(stderr).toContain("orders.customer_id")
+  })
+
   it("uses the imported builder's own column name constant", async () => {
     const project = await createProject("sqlite")
     await project.write("server/schema/columns.ts", ["const name = 'customer_id'", "export const field = text(name)"])
     await project.define([
       "import { field } from '../../schema/columns'",
       customers,
-      "const feedback = table('feedback', { customer: field })",
+      "const feedback = table('feedback', { customer: field.notNull() })",
     ], "customers, feedback")
     expect((await project.generate()).stderr).toContain("feedback.customer_id")
   })
