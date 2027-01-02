@@ -3,7 +3,7 @@ import { resolve } from "node:path"
 import { pathToFileURL } from "node:url"
 
 import { addViteHubRouteBaseModule, viteHubPageToolsBase } from "@vite-hub/internal/build/page-tools"
-import { VITEHUB_PROJECT_ROOT, resolveViteHubProjectRoot } from "@vite-hub/internal/build/vite"
+import { VITEHUB_PROJECT_ROOT, resolveViteHubProjectRoot, viteHubNitroCodeDir } from "@vite-hub/internal/build/vite"
 import { writeFileIfChanged } from "@vite-hub/internal/definition-catalog"
 import { createNitroServerKit } from "@vite-hub/internal/nitro-kit"
 
@@ -32,7 +32,7 @@ export interface OtlpOptions {
   ingest?: boolean | OtlpIngestOptions
 }
 
-const generatedIngestHandler = ".vitehub/nitro/otlp/ingest.mjs"
+const generatedIngestHandler = "nitro/otlp/ingest.mjs"
 const defaultPath = "/_vitehub/otlp"
 const signals = ["traces", "logs", "metrics"]
 
@@ -66,7 +66,7 @@ export function otlpIngestVitePlugin(options: true | OtlpIngestOptions): Plugin 
       const projectRoot = Reflect.get(config, VITEHUB_PROJECT_ROOT)
       const root = typeof projectRoot === "string" ? resolve(projectRoot) : resolveViteHubProjectRoot(Reflect.get(config, "root") || process.cwd())
       const { authorizeFile, path, settings } = resolveIngest(options, root)
-      const handler = resolve(root, generatedIngestHandler)
+      const handler = resolve(root, viteHubNitroCodeDir(config), generatedIngestHandler)
       await writeFileIfChanged(handler, [
         `import { createOtlpIngestHandler } from "vite-hub/console/server"`,
         ...(authorizeFile ? [`import authorize from ${JSON.stringify(pathToFileURL(authorizeFile).href)}`] : []),

@@ -2,7 +2,7 @@ import { rm } from "node:fs/promises"
 import { dirname, join, relative, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 
-import { resolveViteHubProjectRoot, VITEHUB_PROJECT_ROOT, VITEHUB_SERVER_DIRS } from "@vite-hub/internal/build/vite"
+import { resolveViteHubProjectRoot, viteHubGeneratedOwner, viteHubNitroCodeDir, VITEHUB_PROJECT_ROOT, VITEHUB_SERVER_DIRS } from "@vite-hub/internal/build/vite"
 import { listFlatDefinitions, writeFileIfChanged } from "@vite-hub/internal/definition-catalog"
 import { createNitroServerKit } from "@vite-hub/internal/nitro-kit"
 import { installStandaloneOperationRpc, publishStandaloneOperationServer } from "@vite-hub/internal/operations-vite"
@@ -121,6 +121,7 @@ interface SearchDatabaseContext {
  */
 export function hubSearch(options: HubSearchOptions = {}): Plugin & { vitehub: { databaseTablesOnly: true, databases: (context: SearchDatabaseContext) => Promise<DatabaseUseContribution[]>, operations: OperationContributions } } {
   const imports: SearchImports = { ...defaultImports, ...options.imports }
+  let vitest = false
   let projectRoot: string | undefined
   let serverDirs: readonly string[] | undefined
   return {
@@ -136,22 +137,23 @@ export function hubSearch(options: HubSearchOptions = {}): Plugin & { vitehub: {
         const indexes = options.database ? discoverSearchIndexes(root, context.serverDirs ?? serverDirs) : []
         if (!indexes.length) return []
         const typesFile = resolve(root, ".vitehub/search.d.ts")
-        await writeFileIfChanged(typesFile, renderSearchTypes(typesFile, indexes, await (await import("@vite-hub/database/vite")).resolveDefaultDialect(context, root, context.serverDirs ?? serverDirs), imports.types))
+        if (!vitest && viteHubGeneratedOwner(context) !== "vitest") await writeFileIfChanged(typesFile, renderSearchTypes(typesFile, indexes, await (await import("@vite-hub/database/vite")).resolveDefaultDialect(context, root, context.serverDirs ?? serverDirs), imports.types))
         return [{ migrations: searchMigrations, name: "search", reason: "Stores the text of the indexes of `server/search/`." }]
       },
     },
     config: {
       async handler(config: UserConfig, env) {
+        vitest = viteHubGeneratedOwner(config) === "vitest"
         const configuredRoot: unknown = Reflect.get(config, VITEHUB_PROJECT_ROOT)
         projectRoot = typeof configuredRoot === "string" ? resolve(configuredRoot) : resolveViteHubProjectRoot(resolve(config.root ?? process.cwd()))
         const dirs: unknown = Reflect.get(config, VITEHUB_SERVER_DIRS)
         serverDirs = Array.isArray(dirs) ? dirs.filter((dir): dir is string => typeof dir === "string") : undefined
-        const directory = resolve(projectRoot, ".vitehub/nitro/search")
+        const directory = resolve(projectRoot, viteHubNitroCodeDir(config), "nitro/search")
         const typesFile = resolve(projectRoot, ".vitehub/search.d.ts")
         const indexes = discoverSearchIndexes(projectRoot, serverDirs)
         if (!indexes.length) {
           await rm(directory, { force: true, recursive: true })
-          await rm(typesFile, { force: true })
+          if (!vitest) await rm(typesFile, { force: true })
           return
         }
         if (!options.database) throw searchErrors.SEARCH_DATABASE_OFF()

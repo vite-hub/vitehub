@@ -1,10 +1,10 @@
-import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises"
+import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises"
 import { dirname, join } from "node:path"
 import { tmpdir } from "node:os"
 
 import { afterEach, describe, expect, it, vi } from "vitest"
 
-import { discoverDatabaseDefinitions, readDatabaseDefinitionReplicas, readStaticDatabaseSchema, resolveDBViteConfig } from "../src/config.ts"
+import { discoverAppDatabases, discoverDatabaseDefinitions, readDatabaseDefinitionReplicas, readStaticDatabaseSchema, resolveDBViteConfig } from "../src/config.ts"
 import { createRuntimeEnvConfigValue, resolveConfigValue } from "../src/config-value.ts"
 import { resolveCloudflareD1Bindings } from "../src/internal/cloudflare.ts"
 import { resolveRuntimeCloudflareConfig } from "../src/internal/cloudflare-config.ts"
@@ -81,6 +81,16 @@ afterEach(async () => {
 })
 
 describe("discoverDatabaseDefinitions", () => {
+  it("reads the implicit PostgreSQL dialect without replacing the app definition", async () => {
+    const root = await createTempProject()
+    const file = join(root, ".vitehub/database/definition/default.ts")
+    await mkdir(dirname(file), { recursive: true })
+    await writeFile(file, "export default {}")
+    const databases = discoverAppDatabases(root, { database: { dialect: "postgresql", driver: "node-postgres" } })
+    expect(databases.get("default")?.dialect).toBe("postgresql")
+    await expect(readFile(file, "utf8")).resolves.toBe("export default {}")
+  })
+
   it("keeps an explicitly empty server directory list", async () => {
     const rootDir = await createTempProject()
     await writeDefinition(rootDir, "server/databases/default.ts")

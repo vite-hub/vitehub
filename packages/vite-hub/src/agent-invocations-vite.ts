@@ -8,7 +8,7 @@ import { createNitroServerKit } from "@vite-hub/internal/nitro-kit"
 import { resolveDurabilityModule } from "@vite-hub/internal/durability"
 import { sqliteUrlInput } from "@vite-hub/runtime/durability"
 import { ownModule } from "@vite-hub/internal/build/paths"
-import { isProductionBuild, resolveViteHubProjectRoot, VITEHUB_PROJECT_ROOT, VITEHUB_SERVER_DIRS } from "@vite-hub/internal/build/vite"
+import { isProductionBuild, resolveViteHubProjectRoot, viteHubNitroCodeDir, VITEHUB_PROJECT_ROOT, VITEHUB_SERVER_DIRS } from "@vite-hub/internal/build/vite"
 
 import { isDefaultAgentJournal } from "./agent-invocations-setting.ts"
 import { viteHubErrorDiagnostics } from "./error-diagnostics.ts"
@@ -24,7 +24,7 @@ import type { DatabaseContributionContext, DatabaseContributionEntry, DBVitePlug
 
 const agentInvocationsLibsqlModule = ownModule(import.meta.url, "internal/agent-invocations-libsql")
 
-const generatedAgentInvocationsPlugin = ".vitehub/nitro/agent/invocations.mjs"
+const generatedAgentInvocationsPlugin = "nitro/agent/invocations.mjs"
 const agentInvocationsPluginName = "vite-hub/agent-invocations"
 
 /**
@@ -161,8 +161,8 @@ export function renderAgentInvocationsNitroPlugin(options: AgentInvocationsRende
 }
 
 /** Write the generated Agent Invocations Nitro plugin of a project. Returns its path. */
-export async function writeAgentInvocationsNitroPlugin(options: AgentInvocationsRenderOptions & { projectRoot: string }): Promise<string> {
-  const plugin = resolve(options.projectRoot, generatedAgentInvocationsPlugin)
+export async function writeAgentInvocationsNitroPlugin(options: AgentInvocationsRenderOptions & { projectRoot: string }, codeDir = ".vitehub"): Promise<string> {
+  const plugin = resolve(options.projectRoot, codeDir, generatedAgentInvocationsPlugin)
   await writeFileIfChanged(plugin, renderAgentInvocationsNitroPlugin(options))
   return plugin
 }
@@ -233,6 +233,7 @@ export async function agentInvocationsDatabaseContributions(context: DatabaseCon
 export function agentInvocationsVitePlugin(options: AgentInvocationsPluginOptions): Plugin & { vitehub: DurabilityPluginMetadata & { databases: (context: DatabaseContributionContext) => Promise<DatabaseContributionEntry[]> } } {
   let d1Binding: string | undefined
   let journalDatabase: string | undefined
+  let codeDir = ".vitehub"
   let postgresJournalRoot: string | undefined
   let libsql = true
   let storageWarning: ReturnType<typeof journalStorageWarning>
@@ -257,6 +258,7 @@ export function agentInvocationsVitePlugin(options: AgentInvocationsPluginOption
       const projectRoot = typeof viteConfig[VITEHUB_PROJECT_ROOT] === "string"
         ? resolve(viteConfig[VITEHUB_PROJECT_ROOT])
         : resolveViteHubProjectRoot(root)
+      codeDir = viteHubNitroCodeDir(config)
       const setting = options.default
       journalDatabase = undefined
       postgresJournalRoot = undefined
@@ -277,7 +279,7 @@ export function agentInvocationsVitePlugin(options: AgentInvocationsPluginOption
         libsql = true
         storageWarning = undefined
       }
-      const plugin = await writeAgentInvocationsNitroPlugin({ build: environment?.command === "build", database: options.database, d1Binding, default: options.default, journalDatabase, libsql, projectRoot, stateUrl: options.stateUrl })
+      const plugin = await writeAgentInvocationsNitroPlugin({ build: environment?.command === "build", database: options.database, d1Binding, default: options.default, journalDatabase, libsql, projectRoot, stateUrl: options.stateUrl }, codeDir)
       const kit = createNitroServerKit(viteConfig.nitro)
       kit.addPlugin(plugin, "start")
       viteConfig.nitro = kit.config
@@ -291,7 +293,7 @@ export function agentInvocationsVitePlugin(options: AgentInvocationsPluginOption
         if (journalDatabase && config.command === "build") requireOptionalOwner(ownerModules.agentVite, "agent").assertAgentInvocationsPostgresDriver(journalDatabase, database?.driver)
         assertAgentInvocationsRetention(options.default?.retention, { database: journalDatabase })
         if (journalDatabase) {
-          await writeAgentInvocationsNitroPlugin({ build: true, database: true, default: options.default, journalDatabase, libsql, projectRoot: postgresJournalRoot, stateUrl: options.stateUrl })
+          await writeAgentInvocationsNitroPlugin({ build: true, database: true, default: options.default, journalDatabase, libsql, projectRoot: postgresJournalRoot, stateUrl: options.stateUrl }, codeDir)
         }
       }
       if (typeof storageWarning === "string") config.logger?.warn(storageWarning)

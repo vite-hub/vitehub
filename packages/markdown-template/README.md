@@ -57,80 +57,14 @@ Title: \*Draft\*
 
 `title` cannot create emphasis because `{{ data.title }}` escapes its Markdown syntax. `files` keeps its heading and list because the `Insert` component parses the trusted value as Markdown.
 
-## Choose the input form deliberately
+## User reference
 
-### Escape scalar data
+- [Template syntax](https://vitehub.dev/docs/markdown-template/syntax) for scalar bindings (`{{ data.path }}`), link/XML attributes, `::if` / `::else-if` / `::else` (`MARKDOWN_TEMPLATE_R0024`), `::each`, `:insert`, and literal `@./policy.md` references.
+- [Markdown template API](https://vitehub.dev/docs/markdown-template/server-api) for `.template.md` imports, `?markdown-template`, and `renderMarkdownTemplate()` options.
 
-Use `{{ data.path.to.value }}` for a string, number, or boolean. Paths read own enumerable properties only, plus array length. A missing path, `null`, an array, or an object rejects the render instead of producing an empty string.
+## Contributor contracts
 
-Dotted keys resolve by the longest matching own key before nested traversal. For `{ "support.customer": "Acme", "support.customer.name": "Primary" }`, both `data.support.customer` and `data.support.customer.name` remain addressable regardless of key insertion order. If a longer object prefix has no matching descendant, lookup continues through shorter prefixes without merging or mutating the objects. Exact dotted keys also take precedence over nested values, including array length.
-
-Scalar bindings are Markdown text, not raw source. The renderer also HTML-escapes scalar bindings inside quoted XML-style attributes.
-
-```md
-Customer: {{ data.customer.name }}
-
-<policy :audience="data.audience">Review the change.</policy>
-```
-
-A scalar may occupy a complete inline link destination:
-
-```md
-[Open review](){:href="data.reviewUrl"}
-```
-
-The renderer URI-encodes characters that would change the Markdown structure and rejects unsafe or ambiguous destinations, including `javascript:` and `data:` URLs, control characters, malformed percent escapes, and path backslashes in schemeless destinations or `file:`, `ftp:`, `http:`, `https:`, `ws:`, and `wss:` URLs.
-
-A binding inside only part of a destination does not create a link. For example, `[Open review](/reviews/{{ data.id }})` renders as literal, non-clickable text. Construct the complete URL in data and bind the whole destination instead:
-
-```ts fragment
-const data = { reviewUrl: `/reviews/${id}` }
-```
-
-```md
-[Open review](){:href="data.reviewUrl"}
-```
-
-### Insert trusted Markdown
-
-Use `:insert{:markdown="data.path.to.markdown"}` only for a string that may add Markdown structure. A block fragment must occupy its own block; the renderer rejects block Markdown placed inside an inline sentence.
-
-The renderer does not evaluate template syntax inside a fragment again. Bindings, conditions, and imports in the fragment remain literal. This stops accidental recursive templating, but it does not make an untrusted fragment safe for an Agent or another model. Validate or construct fragments before passing them to the renderer.
-
-### Select a condition
-
-Conditional sections read a data path and compare it with a literal using Comark's supported comparison props: `eq`, `neq`, `gt`, `gte`, `lt`, and `lte`. Prefix a prop with `:` when its value is another binding or JSON value. `condition` and `value` always need the `:` prefix, so `::if{condition="data.available"}` throws `MARKDOWN_TEMPLATE_R0024`. Conditions do not parse JavaScript expressions.
-
-```md
-::if{:condition="data.available"}
-Review {{ data.pullRequest.title }}.
-::else-if{:condition="data.draft"}
-Wait for the pull request to leave draft.
-::else
-No pull request is available.
-::
-::
-::
-```
-
-Conditions cannot call functions, read globals, or traverse inherited properties. The renderer rejects malformed branches and unsafe expressions.
-
-### Repeat content
-
-`::each{:items="data.files" as="file"}` repeats its content for each item of an array. Inside the block, bindings can start with the item name, such as `{{ file.path }}`. Without `as`, the name is `item`. Repeated list items become one list. If the body is a single table, its header appears once and its rows repeat. Tables in a body with other blocks stay separate. An empty array renders nothing.
-
-```md
-::each{:items="data.files" as="file"}
-| File | Status |
-| --- | --- |
-| {{ file.path }} | {{ file.status }} |
-::
-```
-
-### Keep import references literal
-
-References such as `@./policy.md` and `@workspace.policy` remain literal text. Render related Markdown explicitly with `renderMarkdownFile()` or pass trusted content through the `:insert` binding; this package does not recursively resolve template imports.
-
-## Vite module resolution
-
-`@vite-hub/markdown-template/vite` exports `hubMarkdownTemplate()`, which `vitehub()` adds when this package is installed. Adding it manually to `plugins` triggers Doctor rule [VHUB0040](https://vitehub.dev/docs/reference/doctor-rules#vhub0040). The plugin compiles plain template file paths into renderer modules while preserving virtual IDs and resolver queries or fragments. The exact `?markdown-template` suffix selects this package's file renderer.
+- **Dotted-key lookup**: Dotted keys resolve by the longest matching own key before nested traversal. For `{ "support.customer": "Acme", "support.customer.name": "Primary" }`, both `data.support.customer` and `data.support.customer.name` remain addressable regardless of key insertion order. If a longer object prefix has no matching descendant, lookup continues through shorter prefixes without merging or mutating the objects. Exact dotted keys take precedence over nested values, including array length.
+- **Link destinations and XML attributes**: The renderer HTML-escapes scalar bindings inside quoted XML-style attributes. A binding inside only part of a destination does not create a link (for example, `[Open review](/reviews/{{ data.id }})` renders as literal, non-clickable text). In addition to `javascript:`, `data:`, control characters, and malformed percent escapes, the renderer rejects path backslashes in schemeless destinations and in `file:`, `ftp:`, `http:`, `https:`, `ws:`, and `wss:` URLs.
+- **File rendering and imports**: `renderMarkdownFile()` renders local Markdown files explicitly; references such as `@./policy.md` and `@workspace.policy` stay literal text.
+- **Vite module resolution**: `@vite-hub/markdown-template/vite` exports `hubMarkdownTemplate()`, which `vitehub()` adds when this package is installed. Adding it manually to `plugins` triggers Doctor rule [VHUB0040](https://vitehub.dev/docs/reference/doctor-rules#vhub0040). The plugin compiles plain template file paths into renderer modules while preserving virtual IDs and resolver queries or fragments; the exact `?markdown-template` suffix selects this package's file renderer.

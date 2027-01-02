@@ -356,7 +356,7 @@ function renderNitroMiddleware(middlewareFile: string, queueConfig: NormalizedQu
 /** Writes the generated Queue integration and returns the Queue config that its Nitro plugin uses. */
 export async function writeQueueNitroIntegration(rootDir: string, queue: QueueOptions | undefined, hosting: string, cloudflareQueues = true, definitions: DiscoveredQueueDefinition[] = discoverQueueDefinitions({ rootDir }), development = false, importBase: string = queuePackageName, database: QueueDatabaseIntegration = {}, owner: ViteHubGeneratedOwner = "app"): Promise<NormalizedQueueOptions> {
   const paths = queueGeneratedPaths(owner)
-  await writeQueueTypes(rootDir, definitions, importBase)
+  if (owner !== "vitest") await writeQueueTypes(rootDir, definitions, importBase)
   const generatedDir = resolve(rootDir, paths.registryDir)
   const registryFile = resolve(generatedDir, generatedRegistryFileName)
   const pluginFile = resolve(rootDir, paths.plugin)

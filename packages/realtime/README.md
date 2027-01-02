@@ -81,138 +81,26 @@ const connection = computed(() =>
 
 Open the page in two tabs. Each tab first reports `Realtime: connecting`, then `Document synced`. Edits sync between them, and `realtime.people.value` reports the connected people.
 
-For a demo with two editors on one page, pass `{ local: true }` to both calls to `useRealtimeTiptap`. Editors with the same definition and document ID share content and presence in that page. They do not connect to a server, load an Auth session, or save to Workspace. Reloading clears the document.
+## User reference
 
-By default, the editor uses the app's build-time base path and opens a second socket for Workspace changes. A client that serves several apps on one origin can set the app path when it opens the editor. Set `workspaceEvents: false` if it only needs the document room.
+- [Choose a driver](https://vitehub.dev/docs/realtime/configure#choose-a-driver), [Share rooms across Node instances](https://vitehub.dev/docs/realtime/configure#share-rooms-across-node-instances), [Deploy to Vercel](https://vitehub.dev/docs/realtime/configure#deploy-to-vercel), and [Control saves](https://vitehub.dev/docs/realtime/configure#control-saves) for `memory`, `cloudflare`, `redis`, `postgres`, `auto`, namespaces, and save locks.
+- [Realtime server API](https://vitehub.dev/docs/realtime/server-api#custom-document-adapters), [Identity and authorization](https://vitehub.dev/docs/realtime/server-api#identity-and-authorization), [Carets](https://vitehub.dev/docs/realtime/server-api#carets), [Saves, refresh, and resets](https://vitehub.dev/docs/realtime/server-api#saves-refresh-and-resets), and [Workspace documents and history](https://vitehub.dev/docs/realtime/server-api#workspace-documents-and-history) for `defineRealtime()`, `useRealtimeTiptap()`, `history.checkpoint()`, `document.checkpointAuthor`, `origins()`, and `useRealtime()`.
+- [Presence without an editor](https://vitehub.dev/docs/realtime/presence#presence-without-an-editor), [Requests to a browser](https://vitehub.dev/docs/realtime/presence#requests-to-a-browser), and [Notices to every browser](https://vitehub.dev/docs/realtime/presence#notices-to-every-browser) for `document: false`, `connectRealtimeRoom()`, `requests: true`, `scope: "user"`, `room.request()`, and `room.notify()`.
+- [Realtime hosts](https://vitehub.dev/docs/realtime/hosts#capabilities) and [Limits and errors](https://vitehub.dev/docs/realtime/limits-and-errors#see-refusals-and-failures-in-logs) for driver capabilities, quotas, `REALTIME_*` codes, and evlog events.
 
-```ts fragment
-const realtime = useRealtimeTiptap("docs", "guides/welcome.md", {
-  baseURL: "/p/abc",
-  workspaceEvents: false,
-})
-```
+## Contributor contracts and host invariants
 
-The room reconnects, saves, refreshes, and creates checkpoints under `/p/abc/_vitehub/realtime/docs/`. With Workspace events off, `workspace.notify()` sends nothing and `workspace.change.value` stays undefined. Carets and document edits still sync.
-
-`realtime.extensions` also draws other people's carets and selections with TipTap's CollaborationCaret classes. Pass `carets: { render, selectionRender }` to change their markup, or `carets: false` to leave them out:
-
-```ts
-import { useRealtimeTiptap } from "@vite-hub/realtime/vue"
-
-const realtime = useRealtimeTiptap("docs", "guides/welcome.md", {
-  carets: {
-    selectionRender: user => ({ class: "ProseMirror-yjs-selection", style: `background-color: ${user.color}33` }),
-  },
-})
-```
-
-Room updates do not write the Workspace document. Save the current Markdown and create a Workspace snapshot explicitly:
-
-```ts fragment
-const [error, checkpoint] = await realtime.history.checkpoint()
-if (error) throw error
-
-console.log(checkpoint.document.body)
-console.log(checkpoint.snapshot.id)
-```
-
-Checkpoints use the Workspace Store's author by default. Set `document.checkpointAuthor` only to look up a Git identity approved for publication for the identified requester. Leave it unset for GitHub branches that require signed commits.
-
-## Share presence without a document
-
-Set `document: false` when a room only shows who is there and what each person shares, such as a cursor. Nothing loads or saves, `authorize()` is asked only for `read`, and the rooms work with every Realtime driver.
-
-```ts
-// server/realtime/presence.ts
-import { defineRealtime } from "@vite-hub/realtime"
-
-export default defineRealtime({
-  authorize: true,
-  document: false,
-})
-```
-
-Join a room with `connectRealtimeRoom()` from `@vite-hub/realtime/client`:
-
-```ts fragment
-import { connectRealtimeRoom } from "@vite-hub/realtime/client"
-
-const room = connectRealtimeRoom("presence", "boards/42")
-room.setLocal("cursor", { x: 120, y: 80 })
-room.onUpdate(() => console.log(room.people(), room.states()))
-```
-
-A client that sends a document update is disconnected. `save()`, `refresh()`, and `history.checkpoint()` requests get HTTP 404, and `room.refresh()` returns `{ reseeded: false }`.
-
-## Ask one browser from the server
-
-A presence Definition with `requests: true` lets server code ask the one browser in a room and wait for its answer. The Agent page bridge uses it.
-
-```ts
-// server/realtime/tabs.ts
-import { defineRealtime } from "@vite-hub/realtime"
-
-export default defineRealtime({ access: "public", document: false, requests: true })
-```
-
-```ts fragment
-// In the browser
-const room = connectRealtimeRoom("tabs", tabId)
-room.onRequest(body => ({ title: document.title }))
-
-// On the server
-import { useRealtime } from "@vite-hub/realtime"
-
-const [error, answer] = await useRealtime("tabs").room(tabId).request({ want: "title" })
-```
-
-`scope: "user"` keeps a room per person: the same room id for two signed-in people is two rooms, and `room(id, { user })` asks only that person's room (`user: null` for everyone without a session). One browser answers: a room with two browsers returns `REALTIME_ROOM_CROWDED`. A room without one waits `"5s"` (`wait`) for it to join, then returns `REALTIME_ROOM_EMPTY`. The answer must come within `"30s"` (`timeout`), from the browser that was asked, and be under 1 MiB. On Cloudflare the request goes through the Durable Object. With Redis or Postgres it reaches only browsers on the same instance (`REALTIME_ROOM_ELSEWHERE`), and `capabilities.crossInstanceRequests` is `false`.
-
-`useRealtime(definition).room(id).notify(body)` sends `body` to every browser in a room of a presence Definition and does not wait for an answer. Browsers read it with `room.onNotice()`. Use it when the server changes data that open pages show. It needs no `requests: true`, reaches the other instances through Redis or Postgres, and never throws. It returns `[error, { delivered }]`. `room.people()` returns `[error, people]`, and `useRealtime(name).capabilities` tells what the room driver supports.
-
-For `scope: "user"`, use `room(id, { user: "user-id" })`, or `notify(body, { users: ["first-id", "second-id"] })` to send only to those user rooms. The list uses one call to the Durable Object on Cloudflare. A list does not send to a shared room.
-
-## Deployment and security boundaries
-
-- The Vue adapter connects to the generated same-origin `/_vitehub/realtime/**` WebSocket route. The Vite integration registers that route and discovers `server/realtime` definitions. In a component it prepares the editor extensions during setup and connects when the component mounts, so the server render and the first browser render both have `status` `disconnected`.
-- `driver: "memory"` is single-process and loses room state when the process stops. ViteHub rejects it for known distributed hosts. It retains at most 128 active rooms.
-- `driver: "cloudflare"` uses a SQLite-backed Cloudflare Durable Object. `driver: "auto"` selects it when a Cloudflare host or hosting environment can be resolved.
-- On a Node or Vercel build, `driver: "auto"` picks when the server starts: `redis` with `REDIS_URL` or a Redis `KV_URL`, else `postgres` with `REALTIME_POSTGRES_URL` or the postgres.js client of a Postgres Default Database (`DATABASE_URL` is not read), else `memory`. A borrowed Database client is never closed. It prints the choice at boot. With `redis` or `postgres`, each instance holds its rooms in memory and shares Yjs updates and awareness with the other instances through Redis pub/sub (Redis 6 or later) or Postgres `LISTEN`/`NOTIFY`. The instances start each room from one shared record (`vitehub_realtime_rooms` on Postgres), and saves of one room run one at a time under a lock, so `ifDigest` stays correct across instances. `NOTIFY` payloads over 8,000 bytes go through the `vitehub_realtime_messages` table. Each app has its own namespace on the bus (`realtime.namespace`, else the app name; `REALTIME_NAMESPACE` replaces it at runtime), so two apps on one Redis or Postgres never share a room. Presence of a stopped instance leaves at once, and that of a crashed instance after the 30 second Yjs awareness timeout. On Vercel, Functions serve the WebSockets through Nitro's `vercel` preset, and each connection stays on one instance. A Vercel instance has no `memory` fallback: without Redis or Postgres the first connection fails with `REALTIME_MISSING_SHARED_BUS`, and `driver: "memory"` fails the build. A connection closes at the maximum duration of the function, and the client reconnects. Netlify and Deno builds fail with `REALTIME_MISSING_DRIVER`.
-- Durable rooms do not make Workspace files durable. Production checkpoints need a durable Workspace Store with conditional writes; memory Workspace Stores are rejected for durable checkpoints.
-- Each Realtime Definition must set `authorize: true`, `authorize()`, or `access: "public"`. Otherwise the server rejects it with `REALTIME_MISSING_ACCESS`. `authorize()` allows only when it returns `true`; `undefined` and `false` deny. It also runs for signed-out callers, with `user: null`. Without `identify()`, its `user` has the same fields and values as the `user` of `requireAuth(event)`, such as `role` and `image: null`. With `identify()`, the callback gets its result unchanged and types it as `RealtimeUser`. Narrow extra fields before you use them. Presence, room holds, and checkpoints get only `id`, `name`, `email`, and `image`. `authorize: true` needs ViteHub Auth or `identify()`; it verifies the user and replaces client-supplied presence identity. `access: "public"` lets each person read and write each Realtime. Presence in a public definition is untrusted and must not authorize application actions.
-- Requests with an `Origin` other than the app's get 403 on each definition, unless `origins()` accepts the origin.
-- Other packages, such as Content live editing, can contribute definitions. Realtime adds them only when the build has a Realtime driver and leaves them out without an error otherwise. A file in `server/realtime` with the same name wins.
-- Realtime routes follow the app base, including a Nuxt `app.baseURL`. With Vite `base: "/portal/"`, connections use `/portal/_vitehub/realtime/**`; Nitro's own `baseURL` is counted once.
-- `useRealtime(definition).room(id).refresh()` tells an open room that its stored copy changed outside it. Document adapters may implement `hold()` and `release()` to keep a lease while writers are in a room.
-- One WebSocket message is limited to 1 MiB. Document state and awareness state are each limited to 8 MiB per room, and one peer can own at most 1,024 awareness clients.
-- Changing or disabling the document, or disposing its Vue scope, destroys the document provider. `save()`, `history.checkpoint()`, and `refresh()` return `[error, data]` with a `RealtimeRequestErrorCode`. A `REALTIME_REQUEST_FAILED` error has the HTTP status in `error.data.status`. A refused request returns the code that the server names, such as `REALTIME_SOURCE_CHANGED` when the stored document changed, or `REALTIME_SYNC_PENDING` after 20 retries. A checkpoint returns `REALTIME_DISCONNECTED` during a document switch until the Vue watcher creates the new document, and when its original document is disconnected or replaced during a retry. The application still owns editor disposal, checkpoint error handling, and reconnect UX.
-
-## Refusals and failures in logs
-
-With the evlog Nitro module registered, a refused connection, save, checkpoint, or refresh gets a `realtime` field on its request's wide event: `{ definition, room, refused, status, code? }`. A room id of a `document: false` Definition is a short hash, because it can be a token. After the WebSocket opens, close codes, connection errors, failed sync between Node instances, and failed background saves are their own evlog events, `{ action: "realtime", message, realtime: { definition, room, closed | failed } }`. Without evlog, Realtime prints the sync and save failures to the console. See [Limits and errors](https://vitehub.dev/docs/realtime/limits-and-errors#see-refusals-and-failures-in-logs).
-
-## Public imports
-
-| Import | Purpose |
-| --- | --- |
-| `@vite-hub/realtime` | `defineRealtime()`, `useRealtime()`, and portable Realtime types. |
-| `@vite-hub/realtime/vite` | `hubRealtime()`, the plugin that `vitehub({ realtime })` adds. It discovers definitions and generates the server wiring. It is for `vitehub()` and library authors. An app that adds it to `plugins` gets Doctor rule [VHUB0040](https://vitehub.dev/docs/reference/doctor-rules#vhub0040). |
-| `@vite-hub/realtime/editor` | `defineRealtimeEditor()`, `realtimeMarkdownEditor`, `createRealtimeEditorExtensions()`, `readRealtimeStatus()`, and `realtimeDocumentLayout`, for a custom editor codec or a server that reads a room document. |
-| `@vite-hub/realtime/vue` | `useRealtimeTiptap()` for Vue, TipTap, presence, status, and checkpoints. |
-| `@vite-hub/realtime/agent` | `agentRealtime`, the handle that ViteHub passes to the Agent `page()` Capability. Apps do not import it. |
-| `@vite-hub/realtime/client` | `connectRealtimeRoom()` to share presence without an editor, in any framework. |
-| `@vite-hub/realtime/client/notices` | `connectRealtimeNotices()` to receive server `notify()` notices over a plain WebSocket without Yjs. The server accepts these subscriptions only for presence rooms with `document: false` and without `requests: true`. |
-| `@vite-hub/realtime/client/browser.js` | The same client as one prebuilt ES module with no imports, for a script that another site loads from your app without a bundler. |
-| `@vite-hub/realtime/server` | `isRealtimeAvailable()`, `inspectRealtimeBus()`, `workspaceDocument()`, and `blobDocument()`. ViteHub generates the Realtime route. |
-| `@vite-hub/realtime/bus` | `useRealtimeBus()` and `closeRealtimeBuses()`, the Postgres and Redis buses that the generated Node handler uses, and the `RealtimeBus` types. |
-
-Generated files under `.vitehub/nitro/realtime` are inspectable build output, not application imports.
-
-`inspectRealtimeBus()` reports the recorded Node bus status without connection URLs or raw driver errors. When no Node bus is registered, such as in Vite dev or an explicit memory build, `driver` is `null`. A shared bus reports `connected` only after its first room subscription succeeds. Pass a driver or options to preview configuration instead of reading live state.
+- **Vue SSR and client options**: `useRealtimeTiptap()` prepares editor extensions during setup and connects when the component mounts, so the server render and the first browser render both have `status` `disconnected`. Pass `{ local: true }` for two editors on one page to share content and presence without a server, Auth session, or Workspace save (reloading clears the document). Pass `{ baseURL, workspaceEvents: false }` when serving several apps on one origin or skipping the Workspace event socket: the room reconnects, saves, refreshes, and creates checkpoints under `<baseURL>/_vitehub/realtime/<definition>/`, while `workspace.notify()` sends nothing and `workspace.change.value` stays `undefined`.
+- **Checkpoints and retries**: `history.checkpoint()` returns `REALTIME_DISCONNECTED` during a document switch until the Vue watcher creates the new document, and when its original document is disconnected or replaced during a retry. The application owns editor disposal, checkpoint error handling, and reconnect UX.
+- **User-scoped notices**: `notify(body, { users })` uses one call to the Durable Object on Cloudflare and does not send to a shared room.
+- **Contributed definitions and base paths**: Other packages, such as Content live editing, can contribute definitions. Realtime adds them only when the build has a Realtime driver and leaves them out without an error otherwise. A file in `server/realtime` with the same name wins. Realtime routes follow the app base, including Nuxt `app.baseURL` (with Vite `base: "/portal/"`, `/portal/_vitehub/realtime/**`); Nitro's own `baseURL` is counted once. Generated files under `.vitehub/nitro/realtime` are inspectable build output, not application imports.
+- **Notices client and Vite/bus subpaths**: `@vite-hub/realtime/client/notices` (`connectRealtimeNotices()`) receives server `notify()` notices over a plain WebSocket without Yjs; the server accepts these subscriptions only for presence rooms with `document: false` and without `requests: true`. `@vite-hub/realtime/agent` exports `agentRealtime` for the Agent `page()` Capability (apps do not import it). `@vite-hub/realtime/bus` exports `useRealtimeBus()`, `closeRealtimeBuses()`, and `RealtimeBus` types. `@vite-hub/realtime/vite` exports `hubRealtime()`, the plugin that `vitehub({ realtime })` adds; it is for `vitehub()` and library authors, and an app that adds it to `plugins` gets Doctor rule [VHUB0040](https://vitehub.dev/docs/reference/doctor-rules#vhub0040).
+- **Authorization, durability, and borrowed clients**: `authorize()` allows only when it returns `true`; `undefined` and `false` deny. Presence in a public definition is untrusted and must not authorize application actions. Durable rooms do not make Workspace files durable, and a borrowed Database client is never closed.
+- **Inspecting the Node bus**: `inspectRealtimeBus()` from `@vite-hub/realtime/server` reports the recorded Node bus status without connection URLs or raw driver errors. When no Node bus is registered, such as in Vite dev or an explicit memory build, `driver` is `null`. A shared bus reports `connected` only after its first room subscription succeeds. Pass a driver or options to preview configuration instead of reading live state.
 
 ## Learn more
 
-- [Realtime collaboration](https://vitehub.dev/docs/realtime) covers drivers, checkpoints, workspace events, quotas, and generated output.
-- [Workspace](https://vitehub.dev/docs/workspace) covers stores, write rules, snapshots, and persistence.
-- [Auth](https://vitehub.dev/docs/auth) covers session setup and trusted origins.
-- [Configuration options](https://vitehub.dev/docs/reference/config-options) lists every Realtime module option.
+- [Realtime collaboration](https://vitehub.dev/docs/realtime)
+- [Workspace](https://vitehub.dev/docs/workspace)
+- [Auth](https://vitehub.dev/docs/auth)
+- [Configuration options](https://vitehub.dev/docs/reference/config-options)

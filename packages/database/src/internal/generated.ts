@@ -361,7 +361,7 @@ async function finishArtifactWrites<T>(writes: Promise<T>[]): Promise<T[]> {
  * Writes generated schemas, Drizzle configs, and types. Each Database Definition and each contribution is loaded to
  * list its tables. Contributed tables join the schema of their target Database.
  */
-export async function writeGeneratedDatabaseArtifacts(config: ResolvedDBViteConfig, options: DatabaseTableNameOptions & { dev?: boolean } = {}) {
+export async function writeGeneratedDatabaseArtifacts(config: ResolvedDBViteConfig, options: DatabaseTableNameOptions & { dev?: boolean, skipTypes?: boolean } = {}) {
   const generatedTypesFile = join(config.rootDir, generatedDatabaseTypesFile)
   const activeByDefinition = await finishArtifactWrites(config.definitions.map(definition => writeGeneratedDrizzleSchema(config, definition, options)))
   const loadedContributions = new Map<string, readonly ResolvedDatabaseContribution[]>(
@@ -371,8 +371,10 @@ export async function writeGeneratedDatabaseArtifacts(config: ResolvedDBViteConf
   await mkdir(dirname(config.generatedDrizzleConfigFile), { recursive: true })
   await writeFileIfChanged(config.generatedDrizzleConfigFile, renderGeneratedDrizzleConfig(config.generatedDrizzleConfigFile, config, options.alias))
   await writeGeneratedAliasTsconfig(dirname(config.generatedDrizzleConfigFile), options.alias)
-  await mkdir(dirname(generatedTypesFile), { recursive: true })
-  await writeFileIfChanged(generatedTypesFile, renderGeneratedDatabaseTypes(generatedTypesFile, config, loadedContributions, options.dev === true))
+  if (!options.skipTypes) {
+    await mkdir(dirname(generatedTypesFile), { recursive: true })
+    await writeFileIfChanged(generatedTypesFile, renderGeneratedDatabaseTypes(generatedTypesFile, config, loadedContributions, options.dev === true))
+  }
   await finishArtifactWrites(config.databaseNames.map(async (name) => {
     const file = config.generatedDrizzleConfigFilesByDatabase[name]!
     await mkdir(dirname(file), { recursive: true })

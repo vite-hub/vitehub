@@ -1,7 +1,7 @@
 import { rm, stat } from "node:fs/promises"
 import { dirname, resolve } from "node:path"
 
-import { resolveViteHubProjectRoot, VITEHUB_NITRO_CONFIG_CONTEXT, VITEHUB_PROJECT_ROOT, VITEHUB_SERVER_DIRS } from "@vite-hub/internal/build/vite"
+import { resolveViteHubProjectRoot, viteHubGeneratedCodeRoot, viteHubGeneratedOwner, VITEHUB_NITRO_CONFIG_CONTEXT, VITEHUB_PROJECT_ROOT, VITEHUB_SERVER_DIRS } from "@vite-hub/internal/build/vite"
 import { flattenPluginOptions } from "@vite-hub/internal/contributions"
 import { writeFileIfChanged } from "@vite-hub/internal/definition-catalog"
 import { relativeDefinitionFile } from "@vite-hub/internal/inspect"
@@ -193,6 +193,7 @@ function blobStoreNames(plugin: Plugin | undefined): string[] | false {
  */
 export function hubCms(options: CmsVitePluginOptions = {}): CmsVitePlugin {
   const imports: CmsWorkspaceImports = { ...defaultImports, ...options.imports }
+  let vitest = false
   let projectRoot: string | undefined
   let serverDirs: string[] | undefined
   let resolvedPlugins: readonly unknown[] | undefined
@@ -216,8 +217,8 @@ export function hubCms(options: CmsVitePluginOptions = {}): CmsVitePlugin {
       if (stamps.every((stamp, index) => stamp === cached.stamps[index])) {
         const handlers = cached.handlers
         if (!handlers) return cached.result
-        const { discoverDatabaseDefinitions } = await import("@vite-hub/database/config")
-        const definitions = discoverDatabaseDefinitions(databaseRoot, { contributions: input.contributions, options: input.database, serverDirs: databaseServerDirs })
+        const { discoverAppDatabases } = await import("@vite-hub/database/config")
+        const definitions = [...discoverAppDatabases(databaseRoot, { contributions: input.contributions, database: input.database, serverDirs: databaseServerDirs }).values()]
         if (definitions.length === handlers.length && definitions.every(({ handler }, index) => handler === handlers[index])) return cached.result
       }
     }
@@ -312,7 +313,7 @@ export function hubCms(options: CmsVitePluginOptions = {}): CmsVitePlugin {
         const { collectDatabaseContributions } = await import("@vite-hub/database/vite")
         const contributed = await collectDatabaseContributions(otherPlugins, { ...scope, root: context.root, projectRoot }, { skipTableFactories: true })
         const plan = await resolvePlan({ contributions: contributed, database: scope.database, databaseRoot: scope.rootDir, databaseServerDirs: scope.serverDirs, projectRoot, serverDirs: contentServerDirs })
-        const module = resolve(projectRoot, cmsWorkspaceModulePath)
+        const module = vitest ? resolve(viteHubGeneratedCodeRoot(projectRoot, "vitest"), "content/workspace.mjs") : resolve(projectRoot, cmsWorkspaceModulePath)
         if (!plan) {
           await rm(module, { force: true })
           return []
@@ -345,6 +346,7 @@ export function hubCms(options: CmsVitePluginOptions = {}): CmsVitePlugin {
     config: {
       order: "pre",
       handler(config) {
+        vitest = viteHubGeneratedOwner(config) === "vitest"
         // SAFETY: Vite passes its user config with ViteHub's shared keys attached.
         const viteConfig = config as CmsPluginConfig
         projectRoot = viteConfig[VITEHUB_PROJECT_ROOT]
@@ -354,6 +356,7 @@ export function hubCms(options: CmsVitePluginOptions = {}): CmsVitePlugin {
       },
     },
     async configResolved(config) {
+      vitest = viteHubGeneratedOwner(config) === "vitest"
       // SAFETY: The resolved config keeps ViteHub's shared keys from the config hook.
       const viteConfig = config as ResolvedConfig & CmsPluginConfig
       resolvedPlugins = config.plugins

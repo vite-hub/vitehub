@@ -15,6 +15,8 @@ import {
   renderNativePackageInstallPlugin,
   publishViteHubDevServer,
   resolveViteHubProjectRoot,
+  viteHubGeneratedOwner,
+  viteHubNitroCodeDir,
   VITEHUB_APP_BASE_URL,
   VITEHUB_ENV_SERVER,
   VITEHUB_SERVER_DIRS,
@@ -290,6 +292,7 @@ export function hubConnections(options: ConnectionsVitePluginOptions = {}): Conn
   let serverDirs: string[] | undefined;
   let defaultProjectRoot = resolveViteHubProjectRoot(process.cwd())
   let projectRoot = process.cwd();
+  let vitest = false;
   let nitroRegistryFile: string | undefined;
   let nitroInstance: Parameters<ConnectionsVitePlugin["nitro"]["setup"]>[0] | undefined;
   let refreshManagement: ((config: ResolvedConfig) => Promise<void>) | undefined;
@@ -305,8 +308,8 @@ export function hubConnections(options: ConnectionsVitePluginOptions = {}): Conn
     const typesFile = resolve(projectRoot, generatedTypesPath);
     const [registryChanged] = await Promise.all([
       nitroRegistryFile ? writeFileIfChanged(nitroRegistryFile, renderRegistry(definitions, database, activityRetention, databaseName)) : false,
-      writeFileIfChanged(typesFile, renderRegistryTypes(typesFile, definitions)),
-      ...(projectRoot === defaultProjectRoot ? [] : [removeGeneratedTypes(defaultProjectRoot)]),
+      !vitest && writeFileIfChanged(typesFile, renderRegistryTypes(typesFile, definitions)),
+      ...(vitest || projectRoot === defaultProjectRoot ? [] : [removeGeneratedTypes(defaultProjectRoot)]),
     ]);
     return registryChanged;
   }
@@ -366,6 +369,7 @@ export function hubConnections(options: ConnectionsVitePluginOptions = {}): Conn
         : [],
     },
     async config(config, environment) {
+      vitest = viteHubGeneratedOwner(config) === "vitest";
       serverDirs =
         v.parse(v.optional(v.array(v.string())), Reflect.get(config, VITEHUB_SERVER_DIRS)) ??
         serverDirs;
@@ -377,7 +381,7 @@ export function hubConnections(options: ConnectionsVitePluginOptions = {}): Conn
       const root = resolveViteHubProjectRoot(resolve(config.root || process.cwd()), {
         projectRoot: options.projectRoot,
       });
-      const generatedDir = resolve(root, ".vitehub", "nitro", "connections");
+      const generatedDir = resolve(root, viteHubNitroCodeDir(config), "nitro", "connections");
       nitroRegistryFile = resolve(generatedDir, "registry.ts");
       const handlerFile = resolve(generatedDir, "handler.ts");
       const discovered = discoverConnectionDefinitions({ rootDir: root, serverDirs });
@@ -457,6 +461,7 @@ export function hubConnections(options: ConnectionsVitePluginOptions = {}): Conn
       return nextConfig;
     },
     async configResolved(config) {
+      vitest = viteHubGeneratedOwner(config) === "vitest";
       resolved = config;
       await refreshManagement?.(config);
       refresh();
@@ -503,7 +508,9 @@ export function hubConnections(options: ConnectionsVitePluginOptions = {}): Conn
 
 /** Remove declarations when a host disables Connections. */
 export function hubConnectionsTypesCleanup(): Plugin<{ prepareTypes: (options: { projectRoot: string }) => Promise<void> }> {
+  let vitest = false
   const prepareTypes = async (options: { projectRoot: string }): Promise<void> => {
+    if (vitest) return
     const root = resolveViteHubProjectRoot(options.projectRoot)
     await removeGeneratedTypes(root)
   }
@@ -511,8 +518,14 @@ export function hubConnectionsTypesCleanup(): Plugin<{ prepareTypes: (options: {
     name: "@vite-hub/connections/types-cleanup",
     enforce: "pre",
     api: { prepareTypes },
-    config: config => prepareTypes({ projectRoot: resolveViteHubProjectRoot(resolve(config.root || process.cwd())) }),
-    configResolved: config => prepareTypes({ projectRoot: resolveViteHubProjectRoot(config.root) }),
+    config(config) {
+      vitest = viteHubGeneratedOwner(config) === "vitest"
+      return prepareTypes({ projectRoot: resolveViteHubProjectRoot(resolve(config.root || process.cwd())) })
+    },
+    configResolved(config) {
+      vitest = viteHubGeneratedOwner(config) === "vitest"
+      return prepareTypes({ projectRoot: resolveViteHubProjectRoot(config.root) })
+    },
   }
 }
 

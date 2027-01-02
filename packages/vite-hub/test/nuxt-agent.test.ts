@@ -176,7 +176,7 @@ it.each([
   }
 
   await viteHubNuxtModule(undefined, nuxt)
-  const generated = join(rootDir, ".vitehub/nitro/agent/invocations.mjs")
+  const generated = join(rootDir, ".vitehub/nuxt-build/nitro/agent/invocations.mjs")
   if (!("invocations" in agent)) await expect(readFile(generated, "utf8")).resolves.toContain(installation)
   if (!nitroConfigHook) throw new TypeError("Expected a Nitro config hook.")
   const nitroConfig: Record<string, unknown> = { plugins: ["/app/existing-plugin.mjs"] }

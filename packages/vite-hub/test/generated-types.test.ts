@@ -396,6 +396,17 @@ describe("framework generated types", () => {
     await expect(readGenerated(viteRoot, "types.d.ts")).rejects.toThrow()
   })
 
+  it("keeps the app's Blob declarations when Vitest disables Blob", async () => {
+    const { root, viteRoot } = await createNestedProject()
+    const file = join(root, ".vitehub/types/blob.d.ts")
+    await mkdir(dirname(file), { recursive: true })
+    await writeFile(file, "export interface Stores {}")
+    const plugin = viteHubTypesPlugin({ disabledTypeFiles: ["types/blob.d.ts"] })
+    await configResolved(plugin)({ plugins: [{ name: "vitest:config" }], root: viteRoot })
+    await plugin.api.prepareTypes({ projectRoot: root })
+    await expect(readFile(file, "utf8")).resolves.toBe("export interface Stores {}")
+  })
+
   it("clears declarations from disabled plugins before collecting generated types", async () => {
     const { root, viteRoot } = await createNestedProject()
     const workflowTypes = join(root, ".vitehub/workflow.d.ts")
