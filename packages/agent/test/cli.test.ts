@@ -2001,7 +2001,7 @@ describe("agent CLI", () => {
       root: "/repo",
     })
 
-    const exitCode = await runAgentDevCli(["hello"], cliContext("/repo", { stderr }, { env: { ...devServerEnv, ...env }, spawn: vi.fn() }), { fetch: fetchAgentStream as never })
+    const exitCode = await runAgentDevCli(["hello"], cliContext("/repo", { stderr }, { env: { ...devServerEnv, ...env }, spawn: vi.fn() }), { fetch: fetchAgentStream })
 
     expect(exitCode).toBe(0)
     expect(stderr.output()).toBe("")
