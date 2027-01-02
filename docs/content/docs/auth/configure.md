@@ -390,6 +390,22 @@ pnpm vitehub database migrate
 
 If you defined `organizationRole` in your Database Definition before Auth generated it, remove that schema entry to avoid `DATABASE_DUPLICATE_TABLE`. Keep the existing table and migration history. Run `pnpm vitehub database generate` and review the migration diff before you apply it. If the generated schema differs, prepare a migration that keeps the existing role data. Do not apply a migration that drops the table or recreates it without its data.
 
+### Check for duplicates before you upgrade
+
+The database rejects a second `account` row with the same provider and account ID, a second `passkey` row with the same credential ID, and a second `member` row for the same user and organization. If your app has Auth tables from an earlier version, run this query on its database before you apply the migration:
+
+```sql
+SELECT 'account' AS duplicate, provider_id AS first_value, account_id AS second_value, count(*) AS row_count FROM account GROUP BY provider_id, account_id HAVING count(*) > 1
+UNION ALL
+SELECT 'passkey', credential_id, '', count(*) FROM passkey GROUP BY credential_id HAVING count(*) > 1
+UNION ALL
+SELECT 'member', CAST(organization_id AS text), CAST(user_id AS text), count(*) FROM member GROUP BY organization_id, user_id HAVING count(*) > 1;
+```
+
+Leave out the tables that your app does not have. If the query returns no rows, run `pnpm vitehub database generate` and review the migration. It changes these tables with `CREATE UNIQUE INDEX` and `DROP INDEX` only. If the query returns rows, keep one row of each group first, because the migration fails while duplicates exist.
+
+On Postgres, `generate` asks if each of the three new indexes is new or renamed. Answer that it is new. Without a terminal, pass the `create` hints that the command prints. See [Rename a column or table](/docs/database/migrations#rename-a-column-or-table).
+
 ### Use uuid IDs
 
 Set Better Auth's `advanced.database.generateId` to `'uuid'`. Write it inline in the Auth Definition, so that the Auth Vite plugin can read it:

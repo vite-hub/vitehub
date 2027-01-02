@@ -19,6 +19,8 @@ export interface Dialect<TColumn, TTable, TExtra = unknown> {
   column(name: string, field: AuthTableField): ColumnChain<TColumn>
   now: unknown
   nowMs: unknown
+  /** Makes an indexed unique field of a new table unique with its index alone, because this dialect rebuilds a table to add or drop a constraint. */
+  rebuildsConstraints?: boolean
   raw(sqlText: string): unknown
   literalDefault?(value: NonNullable<AuthTableField["defaultValue"]>, field: AuthTableField): unknown
   table(name: string, columns: Record<string, ColumnChain<TColumn>>, extras: (table: Record<string, TColumn>) => TExtra[]): TTable
@@ -28,6 +30,8 @@ export interface Dialect<TColumn, TTable, TExtra = unknown> {
 }
 
 const sameColumns = (left: readonly string[], right: readonly string[]) => left.length === right.length && left.every((column, index) => column === right[index])
+
+const sameColumnSet = (left: readonly AuthExistingIndexColumn[], right: readonly string[]) => left.length === right.length && right.every(column => left.includes(column))
 
 const normalizeSql = (value: string) => value.trim().replace(/\s+/g, " ").toLowerCase()
 
@@ -85,6 +89,8 @@ export function buildTables<TColumn, TTable, TExtra>(dialect: Dialect<TColumn, T
       usedNames.add(sqliteNameKey(name))
       return name
     }
+    const hasUnique = (sqlColumns: readonly string[]) =>
+      [...(current?.uniques ?? []), ...(current?.indexes ?? []).filter(entry => entry.unique && entry.where === undefined)].some(entry => sameColumnSet(entry.columns, sqlColumns))
     for (const [key, field] of Object.entries(spec.fields)) {
       const name = authSqlName(key)
       const column = current && Object.hasOwn(current.columns, name) ? current.columns[name] : undefined
@@ -101,8 +107,8 @@ export function buildTables<TColumn, TTable, TExtra>(dialect: Dialect<TColumn, T
       if (field.onUpdate) builder = builder.$onUpdate(() => new Date())
       if (column ? column.notNull : field.required && (!current || field.defaultValue !== undefined)) builder = builder.notNull()
       if (field.unique) {
-        if (!current) builder = builder.unique()
-        else if (!field.index && !current.uniques.some(entry => sameColumns(entry.columns, [name]))) indexed.push({ name: indexName([key], true, `${model}_${key}_uidx`), unique: true, columns: [key] })
+        if (!current && !(field.index && dialect.rebuildsConstraints)) builder = builder.unique()
+        else if (!hasUnique([name])) indexed.push({ name: indexName([key], true, `${model}_${key}_uidx`), unique: true, columns: [key] })
       }
       const reference = field.references
       if (reference) {
@@ -118,10 +124,12 @@ export function buildTables<TColumn, TTable, TExtra>(dialect: Dialect<TColumn, T
           builder = builder.references(() => tableColumns(reference.model)[reference.field]!, { onDelete: foreignKeyAction(foreignKey.onDelete), onUpdate: foreignKeyAction(foreignKey.onUpdate) })
         }
       }
-      if (field.index) indexed.push({ name: indexName([key], Boolean(field.unique), `${model}_${key}_${field.unique ? "uidx" : "idx"}`), unique: Boolean(field.unique), columns: [key] })
+      if (field.index && !field.unique) indexed.push({ name: indexName([key], false, `${model}_${key}_idx`), unique: false, columns: [key] })
       columns[key] = builder
     }
-    for (const fields of spec.unique ?? []) indexed.unshift({ name: indexName(fields, true, `${model}_${fields.join("_")}_uidx`), unique: true, columns: fields })
+    for (const fields of spec.unique ?? []) {
+      if (!hasUnique(fields.map(authSqlName))) indexed.unshift({ name: indexName(fields, true, `${model}_${fields.join("_")}_uidx`), unique: true, columns: fields })
+    }
     for (const extra of spec.indexes ?? []) indexed.push({ name: indexName(extra.columns, false, extra.name, extra.where), unique: false, columns: extra.columns, where: extra.where })
     const fieldOf = (column: string) => column === "id" ? "id" : Object.keys(spec.fields).find(key => authSqlName(key) === column)
     for (const index of current?.indexes ?? []) {
@@ -129,6 +137,14 @@ export function buildTables<TColumn, TTable, TExtra>(dialect: Dialect<TColumn, T
       if (indexed.some(entry => entry.name === index.name) || !indexColumns.every(column => column !== undefined)) continue
       indexed.push({ name: index.name, unique: index.unique, columns: indexColumns, where: index.where })
     }
+    const indexSqlColumns = (entry: { columns: readonly AuthTableIndexColumn[] }) => entry.columns.map(column => typeof column === "string" ? authSqlName(column) : column)
+    const constraints = (current?.uniques ?? []).map(entry => entry.columns)
+    const neededIndexes = indexed.filter((entry, position) => {
+      if (entry.where !== undefined || entry.columns.some(column => typeof column !== "string")) return true
+      const columns = indexSqlColumns(entry)
+      const uniques = indexed.slice(0, entry.unique ? position : undefined).filter(other => other.unique && other.where === undefined).map(indexSqlColumns)
+      return ![...constraints, ...uniques].some(unique => sameIndexColumns(entry.unique ? unique : unique.slice(0, columns.length), columns))
+    })
     for (const foreignKey of current?.foreignKeys ?? []) {
       const fields = foreignKey.columns.map(fieldOf)
       const target = modelBySqlName.get(foreignKey.tableTo)
@@ -139,7 +155,7 @@ export function buildTables<TColumn, TTable, TExtra>(dialect: Dialect<TColumn, T
       foreignKeys.push({ name: foreignKey.name ?? `${authSqlName(model)}_${foreignKey.columns.join("_")}_${foreignKey.tableTo}_${foreignKey.columnsTo.join("_")}_fk`, fields, model: target, foreignFields, onDelete: foreignKeyAction(foreignKey.onDelete), onUpdate: foreignKeyAction(foreignKey.onUpdate) })
     }
     tables[model] = dialect.table(authSqlName(model), columns, table => [
-      ...indexed.flatMap((entry) => {
+      ...neededIndexes.flatMap((entry) => {
         const cols = nonEmptyTuple(entry.columns.map(column => typeof column === "string" ? table[column]! : sql.raw(column.expression)))
         return cols ? [dialect.index(entry.name, entry.unique, cols, entry.where)] : []
       }),
