@@ -216,6 +216,17 @@ describe.skipIf(process.platform === "win32")("host credentials", () => {
     })
   })
 
+  it("says that wrangler did not answer when it is stopped at the time limit", async () => {
+    const result = await resolveHostCredentials("cloudflare", { env: env(), run: async () => ({ exitCode: null, stdout: "" }) })
+
+    expect(result).toEqual({
+      ok: false,
+      host: "cloudflare",
+      missing: ["CLOUDFLARE_API_TOKEN"],
+      fix: "Wrangler did not answer in 30 seconds, so its login was not read. Run the command again, or set CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID.",
+    })
+  })
+
   it("returns the login fix when wrangler is not installed", async () => {
     const result = await resolveHostCredentials("cloudflare", { env: env() })
 

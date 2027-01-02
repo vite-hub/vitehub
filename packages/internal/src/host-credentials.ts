@@ -45,6 +45,8 @@ const missingFixes: Record<CredentialHost, { missing: readonly string[], fix: st
 }
 
 const HOST_CLI_TIMEOUT_MS = 30_000
+const hostCliTimedOut = Symbol("host-cli-timed-out")
+const wranglerTimedOutFix = `Wrangler did not answer in ${HOST_CLI_TIMEOUT_MS / 1000} seconds, so its login was not read. Run the command again, or set CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID.`
 
 /** Reads host credentials from environment variables only. Returns undefined when the token is not set. */
 export function readHostCredentialsFromEnv(host: CredentialHost, env: Record<string, string | undefined>): EnvCredentials | undefined {
@@ -79,6 +81,7 @@ export async function resolveHostCredentials(host: CredentialHost, context: Host
   if (fromEnv) return { ok: true, host, source: "env", ...fromEnv }
   if (host === "cloudflare") {
     const token = await readWranglerToken(context)
+    if (token === hostCliTimedOut) return { ok: false, host, missing: missingFixes[host].missing, fix: wranglerTimedOutFix }
     if (token) {
       const accountId = trimmed(context.env.CLOUDFLARE_ACCOUNT_ID) ?? await readWranglerAccountId(context)
       return { ok: true, host, source: "host-cli", token, ...(accountId && { accountId }) }
@@ -95,8 +98,9 @@ export async function describeHostCredentials(host: CredentialHost, context: Hos
   return description
 }
 
-async function readWranglerToken(context: HostCredentialsContext): Promise<string | undefined> {
+async function readWranglerToken(context: HostCredentialsContext): Promise<string | typeof hostCliTimedOut | undefined> {
   const value = await runJson(context, "wrangler", ["auth", "token", "--json"])
+  if (value === hostCliTimedOut) return value
   if (!isRecord(value) || (value.type !== "oauth" && value.type !== "api_token")) return
   return typeof value.token === "string" ? trimmed(value.token) : undefined
 }
@@ -126,6 +130,7 @@ async function runJson(context: HostCredentialsContext, command: string, args: r
   finally {
     if (cwd) await rm(cwd, { force: true, recursive: true })
   }
+  if (result.exitCode === null) return hostCliTimedOut
   if (result.exitCode !== 0) return
   try {
     return JSON.parse(result.stdout)
