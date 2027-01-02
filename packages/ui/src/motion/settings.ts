@@ -1,4 +1,5 @@
 interface MotionSettings {
+  query?: MediaQueryList;
   reduced?: boolean;
   slowFactor?: number;
   listeners: Set<() => void>;

@@ -3,12 +3,11 @@ import { motionSettings } from "./settings.ts";
 type ReducedMotionListener = (reduced: boolean) => void;
 
 const listeners = new Set<ReducedMotionListener>();
-let query: MediaQueryList | undefined;
 let forced: boolean | undefined;
 let current = false;
 
 function read(): boolean {
-  return forced ?? motionSettings.reduced ?? query?.matches ?? false;
+  return forced ?? motionSettings.reduced ?? motionSettings.query?.matches ?? false;
 }
 
 function update(): void {
@@ -18,10 +17,16 @@ function update(): void {
   for (const listener of listeners) listener(next);
 }
 
+function notify(): void {
+  for (const listener of motionSettings.listeners) listener();
+}
+
 function watch(): void {
-  if (query || typeof matchMedia !== "function") return;
-  query = matchMedia("(prefers-reduced-motion: reduce)");
-  query.addEventListener?.("change", update);
+  if (motionSettings.listeners.has(update) || typeof matchMedia !== "function") return;
+  if (!motionSettings.query) {
+    motionSettings.query = matchMedia("(prefers-reduced-motion: reduce)");
+    motionSettings.query.addEventListener?.("change", notify);
+  }
   motionSettings.listeners.add(update);
   current = read();
 }
@@ -51,6 +56,6 @@ export function forceReducedMotion(reduced: boolean | undefined): void {
   watch();
   forced = reduced;
   motionSettings.reduced = reduced;
-  for (const listener of motionSettings.listeners) listener();
+  notify();
   update();
 }

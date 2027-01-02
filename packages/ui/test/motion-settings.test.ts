@@ -15,7 +15,9 @@ afterEach(async () => {
 });
 
 it("shares the motion settings of the page between copies, and a copy's own setting wins", async () => {
-  vi.stubGlobal("matchMedia", () => ({ addEventListener: () => {}, matches: false }));
+  const query = Object.assign(new EventTarget(), { matches: false });
+  const subscribe = vi.spyOn(query, "addEventListener");
+  vi.stubGlobal("matchMedia", () => query);
   const app = await copyOfMotion();
   const installed = await copyOfMotion();
   expect(app.prefersReducedMotion).not.toBe(installed.prefersReducedMotion);
@@ -33,6 +35,12 @@ it("shares the motion settings of the page between copies, and a copy's own sett
   app.forceReducedMotion(undefined);
   expect(installed.prefersReducedMotion()).toBe(false);
   expect(changes).toEqual([true, false]);
+
+  expect(subscribe).toHaveBeenCalledTimes(1);
+  query.matches = true;
+  query.dispatchEvent(new Event("change"));
+  expect(changes).toEqual([true, false, true]);
+  expect(app.prefersReducedMotion()).toBe(true);
 
   installed.forceReducedMotion(false);
   installed.setMotionSlowFactor(2);
