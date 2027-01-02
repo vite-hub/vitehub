@@ -384,7 +384,7 @@ function renderNitroSchedulePlugin(options: RenderNitroSchedulePluginOptions): s
         ...(options.processTimings && Object.keys(options.processTimings).length ? { timings: options.processTimings } : {}),
       }
     : undefined
-  const leaseDatabaseImport = processRuntime ? options.leaseDatabaseImport : undefined
+  const leaseDatabaseImport = processRuntime || (providerWake && options.recordHostRuns) ? options.leaseDatabaseImport : undefined
   const scheduleStoreOptions = processRuntime?.prefix !== undefined ? { prefix: processRuntime.prefix } : {}
   const memoryStores = processRuntime && options.memoryProcessStores
   const runDatabase = options.runDatabase
@@ -404,13 +404,13 @@ function renderNitroSchedulePlugin(options: RenderNitroSchedulePluginOptions): s
     ...(runDatabase && !processRuntime
       ? [`import { createKVScheduleRunStore, setScheduleRunStore } from ${JSON.stringify(scheduleRuntimeModule)}`]
       : []),
+    ...(leaseDatabaseImport ? [`import { useLeases } from ${JSON.stringify(leaseDatabaseImport)}`] : []),
     ...(runDatabase ? [`import { useScheduleStorage } from ${JSON.stringify(runDatabase.from)}`] : []),
     ...(processRuntime
       ? [
           `import { logScheduleRuntimeError, normalizeScheduleRuntimeError } from ${JSON.stringify(options.runtimeImport ?? scheduleStaticRuntimeModule)}`,
           `import { ${runStoreFactory} } from ${JSON.stringify(scheduleRuntimeModule)}`,
           `import { installProcessScheduleRuntime, onShutdown } from ${JSON.stringify(scheduleProcessRuntimeModule)}`,
-          ...(leaseDatabaseImport ? [`import { useLeases } from ${JSON.stringify(leaseDatabaseImport)}`] : []),
           `import staticScheduleRegistry from ${JSON.stringify(moduleImportSpecifier(options.pluginFile, options.staticRegistryFile))}`,
         ]
       : []),
@@ -447,9 +447,9 @@ function renderNitroSchedulePlugin(options: RenderNitroSchedulePluginOptions): s
       ? [
           "  nitroApp.hooks.hook('cloudflare:scheduled', async (event) => {",
           `    const { executeCloudflareStaticSchedules } = await import(${JSON.stringify(options.runtimeImport ?? scheduleStaticRuntimeModule)})`,
-          ...(options.recordHostRuns ? [`    const { executeStaticSchedule: executeRecordedSchedule } = await import(${JSON.stringify(scheduleRuntimeModule)})`] : []),
+          ...(options.recordHostRuns ? [`    const { createHostScheduleRunner } = await import(${JSON.stringify(scheduleRuntimeModule)})`] : []),
           `    await executeCloudflareStaticSchedules(event, { ${[
-            options.recordHostRuns ? "run: executeRecordedSchedule, " : "",
+            options.recordHostRuns ? "run: createHostScheduleRunner(useLeases()), " : "",
             Object.keys(options.cronOverrides).length ? `cronOverrides: ${JSON.stringify(options.cronOverrides)}, ` : "",
             "registry: scheduleRegistry",
             Object.keys(options.timeZoneCrons).length ? `, timeZoneCrons: ${JSON.stringify(options.timeZoneCrons)}` : "",
@@ -569,14 +569,17 @@ function resolveNitroVercelScheduleRoutes(root: string, schedules: NitroHostSche
   }
 }
 
-function renderNitroScheduleRunner(options: { recordRuns: boolean, registryFile: string, runtimeImport: string, schedules: NitroHostSchedule[] }): string {
+function renderNitroScheduleRunner(options: { leaseDatabaseImport?: string, registryFile: string, runtimeImport: string, schedules: NitroHostSchedule[] }): string {
   const crons = Object.fromEntries(options.schedules.map(schedule => [schedule.name, schedule.cron]))
   const timeZoneNames = options.schedules.filter(schedule => schedule.inTimeZone).map(schedule => schedule.name)
   return [
     'import { useNitroApp } from "nitro/app"',
     `import scheduleRegistry from ${JSON.stringify(options.registryFile)}`,
-    `import { ${options.recordRuns ? "" : "executeStaticSchedule, "}isTimeZoneWakeDue, missingScheduleDefinitionError, scheduledWakeTime, unwrapScheduleDefinition } from ${JSON.stringify(options.runtimeImport)}`,
-    ...(options.recordRuns ? [`import { executeStaticSchedule } from ${JSON.stringify(scheduleRuntimeModule)}`] : []),
+    `import { ${options.leaseDatabaseImport ? "" : "executeStaticSchedule, "}isTimeZoneWakeDue, missingScheduleDefinitionError, scheduledWakeTime, unwrapScheduleDefinition } from ${JSON.stringify(options.runtimeImport)}`,
+    ...(options.leaseDatabaseImport ? [
+      `import { createHostScheduleRunner } from ${JSON.stringify(scheduleRuntimeModule)}`,
+      `import { useLeases } from ${JSON.stringify(options.leaseDatabaseImport)}`,
+    ] : []),
     "",
     `const crons = ${JSON.stringify(crons)}`,
     `const timeZoneNames = new Set(${JSON.stringify(timeZoneNames)})`,
@@ -588,6 +591,7 @@ function renderNitroScheduleRunner(options: { recordRuns: boolean, registryFile:
     "  const definition = loader ? unwrapScheduleDefinition(await loader()) : undefined",
     "  if (!definition) throw missingScheduleDefinitionError(name)",
     "  if (timeZoneNames.has(name) && !isTimeZoneWakeDue(definition, name, scheduledAt)) return",
+    ...(options.leaseDatabaseImport ? ["  const executeStaticSchedule = createHostScheduleRunner(useLeases())"] : []),
     "  await executeStaticSchedule({ cron: crons[name], definition, name, scheduledAt })",
     "}",
     "",
@@ -795,7 +799,7 @@ async function writeNitroSchedulePlugin(root: string, options: WriteNitroSchedul
     const runnerFile = resolve(root, "runner.mjs")
     const vercelHandlerFile = resolve(root, "vercel-handler.mjs")
     const runtimeImport = options.runtimeImport ?? scheduleStaticRuntimeModule
-    writes.push(writeFileIfChanged(runnerFile, renderNitroScheduleRunner({ recordRuns: options.recordHostRuns, registryFile: providerRegistryFile, runtimeImport, schedules: options.hostSchedules })))
+    writes.push(writeFileIfChanged(runnerFile, renderNitroScheduleRunner({ leaseDatabaseImport: options.recordHostRuns ? options.leaseDatabaseImport : undefined, registryFile: providerRegistryFile, runtimeImport, schedules: options.hostSchedules })))
     writes.push(writeFileIfChanged(vercelHandlerFile, renderNitroVercelScheduleHandler({ runnerFile, runtimeImport })))
     const vercel = resolveNitroVercelScheduleRoutes(root, options.hostSchedules, options.standaloneScheduleNames)
     for (const { handler, name } of vercel.routes) writes.push(writeFileIfChanged(handler, renderNitroVercelScheduleRoute(vercelHandlerFile, name)))

@@ -1,9 +1,11 @@
+import { sql } from "drizzle-orm"
 import { drizzle } from "drizzle-orm/d1"
 import { Miniflare } from "miniflare"
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest"
 
+import { createDatabaseLeaseStore } from "../../database/src/runtime/leases.ts"
 import { createDatabaseScheduleStorage } from "../../database/src/runtime/schedule-storage.ts"
-import { executeStaticSchedule } from "../src/runtime/execute.ts"
+import { createHostScheduleRunner, createScheduleRun, executeStaticSchedule, toRunId } from "../src/runtime/execute.ts"
 import { createKVScheduleRunStore } from "../src/runtime/store.ts"
 import { getScheduleRunStore, resetScheduleRuntime, setScheduleRunStore } from "../src/runtime/state.ts"
 import { executeCloudflareStaticSchedules } from "../src/runtime/static.ts"
@@ -38,6 +40,32 @@ describe("Cloudflare cron runs in a Default Database", () => {
     expect(runs).toHaveLength(1)
     expect(runs[0]).toMatchObject({ scheduleId: "cleanup", status: "completed", target: "cleanup" })
     expect(runs[0]!.scheduledAt.getTime()).toBe(scheduledTime)
+  })
+
+  it.each(["queued", "running"] as const)("recovers a %s run once on redelivery after its Worker stops", async (status) => {
+    const name = `recover-${status}`
+    const cron = "0 4 * * *"
+    const scheduledAt = new Date(scheduledTime)
+    const id = toRunId("static", name, scheduledAt)
+    const db = drizzle(await worker.getD1Database("DB"))
+    const leases = createDatabaseLeaseStore(db)
+    const [, owner] = await leases.acquire(`vitehub:schedule/schedule/${id}`, { ttl: "1m" })
+    expect(owner).toBeTruthy()
+    await createScheduleRun({ scheduleId: name, scheduledAt, source: "static", target: name })
+    if (status === "running") {
+      await getScheduleRunStore().updateRun(id, { attemptCount: 1, startedAt: scheduledAt, status, updatedAt: scheduledAt })
+    }
+    let calls = 0
+    const registry = { [name]: async () => ({ cron, run: () => { calls++ } }) }
+    const deliver = () => executeCloudflareStaticSchedules({ cron, scheduledTime }, { registry, run: createHostScheduleRunner(createDatabaseLeaseStore(db)) })
+    await deliver()
+    expect(calls).toBe(0)
+    await db.run(sql`UPDATE vitehub_leases SET expires_at = 0 WHERE id = ${owner!.id}`)
+    setScheduleRunStore(createKVScheduleRunStore({ kvStore: storage }))
+    await Promise.all([deliver(), deliver()])
+    await deliver()
+    expect(calls).toBe(1)
+    expect(await getScheduleRunStore().getRun(id)).toMatchObject({ status: "completed", attemptCount: status === "queued" ? 1 : 2 })
   })
 
   it("keeps the run after the Worker restarts", async () => {
