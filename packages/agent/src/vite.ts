@@ -57,7 +57,7 @@ import { discoverAgentChannelHandlers, discoverBuiltInChannelUses } from "./chan
 import { agentStateAuthTokenEnvNames, normalizeAgentOptions } from "./config.ts"
 import { agentDeploymentEnv } from "./deployment-env.ts"
 import { createAgentImportResolver, discoverProjectAgentDefinitions } from "./project-agent-definitions.ts"
-import { agentsMayDeclareWebhookPaths, assertAgentDefaultExport, discoverAgentDefinitions, discoverAgentEvalFiles, discoverAgentOptionsStarts, discoverOpenChannelAuthority, discoverProcessHostAgentNames, isFolderAgentDefinition, runnerAgentOptions } from "./discovery.ts"
+import { agentImplementationFiles, agentsMayDeclareWebhookPaths, assertAgentDefaultExport, discoverAgentDefinitions, discoverAgentEvalFiles, discoverAgentOptionsStarts, discoverOpenChannelAuthority, discoverProcessHostAgentNames, isFolderAgentDefinition, runnerAgentOptions } from "./discovery.ts"
 import { generatedAgentNameTypes, renderAgentNameTypes } from "./internal/agent-name-types.ts"
 import { removeAgentEvaliteConfig, resolveAgentEvalOptions, writeAgentEvaliteConfig } from "./internal/evalite-config.ts"
 import { resolveProviderRuntimePackages } from "./internal/provider-runtime-packages.ts"
@@ -1414,6 +1414,10 @@ async function transformDiscoveredAgentDefinition(
   return agentTransformResult(output)
 }
 
+export async function prepareRunnerAgentSources(sources: { resolve: (path: string) => string }, root: string, serverDirs?: string[]): Promise<void> {
+  await prepareRetainedAgentSources(sources, discoverProjectAgentDefinitions(root, serverDirs).filter(definition => definition.runner), [])
+}
+
 async function prepareRetainedAgentSources(
   sources: { resolve: (path: string) => string },
   definitions: DiscoveredAgentDefinition[],
@@ -1422,6 +1426,15 @@ async function prepareRetainedAgentSources(
 ): Promise<void> {
   const parse = await parseTypeScript()
   for (const definition of definitions) {
+    if (definition.runner) {
+      for (const file of agentImplementationFiles(definition.handler)) {
+        const retained = sources.resolve(file)
+        if (retained === file || !existsSync(retained)) continue
+        const transformed = await transformDiscoveredAgentDefinition(await readFile(retained, "utf8"), parse, file, definition, [])
+        if (transformed) await writeFile(retained, transformed.code, "utf8")
+      }
+      continue
+    }
     const handler = sources.resolve(definition.handler)
     if (handler === definition.handler || !existsSync(handler)) continue
     const retainedChannels = channels.map(channel => ({ ...channel, handler: moduleImportSpecifier(handler, sources.resolve(channel.handler)) }))

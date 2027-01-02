@@ -11,14 +11,21 @@ import { isRecord } from "../object.ts"
 export function resolveAgentReExport(file: string, source: string): string | undefined {
   const module = scanModuleText(source, file)
   const exported = defaultExportExpression(module)
+  let binding = exported?.type === "Identifier" ? exported.name : undefined
+  for (const statement of module.program.body) {
+    if (statement.type !== "ExportNamedDeclaration" || statement.source || statement.exportKind === "type") continue
+    for (const item of statement.specifiers) {
+      if (item.exportKind !== "type" && item.local.type === "Identifier" && item.exported.type === "Identifier" && item.exported.name === "default") binding = item.local.name
+    }
+  }
   let specifier: string | undefined
   for (const statement of module.program.body) {
     if (statement.type === "ExportNamedDeclaration" && statement.source && statement.specifiers.some(item =>
       item.local.type === "Identifier" && item.local.name === "default" && item.exported.type === "Identifier" && item.exported.name === "default")) {
       specifier = statement.source.value
     }
-    if (exported?.type === "Identifier" && statement.type === "ImportDeclaration" && statement.specifiers.some(item =>
-      item.type === "ImportDefaultSpecifier" && item.local.name === exported.name)) {
+    if (binding && statement.type === "ImportDeclaration" && statement.importKind !== "type" && statement.specifiers.some(item =>
+      item.local.name === binding && (item.type === "ImportDefaultSpecifier" || (item.type === "ImportSpecifier" && item.importKind !== "type" && item.imported.type === "Identifier" && item.imported.name === "default")))) {
       specifier = statement.source.value
     }
   }

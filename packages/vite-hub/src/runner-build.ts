@@ -17,7 +17,7 @@ import { dirname, isAbsolute, resolve } from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
 
 import { viteHubPageToolsBase } from "@vite-hub/internal/build/page-tools"
-import { resolveViteHubProjectRoot, VITEHUB_PROJECT_ROOT, VITEHUB_SERVER_DIRS } from "@vite-hub/internal/build/vite"
+import { resolveViteHubProjectRoot, type ViteHubProviderImportContributor, VITEHUB_PROJECT_ROOT, VITEHUB_SERVER_DIRS } from "@vite-hub/internal/build/vite"
 import { featureConfigKeys } from "@vite-hub/internal/features"
 import { isViteHubPackageName } from "@vite-hub/internal/workspace-inventory"
 
@@ -84,7 +84,8 @@ export function runnerPlugins(options: ViteHubOptions, plugins: readonly PluginO
   ]
 }
 
-export function agentPlacementPlugin(): Plugin {
+export function agentPlacementPlugin(): Plugin & ViteHubProviderImportContributor {
+  let prepareSources: ((sources: { resolve: (path: string) => string }) => Promise<void> | undefined) | undefined
   let checkImport: ((file: string) => void) | undefined
   return {
     name: "vite-hub/agent-placement",
@@ -92,8 +93,10 @@ export function agentPlacementPlugin(): Plugin {
     configResolved(config) {
       // SAFETY: ViteHub sets the shared server directories during configuration.
       const serverDirs = (config as typeof config & { [VITEHUB_SERVER_DIRS]?: string[] })[VITEHUB_SERVER_DIRS]
+      prepareSources = sources => ownerModules.agentVite?.prepareRunnerAgentSources(sources, config.root, serverDirs)
       checkImport = ownerModules.agentVite?.createRunnerAgentImportCheck(config.root, serverDirs)
     },
+    vitehub: { providerOutput: { prepareSources: sources => prepareSources?.(sources) } },
     load(id) {
       checkImport?.(id.split(/[?#]/, 1)[0]!.replace(/\\/g, "/"))
       return null

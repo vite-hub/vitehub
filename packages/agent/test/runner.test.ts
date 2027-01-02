@@ -45,9 +45,13 @@ describe("Agent discovery with a runner", () => {
     expect(runnerAgentOptions(definitions[0]!)).toEqual({ description: "Learns from the sessions.", driver: "external", name: "learner", runner: "home" })
   })
 
-  it("uses the placement and metadata of a local default re-export", async () => {
+  it.each([
+    'export { default } from "../../lib/learner"',
+    'import learner from "../../lib/learner"; export { learner as default }',
+    'import { default as learner } from "../../lib/learner"; export default learner',
+  ])("uses the placement and metadata of %s", async (entry) => {
     const discover = await project({
-      "server/agents/learner.ts": 'export { default } from "../../lib/learner"',
+      "server/agents/learner.ts": entry,
       "lib/learner.ts": learner,
     })
     expect(discover()[0]).toMatchObject({ name: "learner", runner: "home" })

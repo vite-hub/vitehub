@@ -1,6 +1,8 @@
 import { mkdir, readFile, readdir, symlink, writeFile } from "node:fs/promises"
 import { dirname, join, resolve } from "node:path"
 
+import { retainProviderOutputSources } from "@vite-hub/internal/build/provider-output-sources"
+import { prepareViteHubProviderSources, type ViteHubProviderImportContributor } from "@vite-hub/internal/build/vite"
 import { createBuilder, resolveConfig } from "vite"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
@@ -119,6 +121,27 @@ export default defineConfig({
     vi.stubEnv("VITEHUB_RUNNER", "home")
     await expect(build(root)).rejects.toThrow("imports an Agent assigned elsewhere")
   }, 180_000)
+
+  it.each([true, false])("replaces a runner implementation imported by a standalone Schedule with agent %s", async (agent) => {
+    const root = await project({
+      "server/agents/learner.ts": 'import learner from "../../lib/learner"; export { learner as default }',
+      "lib/learner.ts": files["server/agents/learner.ts"],
+      "server/schedules/learn.ts": files["server/schedules/learn.ts"].replace("../agents/", "../../lib/").replace('runner: "home",', ""),
+    })
+    const config = await resolveConfig({ configFile: false, logLevel: "silent", plugins: [vitehub({ agent, schedule: true })], root }, "build")
+    const sources = await retainProviderOutputSources({
+      artifactDir: await tempDir("vitehub-schedule-sources-"),
+      paths: [join(root, "server/schedules/learn.ts")],
+      roots: [root],
+    })
+    await prepareViteHubProviderSources([...config.plugins] as ViteHubProviderImportContributor[], sources)
+    const file = join(root, "lib/learner.ts")
+    const code = await readFile(sources.resolve(file), "utf8")
+    expect(code).toContain('"driver":"external"')
+    expect(code).toContain('"runner":"home"')
+    expect(code).not.toContain("learner-module-marker")
+    expect(await readFile(file, "utf8")).toBe(files["server/agents/learner.ts"])
+  })
 
   it("rejects runner imports in the app without the Agent plugin", async () => {
     const root = await project({
