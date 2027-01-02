@@ -289,10 +289,20 @@ describe("agent discovery", () => {
     ["const opts = {}; opts.webhooks = { path: '/hook' }; export default defineAgent({ channels: { support: discord(opts) } })", true],
     ["export default defineAgent({ channels: { support: discord({ triggers: { event: { webhooks: { path: '/hook' } } } }) } })", true],
     ["export default defineAgent({ channels: { support: discord({}) } })", false],
+    ["export default defineAgent({ capabilities: [usage(), built.blob({ prefix: 'files' })], channels: { support: discord({}) } })", false],
+    ["export default defineAgent({ capabilities: [usage()], channels: { support: discord({ webhooks: { path: '/hook' } }) } })", true],
+    ["export default defineAgent({ capabilities: [chat({ webhooks: { discord: { path: '/hook' } } })] })", true],
+    ["export default defineAgent({ capabilities: [usage(), defineCapability({ id: 'hook', triggers: {} })] })", true],
+    ["import { usage as custom } from './capabilities'; export default defineAgent({ capabilities: [custom()] })", true],
+    ["const more = [usage()]; export default defineAgent({ capabilities: [...more] })", true],
+    ["const list = [usage()]; list.push(chat()); export default defineAgent({ capabilities: list })", true],
+    ["const hook = chat(); export default defineAgent({ capabilities: [usage(), hook] })", true],
   ] as const)("checks webhook paths in %s", async (source, expected) => {
     const root = await createTempRoot("vitehub-webhook-discovery-")
     await writeFileAt(root, "server/agents/support.ts", [
-      "import { defineAgent } from 'vite-hub/agent'",
+      "import { defineAgent, defineCapability } from 'vite-hub/agent'",
+      "import { chat, usage } from 'vite-hub/agent/capabilities'",
+      "import * as built from '@vite-hub/agent/capabilities'",
       "import { discord } from 'vite-hub/agent/channels'",
       source,
     ].join("\n"))

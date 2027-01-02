@@ -28,6 +28,7 @@ const largeMemoryTests = [
   "test/nuxt-deno-schedule.test.ts",
   "test/nuxt-request-types.test.ts",
   "test/nuxt-vercel-workflow.test.ts",
+  "test/nuxt-webhook-alias.test.ts",
 ]
 
 const migrationOrderTest = "test/cloudflare-migration-order.test.ts"

@@ -2332,11 +2332,23 @@ async function writeAgentWebhookRouteHandler(
   await writeFileIfChanged(handlerPath, await generateAgentWebhookRouteHandler(definitions, handlerPath, options))
   await writeFileIfChanged(join(root, generatedAgentHttpRoute), `export { default } from "./chat-webhook-route"\n`)
   const declaredWebhookRoutePath = join(root, generatedAgentDeclaredWebhookRouteHandler)
-  if (options.runtime === "vite" || Object.keys(options.webhookAliases || {}).length > 0 || agentsMayDeclareWebhookPaths(definitions)) {
+  const aliasPaths = Object.keys(options.webhookAliases || {}).map(path => normalizeNitroRoute(path).replace(/\/+$/, "") || "/")
+  if (options.runtime === "vite" || standaloneChannels.some(channel => channel.inbound) || agentsMayDeclareWebhookPaths(definitions)) {
     await writeFileIfChanged(declaredWebhookRoutePath, [
       `import { declaredWebhookResponse } from "./chat-webhook-route"`,
       "",
       "export default (event: { req: Request, url?: URL }) => declaredWebhookResponse(event.req, event.url)",
+      "",
+    ].join("\n"))
+  }
+  else if (aliasPaths.length) {
+    await writeFileIfChanged(declaredWebhookRoutePath, [
+      `const webhookPaths = new Set<string>(${JSON.stringify(aliasPaths)})`,
+      "",
+      "export default (event: { req: Request, url?: URL }) => {",
+      "  const pathname = (event.url ?? new URL(event.req.url)).pathname.replace(/\\/+$/, '') || '/'",
+      `  if (webhookPaths.has(pathname)) return import("./chat-webhook-route").then(route => route.declaredWebhookResponse(event.req, event.url))`,
+      "}",
       "",
     ].join("\n"))
   }
