@@ -11,20 +11,26 @@ import type { CommentsDatabase } from "../src/operations-core/store.ts"
 
 const history = sqliteTable("history", { kind: text("kind").notNull() })
 
-const line = (kind: string): CommentWrites => (changed, database) =>
-  [database.insert(history).select(sql`select ${kind} where ${changed}`)]
+const line = (kind: string): CommentWrites => (changed, database) => {
+  if (!("run" in database)) throw new Error("Expected SQLite")
+  return [database.insert(history).select(sql`select ${kind} where ${changed}`)]
+}
 
-const broken: CommentWrites = (_changed, database) => [database.run(sql`insert into missing_table values (1)`)]
+const broken: CommentWrites = (_changed, database) => {
+  if (!("run" in database)) throw new Error("Expected SQLite")
+  return [database.run(sql`insert into missing_table values (1)`)]
+}
 
 async function open() {
   const database = await createDatabase()
   await database.run(sql`create table history (kind text not null)`)
-  const comments = await createComments({}, database)
+  const actions: string[] = []
+  const comments = await createComments({ onAction(event) { actions.push(event.action) } }, database)
   const [, thread] = await comments.create({ page: "/", anchor, body: "First", author: ada })
   const [, reply] = await comments.reply(thread!.id, { author: grace, body: "Reply" })
   const lines = async () => (await database.select().from(history)).map(row => row.kind)
   const read = async () => (await comments.get(thread!.id))[1]
-  return { comments, database, lines, read, replyId: reply!.id, threadId: thread!.id }
+  return { actions, comments, database, lines, read, replyId: reply!.id, threadId: thread!.id }
 }
 
 type Opened = Awaited<ReturnType<typeof open>>
@@ -44,6 +50,7 @@ describe.each(Object.entries(changes))("the app's writes with %s", (name, { arra
   async function ready() {
     const opened = await open()
     await arrange?.(opened.comments, opened.threadId)
+    opened.actions.length = 0
     return opened
   }
 
@@ -54,12 +61,14 @@ describe.each(Object.entries(changes))("the app's writes with %s", (name, { arra
     await change(opened, line(name))
     expect(await opened.read()).toEqual(after)
     expect(await opened.lines()).toEqual([name])
+    expect(opened.actions).toHaveLength(1)
   })
 
   it("saves them once when two calls run at once", async () => {
     const opened = await ready()
     await Promise.all([change(opened, line(name)), change(opened, line(name))])
     expect(await opened.lines()).toEqual([name])
+    expect(opened.actions).toHaveLength(1)
   })
 
   it("keeps the comment unchanged when they fail", async () => {
@@ -69,6 +78,7 @@ describe.each(Object.entries(changes))("the app's writes with %s", (name, { arra
     expect(await opened.read()).toEqual(before)
     await change(opened, line(name))
     expect(await opened.lines()).toEqual([name])
+    expect(opened.actions).toHaveLength(1)
   })
 })
 

@@ -198,39 +198,43 @@ export function defineComments(options: DefineCommentsOptions = {}): Comments {
     }),
     resolve: (threadId, { by, actor, session, ifUpdatedAt, writes }) => withRuntime(async (current) => {
       if (!await current.store.getById(threadId)) return notFound(threadId)
+      const outcome = { changed: true }
       let thread: CommentThread
       try {
-        thread = await current.store.setStatus(threadId, "resolved", by, Date.now(), actor, ifUpdatedAt, writes)
+        thread = await current.store.setStatus(threadId, "resolved", by, Date.now(), actor, ifUpdatedAt, writes, outcome)
       }
       catch (error) {
         if (commentsErrors.COMMENTS_THREAD_CHANGED.is(error)) return [error, undefined]
         gone(error)
         return notFound(threadId)
       }
-      await threadChanged(current, thread, "thread.resolved", { by, actor, session })
+      if (outcome.changed) await threadChanged(current, thread, "thread.resolved", { by, actor, session })
       return [undefined, thread]
     }),
     reopen: (threadId, writer) => withRuntime(async (current) => {
       if (!await current.store.getById(threadId)) return notFound(threadId)
-      const thread = await current.store.setStatus(threadId, "open", { id: "" }, Date.now(), undefined, undefined, writer?.writes).catch(gone)
+      const outcome = { changed: true }
+      const thread = await current.store.setStatus(threadId, "open", { id: "" }, Date.now(), undefined, undefined, writer?.writes, outcome).catch(gone)
       if (!thread) return notFound(threadId)
-      await threadChanged(current, thread, "thread.reopened", writer)
+      if (outcome.changed) await threadChanged(current, thread, "thread.reopened", writer)
       return [undefined, thread]
     }),
     remove: (threadId, writer) => withRuntime(async (current) => {
       const found = await current.store.getById(threadId)
       if (!found) return notFound(threadId)
-      await current.store.deleteThread(threadId, undefined, writer?.writes)
-      await threadChanged(current, found, "thread.deleted", writer)
+      const outcome = { changed: true }
+      await current.store.deleteThread(threadId, undefined, writer?.writes, outcome)
+      if (outcome.changed) await threadChanged(current, found, "thread.deleted", writer)
       return [undefined, undefined]
     }),
     removeMessage: (messageId, writer) => withRuntime(async (current) => {
       const thread = await current.store.getByMessage(messageId)
       if (!thread) return notFound(messageId)
       if (thread.messages[0]?.id === messageId) return comments.remove(thread.id, writer)
-      const next = await current.store.deleteMessage(thread.id, messageId, Date.now(), writer?.writes).catch(gone)
+      const outcome = { changed: true }
+      const next = await current.store.deleteMessage(thread.id, messageId, Date.now(), writer?.writes, outcome).catch(gone)
       if (!next) return notFound(messageId)
-      await threadChanged(current, next, "message.deleted", writer, messageId)
+      if (outcome.changed) await threadChanged(current, next, "message.deleted", writer, messageId)
       return [undefined, undefined]
     }),
     edit: (messageId, input, writer) => withRuntime(async (current) => {

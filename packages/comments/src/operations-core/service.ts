@@ -498,7 +498,9 @@ export async function editMessage(runtime: CommentsRuntime, thread: CommentThrea
   if (!target) throw fail(commentsErrorDiagnostics.COMMENTS_R0003({ messageId }), 404)
   const body = cleanBody(runtime, { attachments: target.attachments, body: input.body, subject: thread.subject, ...(thread.metadata ? { metadata: thread.metadata } : {}) })
   const { people: mentioned, ...recipients } = await checkMentions(runtime, { console: options.console, body, ids: input.mentions, mentionNames: input.mentionNames, previous: target, thread, user: options.user, ...(options.gate ? { gate: options.gate } : {}) })
-  const next = await runtime.store.editMessage(thread.id, target.id, { body, ...recipients, now: Date.now() }, options.writes)
+  const outcome = { changed: true }
+  const next = await runtime.store.editMessage(thread.id, target.id, { body, ...recipients, now: Date.now() }, options.writes, outcome)
+  if (!outcome.changed) return next
   const fresh = mentioned.filter(person => !target.mentions.includes(person.id))
   await announce(runtime, next, next.messages.find(entry => entry.id === target.id), mentioned, fresh, { comment: false, ...(options.waitUntil ? { waitUntil: options.waitUntil } : {}) })
   await threadChanged(runtime, next, "message.edited", options.writer, target.id)

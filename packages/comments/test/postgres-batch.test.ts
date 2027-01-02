@@ -83,9 +83,15 @@ describe("comments on the Postgres db.batch()", () => {
     await client.exec("delete from history")
     const comments = open(database)
     const [, thread] = await comments.create({ subject: { kind: "doc", id: "writes" }, body: "first", author: ada })
-    const line: CommentWrites = (changed, target) => [(target as unknown as typeof pglite).execute(sql`insert into history select 'reopen' where ${changed}`)]
+    const line: CommentWrites = (changed, target) => {
+      if (!("execute" in target)) throw new Error("Expected Postgres")
+      return [target.execute(sql`insert into history select 'reopen' where ${changed}`)]
+    }
     await comments.resolve(thread!.id, { by: ada })
-    await expect(comments.reopen(thread!.id, { by: ada, writes: (changed, target) => [...line(changed, target), (target as unknown as typeof pglite).execute(sql`select 1 / 0`)] })).rejects.toThrow()
+    await expect(comments.reopen(thread!.id, { by: ada, writes: (changed, target) => {
+      if (!("execute" in target)) throw new Error("Expected Postgres")
+      return [...line(changed, target), target.execute(sql`select 1 / 0`)]
+    } })).rejects.toThrow()
     expect(await count("history")).toBe(0)
     expect((await comments.get(thread!.id))[1]?.status).toBe("resolved")
     await comments.reopen(thread!.id, { by: ada, writes: line })

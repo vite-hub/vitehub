@@ -8,6 +8,7 @@ import { defineActions } from "whoacted"
 import { personOf } from "../identity.ts"
 
 import type { SQL } from "drizzle-orm"
+import type { PgAsyncDatabase, PgQueryResultHKT } from "drizzle-orm/pg-core"
 import type { Action, Agent } from "whoacted"
 import type { CommentsDatabase } from "./store.ts"
 import type { CommentActor, CommentUser } from "./types.ts"
@@ -35,12 +36,15 @@ export interface CommentWriter {
   session?: Agent["session"]
 }
 
+type Builders = "insert" | "update" | "delete" | "select"
+type WriteDatabase = Pick<CommentsDatabase, Builders | "run"> | Pick<PgAsyncDatabase<PgQueryResultHKT>, Builders | "execute">
+
 /**
  * Statements of your app that save in the same write as a comment change. `changed` is true in the Database only when
  * this call changes the comment, so filter your statements with it: a retry or a second request then saves nothing
  * twice. Build them on `database` and return them without `await`, so that they join the change.
  */
-export type CommentWrites = (changed: SQL, database: CommentsDatabase) => PromiseLike<unknown>[]
+export type CommentWrites = (changed: SQL, database: WriteDatabase) => PromiseLike<unknown>[]
 
 /** The writer of a change to stored comments, with the statements of your app that belong to it. */
 export type CommentChange = CommentWriter & { writes?: CommentWrites }
