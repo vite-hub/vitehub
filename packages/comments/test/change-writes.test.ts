@@ -129,6 +129,20 @@ it("saves them through a tenant store, and not for the thread of another tenant"
   expect((await database.select().from(history)).map(row => row.kind)).toEqual(["edit", "resolve", "remove"])
 })
 
+it("acknowledges a new reply on a resolved thread once", async () => {
+  const { actions, comments, lines, threadId } = await open()
+  await comments.resolve(threadId, { by: ada })
+  const [, reply] = await comments.reply(threadId, { body: "Follow-up", author: grace }, { allowResolved: true })
+  actions.length = 0
+  const options = { by: ada, writes: line("resolve") }
+  const [, acknowledged] = await comments.resolve(threadId, options)
+  expect(acknowledged!.resolvedAt).toBeGreaterThanOrEqual(reply!.createdAt)
+  const [, repeated] = await comments.resolve(threadId, options)
+  expect(repeated).toEqual(acknowledged)
+  expect(await lines()).toEqual(["resolve"])
+  expect(actions).toEqual(["thread.resolved"])
+})
+
 it("keeps the first resolver when the version matches and the status is unchanged", async () => {
   const { comments, lines, threadId } = await open()
   const [, resolved] = await comments.resolve(threadId, { by: ada, writes: line("resolve") })

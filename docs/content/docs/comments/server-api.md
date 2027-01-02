@@ -105,7 +105,7 @@ const [error] = await comments.remove(threadId, {
 if (error) throw error
 ```
 
-- `changed` is true in the Database only when this call changes the comment: `edit` gives new text or mentions, `resolve` or `reopen` changes the status, and `remove` or `removeMessage` finds what it deletes. Use it in the `where` of each statement. A retry saves nothing while the requested state still holds. If someone reopens a thread, a retry of the original resolve request resolves it again. To prevent duplicate history rows across such changes, give each request a unique key and enforce it in your table.
+- `changed` is true in the Database only when this call changes the comment: `edit` gives new text or mentions, `resolve` changes the status or acknowledges new replies, `reopen` changes the status, and `remove` or `removeMessage` finds what it deletes. Use it in the `where` of each statement. A retry saves nothing while the requested state still holds. If someone reopens a thread, a retry of the original resolve request resolves it again. To prevent duplicate history rows across such changes, give each request a unique key and enforce it in your table.
 - Build the statements on `database` and return them without `await`. Check `database.execute` for Postgres. SQLite exposes only `insert`, `update`, `delete`, and `select` because `run` can execute before the batch starts.
 - When one statement fails, the comment does not change and the method rejects.
 - SQLite needs `batch()`, as on D1 and libSQL. Postgres supports `batch()` or transactions.

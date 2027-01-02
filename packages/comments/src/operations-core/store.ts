@@ -764,7 +764,10 @@ export function createCommentsStore(database: CommentsDatabase, tables: Comments
     },
     async setStatus(threadId, status, by, now, actor, ifUpdatedAt, writes, outcome) {
       const match = ifUpdatedAt === undefined ? undefined : eq(threads.updatedAt, ifUpdatedAt)
-      const transition = writes ? and(match, ne(threads.status, status)) : match
+      const pendingReply = status === "resolved"
+        ? sql`exists (select 1 from ${messages} where ${messages.threadId} = ${threadId} and ${messages.createdAt} > coalesce(${threads.resolvedAt}, 0))`
+        : undefined
+      const transition = writes ? and(match, or(ne(threads.status, status), pendingReply)) : match
       const update = (target: CommentsDatabase) => touching(target, threadId, now, status === "resolved"
         ? { resolvedBy: JSON.stringify(actor ? { ...by, actor } : by), status }
         : { resolvedAt: null, resolvedBy: null, status }, transition).returning({ id: threads.id })
