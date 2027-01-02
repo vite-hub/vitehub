@@ -1093,9 +1093,15 @@ async function runAgentAsWorkflow<
         hostDiscovered(context),
         true,
       )
+      const steeredDelivery = durableChannelDelivery && channelDeliveryBinding.steer ? channelDeliveryBinding : undefined
       await workflowRuntimeState.runWithWorkflowRuntimeEvent(workflowEvent, () => startAgentWorkflowRecovery(recoveryHandle, {
+        ...(steeredDelivery && payload.agentIdentity ? { agentIdentity: payload.agentIdentity } : {}),
+        ...(steeredDelivery && payload.capabilities ? { capabilities: payload.capabilities } : {}),
+        ...(steeredDelivery && payload.requestUrl ? { requestUrl: payload.requestUrl } : {}),
+        ...(steeredDelivery ? { runtime: payload.runtime, runtimeConfig: payload.runtimeConfig } : {}),
         invocationRecovery: {
           ...(agentInvocationName(agent, context) ? { agentName: agentInvocationName(agent, context) } : {}),
+          ...(steeredDelivery ? { channelDelivery: steeredDelivery } : {}),
           runId,
           sourceRunId,
           workflowName,

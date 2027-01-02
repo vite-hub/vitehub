@@ -147,7 +147,7 @@ export async function postDurableSteerErrorFallback(
 export function createDurableSteerWorkflowOwnershipResolver(
   createChat: CreateChannelChatFn,
 ): Parameters<typeof setAgentChannelDeliveryWorkflowOwnershipResolver>[0] {
-  return async (agent, context, binding) => {
+  return async (agent, context, binding, options) => {
     if (!binding.steer) return
     const routeAgent = asRouteAgent(agent)
     const routeContext = asRouteContext(context)
@@ -168,7 +168,9 @@ export function createDurableSteerWorkflowOwnershipResolver(
     requireAtomicAgentStateQueue(resolved.state)
     const { claimId, lock, pendingQueue: ownedPendingQueue, queue, ttlMs } = binding.steer
     const executionTtlMs = ttlMs
-    const executionLock = await acquireRequiredStateLock(resolved.state, `${ownedPendingQueue}:execution:${claimId}`, executionTtlMs)
+    const executionKey = `${ownedPendingQueue}:execution:${claimId}`
+    if (options?.ownerEnded) await resolved.state.forceReleaseLock(executionKey)
+    const executionLock = await acquireRequiredStateLock(resolved.state, executionKey, executionTtlMs)
     let ownershipLost = false
     const executionAbort = new AbortController()
     const loseOwnership = () => {
