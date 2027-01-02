@@ -49,12 +49,12 @@ vi.mock("@vite-hub/internal/build/provider-output-sources", () => ({
 }))
 
 vi.mock("@vite-hub/internal/build/vite", async importOriginal => ({
+  ...await importOriginal<typeof import("@vite-hub/internal/build/vite")>(),
   VITEHUB_NITRO_CONFIG_CONTEXT: "__vitehubNitroConfigContext",
   VITEHUB_PROJECT_ROOT: "__vitehubProjectRoot",
   VITEHUB_SERVER_DIRS: "__vitehubServerDirs",
   collectViteHubProviderImportAliases: () => ({}),
   createNoExternalAddition: () => (value: unknown) => value,
-  createProviderOutputEnvironmentOwner: (await importOriginal<typeof import("@vite-hub/internal/build/vite")>()).createProviderOutputEnvironmentOwner,
   isServerEnvironment: (name: string, config: { consumer?: string }) => name === "ssr" || config.consumer === "server",
   resolveNitroVercelFunctionName: () => undefined,
   resolveViteHubProjectRoot: (root: string) => root,

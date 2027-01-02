@@ -25,7 +25,7 @@ import type { ConsoleSectionDiscoveryContext } from "./contributions.ts"
 import type { ConsoleContributedSection, ConsoleSectionContent, ConsoleViewerBundle } from "./runtime/definitions.ts"
 import type { ConsoleSectionId } from "./runtime/sections.ts"
 
-export type ConsoleAgentEntry = { handler: string; name: string }
+export type ConsoleAgentEntry = { handler: string; name: string; runner?: string }
 type ConsoleScheduleEntry = { handler: string; name: string }
 
 type DatabaseDiscovery = ConsoleSectionDiscoveryContext & { databaseDiscoveryRoot?: string, databaseImplicitDefault?: boolean }

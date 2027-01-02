@@ -82,7 +82,7 @@ export default defineConfig({
 - KV without an explicit driver uses Upstash Redis on every host except `deno` when `KV_REST_API_URL` and `KV_REST_API_TOKEN` are set at build time.
 - ViteHub sets the Nitro preset. The build fails if `nitro.preset`, `NITRO_PRESET`, or `SERVER_PRESET` names a different one.
 
-The [support matrix](/docs/hosts/support-matrix) lists every primitive on every host, with explicit provider choices.
+The [support matrix](/docs/hosts/support-matrix) lists every primitive on every host, with explicit provider choices. To run selected Agents and Schedules on your own machine while the rest of the app stays on another host, see [Run an Agent on your own machine](/docs/hosts/runners).
 
 ## AWS Lambda
 

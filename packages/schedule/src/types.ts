@@ -40,6 +40,11 @@ export interface ScheduleDefinitionInput<TPayload = unknown, TResult = unknown, 
   retries?: Retries
   run: ScheduleRunFunction<TPayload, TResult>
   /**
+   * The name of the machine that runs this Schedule, such as `"home"`. Write it as a string literal. The app build
+   * leaves the Schedule out, and `VITEHUB_RUNNER=home vite build` includes it. The Schedule must have `cron`.
+   */
+  runner?: string
+  /**
    * A Standard Schema, such as a Zod or Valibot schema, that checks the payload of `start()` and `run()`. They return
    * `SCHEDULE_PAYLOAD_INVALID` when it fails. `run` gets the schema output. Only a Definition without `cron` takes one.
    */
@@ -162,6 +167,8 @@ export interface DiscoveredScheduleDefinition {
   name: string
   /** Why the plugin contributed the Definition. Only set for contributed Definitions. */
   reason?: string
+  /** The machine that runs this Schedule. Absent for a Schedule that runs with the app. */
+  runner?: string
   source?: "server-schedules" | "vite-plugin-contribution" | "vite-suffix"
 }
 import type { StandardSchemaV1 } from "@standard-schema/spec"

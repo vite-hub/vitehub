@@ -24,7 +24,7 @@ function readPackageManifest(path: string): PackageManifest {
   return v.parse(packageManifestSchema, raw)
 }
 
-function isViteHubPackageName(name: string | undefined): name is string {
+export function isViteHubPackageName(name: string | undefined): name is string {
   return name === "vite-hub" || name === "create-vitehub" || Boolean(name?.startsWith("@vite-hub/"))
 }
 

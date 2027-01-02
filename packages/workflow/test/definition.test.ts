@@ -3,6 +3,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
 
+import { setAgentProjectAliases } from "@vite-hub/internal/build/colocated-agent-files"
 import { features } from "@vite-hub/internal/features"
 import { describe, expect, it } from "vitest"
 
@@ -52,6 +53,27 @@ describe("workflow definitions", () => {
 
     await expect(definition.run({ id: "run-1", name: "welcome", payload: { id: "user-1" }, timestamp: new Date() }, step as never)).resolves.toEqual({ id: "user-1" })
     expect(ranSteps).toEqual(["load"])
+  })
+
+  it("lets an app Workflow share a name with a runner Agent", async () => {
+    const rootDir = await tempRoot("vitehub-workflow-discovery-", tmpdir())
+    await mkdir(join(rootDir, "src"))
+    await writeFile(join(rootDir, "src", "daily.workflow.ts"), "export default null")
+    await writeFile(join(rootDir, "src", "daily.agent.ts"), 'import daily from "./daily"; export { daily as default }')
+    await writeFile(join(rootDir, "src", "daily.ts"), 'export default defineAgent({ runner: "home", driver: { run } })')
+    await writeFile(join(rootDir, "src", "other.agent.ts"), 'export default defineAgent({ runtime: agentWorkflow("other"), runner: "home" })')
+    await writeFile(join(rootDir, "src", "alias.agent.ts"), 'const settings = { runner: "home" }; const options = settings; export default defineAgent(options)')
+    await writeFile(join(rootDir, "src", "named.agent.ts"), 'export { daily as default } from "./named"')
+    await writeFile(join(rootDir, "src", "named.ts"), 'export const daily = defineAgent({ runner: "home" }); export default defineAgent({ driver })')
+    await writeFile(join(rootDir, "src", "factory.agent.ts"), 'const make = defineAgent; const dailyAgent = make({ runner: "home", driver }); export default dailyAgent')
+    await writeFile(join(rootDir, "src", "public.agent.ts"), 'import { defineAgent as make } from "vite-hub/agent"; const dailyAgent = make({ runner: "home" }); export default dailyAgent')
+    await writeFile(join(rootDir, "src", "namespace.agent.ts"), 'import * as api from "vite-hub/agent"; const dailyAgent = api.defineAgent({ runner: "home" }); export default dailyAgent')
+    setAgentProjectAliases(rootDir, { "@": join(rootDir, "src") })
+    await writeFile(join(rootDir, "src", "project.agent.ts"), 'import selectedAgent from "@/daily"; export default selectedAgent')
+    await writeFile(join(rootDir, "src", "options.agent.ts"), 'export default defineAgent(flag ? { runner: "home" } : { runner: "home" })')
+    await writeFile(join(rootDir, "src", "conditional.agent.ts"), 'const selectedAgent = flag ? defineAgent({ runner: "home" }) : defineAgent({ runner: "home" }); export default selectedAgent')
+    await writeFile(join(rootDir, "src", "selected.agent.ts"), 'const dailyAgent = defineAgent({ runner: "home" }); const selectedAgent = dailyAgent; export default selectedAgent')
+    expect(discoverWorkflowDefinitions({ rootDir })).toEqual([expect.objectContaining({ name: "daily", source: "vite-suffix" })])
   })
 
   it("discovers Vite suffix and server workflow definitions", async () => {

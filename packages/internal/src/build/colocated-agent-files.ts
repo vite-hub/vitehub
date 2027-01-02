@@ -4,8 +4,159 @@ import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "nod
 
 import { Minimatch } from "minimatch"
 
-import { argumentExpression, dynamic, findCalls, findProperty, objectProperties, scanModule, staticValue, walk } from "./scan-module.ts"
+import { argumentExpression, defaultExportExpression, dynamic, exportNames, type Expression, findCalls, findProperty, objectProperties, scanModule, scanModuleText, staticValue, unwrapExpression, walk } from "./scan-module.ts"
+import { readSourceText } from "../source-files.ts"
 import { isRecord } from "../object.ts"
+
+/** Resolve the default Agent export and its local aliases without running the module. */
+export function agentModuleBindings(module: ReturnType<typeof scanModuleText>, name = "default"): {
+  exported: Expression | undefined
+  resolveBinding: (value: Expression | undefined) => Expression | undefined
+} {
+  const bindings = new Map<string, Expression>()
+  for (const statement of module.program.body) {
+    const declaration = statement.type === "ExportNamedDeclaration" ? statement.declaration : statement
+    if (declaration?.type !== "VariableDeclaration") continue
+    for (const binding of declaration.declarations) {
+      if (binding.id.type === "Identifier" && binding.init) bindings.set(binding.id.name, unwrapExpression(binding.init))
+    }
+  }
+  function resolveBinding(value: Expression | undefined) {
+    const seen = new Set<string>()
+    while (value?.type === "Identifier" && bindings.has(value.name) && !seen.has(value.name)) {
+      seen.add(value.name)
+      value = bindings.get(value.name)
+    }
+    return value
+  }
+  let exported = name === "default" ? defaultExportExpression(module) : undefined
+  for (const statement of module.program.body) {
+    if (statement.type !== "ExportNamedDeclaration" || statement.source || statement.exportKind === "type") continue
+    if (statement.declaration?.type === "VariableDeclaration" && statement.declaration.declarations.some(item => item.id.type === "Identifier" && item.id.name === name)) exported = bindings.get(name)
+    for (const item of statement.specifiers) {
+      if (item.exportKind !== "type" && item.local.type === "Identifier" && item.exported.type === "Identifier" && item.exported.name === name) exported = item.local
+    }
+  }
+  return { exported: resolveBinding(exported), resolveBinding }
+}
+
+type AgentAlias = { find: string | RegExp, replacement: string }
+const aliasKey = Symbol.for("vite-hub.agent-project-aliases")
+const registeredAliases: unknown = Reflect.get(globalThis, aliasKey)
+const projectAliases: Map<string, readonly AgentAlias[]> = registeredAliases instanceof Map ? registeredAliases : new Map()
+Reflect.set(globalThis, aliasKey, projectAliases)
+
+export function setAgentProjectAliases(root = process.cwd(), aliases: readonly AgentAlias[] | Record<string, string> = {}): void {
+  projectAliases.set(resolve(root), Array.isArray(aliases) ? aliases : Object.entries(aliases).map(([find, replacement]) => ({ find, replacement })))
+}
+
+function agentTarget(file: string, specifier: string) {
+  if (specifier.startsWith(".")) return resolve(dirname(file), specifier)
+  if (isAbsolute(specifier)) return specifier
+  for (let dir = dirname(file); dir !== dirname(dir); dir = dirname(dir)) {
+    const aliases = projectAliases.get(dir)
+    if (!aliases) continue
+    for (const { find, replacement } of aliases) {
+      if (typeof find === "string" ? specifier !== find && !specifier.startsWith(find.endsWith("/") ? find : find + "/") : specifier.search(find) < 0) continue
+      const target = specifier.replace(find, replacement)
+      if (isAbsolute(target)) return target
+    }
+    break
+  }
+}
+
+type AgentTarget = { file: string, name: string, starSource?: string }
+
+/** Return one target per conditional leaf, in source order. Local or unresolved leaves have no target. */
+export function agentExportTargets(file: string, source: string, name = "default"): (AgentTarget | undefined)[] {
+  const module = scanModuleText(source, file)
+  const { exported, resolveBinding } = agentModuleBindings(module, name)
+  const seen = new Set<Expression>()
+  function targets(value: Expression | undefined): (AgentTarget | undefined)[] {
+    const node = resolveBinding(value && unwrapExpression(value))
+    if (node?.type !== "ConditionalExpression") return [agentExportTarget(file, module, name, node)]
+    if (seen.has(node)) return [undefined]
+    seen.add(node)
+    const result = [...targets(node.consequent), ...targets(node.alternate)]
+    seen.delete(node)
+    return result
+  }
+  return targets(exported)
+}
+
+function agentExportTarget(file: string, module: ReturnType<typeof scanModuleText>, name: string, exported: Expression | undefined): AgentTarget | undefined {
+  let specifier: string | undefined
+  let imported = "default"
+  for (const statement of module.program.body) {
+    if (statement.type === "ExportNamedDeclaration" && statement.source && statement.exportKind !== "type") {
+      for (const item of statement.specifiers) {
+        if (item.exportKind === "type" || item.exported.type !== "Identifier" || item.exported.name !== name) continue
+        imported = item.local.type === "Identifier" ? item.local.name : String(item.local.value)
+        specifier = statement.source.value
+      }
+    }
+    if (statement.type !== "ImportDeclaration" || statement.importKind === "type") continue
+    for (const item of statement.specifiers) {
+      if (item.type === "ImportNamespaceSpecifier") {
+        if (exported?.type !== "MemberExpression" || exported.object.type !== "Identifier" || exported.object.name !== item.local.name) continue
+        if (!exported.computed && exported.property.type === "Identifier") imported = exported.property.name
+        else if (exported.computed && exported.property.type === "Literal" && typeof exported.property.value === "string") imported = exported.property.value
+        else continue
+        specifier = statement.source.value
+        continue
+      }
+      if (exported?.type !== "Identifier" || item.local.name !== exported.name) continue
+      if (item.type === "ImportSpecifier") {
+        if (item.importKind === "type") continue
+        imported = item.imported.type === "Identifier" ? item.imported.name : String(item.imported.value)
+      }
+      specifier = statement.source.value
+    }
+  }
+  if (!specifier && !exported && name !== "default") {
+    const origins = new Map<string, AgentTarget>()
+    const seen = new Set([file])
+    function visit(path: string, current: typeof module, first?: AgentTarget) {
+      for (const statement of current.program.body) {
+        if (statement.type !== "ExportAllDeclaration" || statement.exported || statement.exportKind === "type") continue
+        const target = resolveAgentTarget(path, statement.source.value, name)
+        if (!target || seen.has(target.file)) continue
+        target.starSource = statement.source.value
+        seen.add(target.file)
+        const source = readSourceText(target.file)
+        if (exportNames(source, target.file).includes(name)) origins.set(target.file, first ?? target)
+        else visit(target.file, scanModuleText(source, target.file), first ?? target)
+      }
+    }
+    visit(file, module)
+    return origins.size === 1 ? origins.values().next().value : undefined
+  }
+  return specifier ? resolveAgentTarget(file, specifier, imported) : undefined
+}
+
+function resolveAgentTarget(file: string, specifier: string, imported: string): AgentTarget | undefined {
+  const target = agentTarget(file, specifier)
+  if (!target) return undefined
+  const extensions = [".ts", ".mts", ".cts", ".js", ".mjs", ".cjs"]
+  const sourceTarget = target.replace(/\.(?:c|m)?js$/i, "")
+  for (const candidate of [target, ...extensions.map(extension => `${target}${extension}`), ...extensions.map(extension => `${sourceTarget}${extension}`), ...extensions.map(extension => resolve(target, `index${extension}`))]) {
+    if (existsSync(candidate) && statSync(candidate).isFile()) return { file: candidate, name: imported }
+  }
+  return undefined
+}
+
+export function agentImplementationChain(file: string): [string, string][] {
+  const chain: [string, string][] = []
+  function visit(path: string, name: string) {
+    if (chain.some(([entry, binding]) => entry === path && binding === name)) return
+    chain.push([path, name])
+    for (const target of agentExportTargets(path, readSourceText(path), name)) {
+      if (target) visit(target.file, target.name)
+    }
+  }
+  visit(file, "default")
+  return chain
+}
 
 export function flatAgentProjectSourceRoot(handler: string, serverDir: string | undefined, projectRoot: string | undefined): string | undefined {
   if (!serverDir || !projectRoot) return

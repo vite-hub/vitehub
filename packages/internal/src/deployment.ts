@@ -205,6 +205,21 @@ export const providerHosts: ReadonlyArray<readonly [string, ViteHubHost]> = [
   ["AWS_LAMBDA_FUNCTION_NAME", "aws-lambda"],
 ]
 
+const runnerName = /^[a-z\d]+(?:-[a-z\d]+)*$/
+
+/** Whether `value` can name a runner, such as `"home"`. The name becomes part of a systemd unit name. */
+export function isRunnerName(value: unknown): value is string {
+  return typeof value === "string" && runnerName.test(value)
+}
+
+/** Returns the runner that `VITEHUB_RUNNER` builds for, or `undefined` in a build of the app. */
+export function resolveBuildRunner(env: Record<string, string | undefined> = process.env): string | undefined {
+  const runner = env.VITEHUB_RUNNER?.trim()
+  if (!runner) return
+  if (!isRunnerName(runner)) throw buildDiagnostics.INTERNAL_RUNNER_NAME_INVALID({ runner })
+  return runner
+}
+
 /**
  * Returns the ViteHub host that this process builds or runs on, or `undefined` when no variable names a host.
  * The order is `VITEHUB_HOST`, `NITRO_PRESET`, `SERVER_PRESET`, then the provider variables:
@@ -233,9 +248,10 @@ export function findProviderHostConflict(host: ViteHubHost, env: Record<string, 
 /**
  * Returns the host that `vitehub()` builds for. `vitehub deploy --host` sets `VITEHUB_HOST` with
  * `VITEHUB_HOST_SOURCE=cli`, and that host wins over the `host` option. Otherwise the `host` option wins, then
- * `detectHost()`, then `"node"`.
+ * `detectHost()`, then `"node"`. A runner build is always for `"node"`.
  */
 export function resolveBuildHost(configured: ViteHubHost | undefined, env: Record<string, string | undefined> = process.env): ViteHubHost {
+  if (resolveBuildRunner(env)) return "node"
   const fromCli = env.VITEHUB_HOST_SOURCE === "cli" ? hostFromNitroPreset(env.VITEHUB_HOST) : undefined
   return fromCli ?? configured ?? detectHost(env) ?? "node"
 }

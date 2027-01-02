@@ -40,6 +40,10 @@ export const buildDiagnostics = /*#__PURE__*/ defineDiagnostics({
     },
     INTERNAL_R0001: { ...dynamicError, fix: "Set `host` in `vitehub()`, or in the `vitehub` options of `nuxt.config.ts`, to `aws-lambda`, `cloudflare`, `deno`, `netlify`, `node`, or `vercel`. Or remove `host` so that ViteHub finds the host from the environment." },
     INTERNAL_R0002: { ...dynamicError, fix: ({ fix }: { message?: unknown, fix?: string }) => fix ?? "Build for a host that provides this capability, or set the option named in the message to `false`." },
+    INTERNAL_RUNNER_NAME_INVALID: {
+      why: ({ runner }: { runner: string }) => `[vitehub] VITEHUB_RUNNER=${JSON.stringify(runner)} is not a runner name.`,
+      fix: "Set `VITEHUB_RUNNER` to the `runner` of an Agent or a Schedule. A runner name has lowercase letters and digits, with single dashes between them, such as `home` or `build-box`.",
+    },
     INTERNAL_RUNTIME_PACKAGE_VERSION_CONFLICT: {
       why: ({ first, name, second }: { first: string, name: string, second: string }) => `[vitehub] One server function needs ${name} from two installations: ${first} and ${second}.`,
       fix: "Install one version of the package that the message names, for example with `pnpm dedupe` or an `overrides` entry in `package.json`, then build again.",

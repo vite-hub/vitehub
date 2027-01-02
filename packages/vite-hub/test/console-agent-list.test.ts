@@ -57,11 +57,15 @@ describe("console Agent list", () => {
     expect(resolveConsoleAgentCatalog({
       agents: ["support", "review", "support", " ", 3],
       invocationAgents: ["nightly-digest", "support", "", null, "nightly-digest"],
-    })).toEqual({ agents: ["support", "review"], historicalAgents: ["nightly-digest"] })
+    })).toEqual({ agents: ["support", "review"], historicalAgents: ["nightly-digest"], runners: new Map() })
+  })
+
+  it("reads the runner of each Agent that runs on another machine", () => {
+    expect(resolveConsoleAgentCatalog({ agents: ["learner", "support"], runners: { learner: "home" } }).runners).toEqual(new Map([["learner", "home"]]))
   })
 
   it("reads a response without invocation history", () => {
-    expect(resolveConsoleAgentCatalog({ agents: ["support"] })).toEqual({ agents: ["support"], historicalAgents: [] })
-    expect(resolveConsoleAgentCatalog(undefined)).toEqual({ agents: [], historicalAgents: [] })
+    expect(resolveConsoleAgentCatalog({ agents: ["support"] })).toEqual({ agents: ["support"], historicalAgents: [], runners: new Map() })
+    expect(resolveConsoleAgentCatalog(undefined)).toEqual({ agents: [], historicalAgents: [], runners: new Map() })
   })
 })

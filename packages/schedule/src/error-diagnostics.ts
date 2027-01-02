@@ -62,6 +62,14 @@ export const scheduleErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       why: ({ catchUp, retention }: { catchUp: string, retention: string }) => `Schedule \`retention\` is ${retention}, which is zero or shorter than the ${catchUp} that catch-up and restart recovery read back.`,
       fix: "Set `retention` in `hubSchedule()` or in `vitehub({ schedule })` to a duration longer than zero and not shorter than `runtime.catchUp`, or remove it to use the greater of 30 days and `runtime.catchUp`.",
     },
+    SCHEDULE_RUNNER_INVALID: {
+      why: ({ file }: { file: string }) => `The \`runner\` of the Schedule in ${file} is not a literal runner name.`,
+      fix: "Write `runner` as a string literal with lowercase letters and digits, and single dashes between them, such as `runner: \"home\"`. The build reads it from source.",
+    },
+    SCHEDULE_RUNNER_NEEDS_CRON: {
+      why: ({ file }: { file: string }) => `The Schedule in ${file} has \`runner\` and no \`cron\`. A runner has no Workflow, so nothing can start this Schedule.`,
+      fix: "Add `cron` to the Schedule, or remove `runner`.",
+    },
     SCHEDULE_RUNS_IN_WORKER_MEMORY: {
       why: "Static cron runs do not appear in `vitehub schedule runs` or the Console. The Worker keeps records for manual runs and runs of Schedules started with `useSchedule(name).start()` only in the isolate that wrote them, even with KV. The records are lost when that isolate stops.",
       fix: "Use Nitro-owned cron wakes with a Default Database, for example a D1 binding in `server/databases/default.ts`, to record runs. Otherwise, write what a run must keep, such as its result, to a Database or KV from its `run`.",

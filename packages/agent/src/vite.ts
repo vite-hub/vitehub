@@ -16,8 +16,8 @@ import { contributeProviderDeploymentOutput, createDefaultNetlifyOutputRoot, cre
 import { resolveDurabilityModule } from "@vite-hub/internal/durability"
 import { sqliteUrlInput } from "@vite-hub/runtime/durability"
 import { encodeProviderOutputAliases, resolveViteHubBundleDefines } from "@vite-hub/internal/build/bundle-options"
-import { scanModuleText } from "@vite-hub/internal/build/scan-module"
-import { flatAgentSourceSnapshotDir, resolveColocatedAgentWorkspaceRoot, resolveDiscoveredAgentSourceRoot, snapshotFlatAgentSources } from "@vite-hub/internal/build/colocated-agent-files"
+import { exportNames, scanModuleText } from "@vite-hub/internal/build/scan-module"
+import { setAgentProjectAliases, flatAgentSourceSnapshotDir, resolveColocatedAgentWorkspaceRoot, resolveDiscoveredAgentSourceRoot, snapshotFlatAgentSources } from "@vite-hub/internal/build/colocated-agent-files"
 import { providerOutputAliasSources, rebasePublishedProviderSourceLinks, removeProviderOutputArtifactDir, retainProviderOutputAliases, retainProviderOutputSources, rewriteRetainedProviderSourcePaths } from "@vite-hub/internal/build/provider-output-sources"
 import { copyNodeRuntimePackages } from "@vite-hub/internal/build/vercel-runtime-packages"
 import { hostFromNitroPreset } from "@vite-hub/internal/deployment"
@@ -56,7 +56,8 @@ import {
 import { discoverAgentChannelHandlers, discoverBuiltInChannelUses } from "./channel-env-discovery.ts"
 import { agentStateAuthTokenEnvNames, normalizeAgentOptions } from "./config.ts"
 import { agentDeploymentEnv } from "./deployment-env.ts"
-import { agentsMayDeclareWebhookPaths, assertAgentDefaultExport, discoverAgentDefinitions, discoverAgentEvalFiles, discoverAgentOptionsStarts, discoverOpenChannelAuthority, discoverProcessHostAgentNames, isFolderAgentDefinition } from "./discovery.ts"
+import { agentImportBindings, type AgentImportBindings, createAgentImportResolver, excludedAgentDeclarations, discoverProjectAgentDefinitions } from "./project-agent-definitions.ts"
+import { agentsMayDeclareWebhookPaths, assertAgentDefaultExport, discoverAgentDefinitions, discoverAgentEvalFiles, discoverAgentOptionsStarts, discoverOpenChannelAuthority, discoverProcessHostAgentNames, isFolderAgentDefinition, runnerAgentOptions } from "./discovery.ts"
 import { generatedAgentNameTypes, renderAgentNameTypes } from "./internal/agent-name-types.ts"
 import { removeAgentEvaliteConfig, resolveAgentEvalOptions, writeAgentEvaliteConfig } from "./internal/evalite-config.ts"
 import { resolveProviderRuntimePackages } from "./internal/provider-runtime-packages.ts"
@@ -125,7 +126,7 @@ interface AgentCliContributingPlugin {
     operations?: OperationContributions
     queues?: ContributionFactory
     providerOutput?: {
-      prepareSources: (sources: { resolve: (path: string) => string }) => Promise<void>
+      prepareSources: (sources: { resolve: (path: string) => string, runnerOnly?: boolean }) => Promise<void>
     }
   }
 }
@@ -613,21 +614,7 @@ function generatedAgentRouteCapabilities(options: AgentGeneratedImportOptions) {
   }
 }
 
-function discoverProjectAgentDefinitions(root: string, serverDirs = [join(root, "server")]): DiscoveredAgentDefinition[] {
-  const definitions = [
-    ...discoverAgentDefinitions({ mode: "vite-suffix", rootDir: root }),
-    ...discoverAgentDefinitions({ mode: "server-agents", scanDirs: serverDirs }),
-  ]
-  const unique = new Map<string, DiscoveredAgentDefinition>()
-  for (const definition of definitions) {
-    const existing = unique.get(definition.name)
-    if (existing && existing.handler !== definition.handler) {
-      throw agentDiagnostics.AGENT_B0002({ message: `[vitehub] Duplicate Agent name "${definition.name}" in ${existing.handler} and ${definition.handler}. Give each Agent a unique name.` })
-    }
-    unique.set(definition.name, definition)
-  }
-  return [...unique.values()]
-}
+export { createRunnerAgentImportCheck } from "./project-agent-definitions.ts"
 
 /** Lists each discovered Agent Definition with its name and file. Vite Doctor rules read it. */
 export function listAgentDefinitionFiles(root: string, serverDirs?: string[]): { name: string, handler: string }[] {
@@ -851,6 +838,7 @@ function warnOpenChannelAuthority(config: ViteHubHintsConfig, serverDirs = [join
   const definitions = discoverProjectAgentDefinitions(config.root, serverDirs)
   const channels = new Map(discoverAgentChannelModules(serverDirs).map(({ name, handler }) => [name, handler]))
   for (const definition of definitions) {
+    if (definition.runner) continue
     const capabilities = discoverOpenChannelAuthority(readSourceText(definition.handler), definition.handler, channels)
     if (capabilities.length) reportViteHubHint(config, agentDiagnostics.AGENT_CHANNELS_REFUSE_ALL_AUTHORS({
       agent: definition.name,
@@ -1335,9 +1323,9 @@ function inlineChannelNames(program: unknown, code: string, file: string): strin
   return [...names]
 }
 
-function inlineAgentChannelNames(definitions: ReadonlyArray<{ handler: string }>, channelFiles: ReadonlyArray<{ name: string }>): string[] {
+function inlineAgentChannelNames(definitions: ReadonlyArray<{ handler: string, runner?: string }>, channelFiles: ReadonlyArray<{ name: string }>): string[] {
   const files = new Set(channelFiles.map(channel => channel.name))
-  return [...new Set(definitions.flatMap((definition) => {
+  return [...new Set(definitions.filter(definition => !definition.runner).flatMap((definition) => {
     const code = readSourceText(definition.handler)
     return inlineChannelNames(scanModuleText(code, definition.handler).program, code, definition.handler)
   }))].filter(name => !files.has(name))
@@ -1345,6 +1333,7 @@ function inlineAgentChannelNames(definitions: ReadonlyArray<{ handler: string }>
 
 function listedAgentChannelNames(definitions: DiscoveredAgentDefinition[]): Set<string> {
   return new Set(definitions.flatMap((definition) => {
+    if (definition.runner) return []
     const code = readSourceText(definition.handler)
     return listedChannelNames(scanModuleText(code, definition.handler).program, code, definition.handler)
   }))
@@ -1400,12 +1389,37 @@ async function transformDiscoveredAgentDefinition(
   code: string,
   parse: (code: string) => unknown,
   file: string,
-  definition: DiscoveredAgentDefinition,
+  bindings: AgentImportBindings,
   channels: ReadonlyArray<{ handler: string, name: string }>,
   resolveModule?: NamedChannelModuleResolver,
+  runnerOnly = false,
 ): Promise<AgentTransformResult | undefined> {
-  const skills = readColocatedAgentSkills(definition.handler)
   const output = new MagicString(code)
+  const definition = bindings.get("default")
+  const remote = [...bindings].filter(([, item]) => item?.runner)
+  const onlyRemote = remote.length === bindings.size
+    && !exportNames(code, file).some(name => !bindings.has(name))
+    && !scanModuleText(code, file).program.body.some(statement => statement.type === "ExportAllDeclaration")
+  if (!onlyRemote && (bindings.size > 1 || remote.length || !definition)) {
+    for (const { start, end, replacement = "" } of excludedAgentDeclarations(code, file, bindings)) output.overwrite(start, end, replacement)
+  }
+  if (remote.length) {
+    const lines = [
+      `import { defineAgent as vitehubDefineRunnerAgent } from ${JSON.stringify(agentRuntimeModule("index"))}`,
+      `import { withDiscoveredAgentName as vitehubRunnerIdentity } from ${JSON.stringify(agentRuntimeModule("server/internal"))}`,
+    ]
+    for (const [binding, item] of remote) {
+      if (!item) continue
+      const agent = `vitehubRunnerIdentity(vitehubDefineRunnerAgent(${JSON.stringify(runnerAgentOptions(item))}), ${discoveredAgentIdentityArguments(item)})`
+      const local = `vitehubRunnerAgent${lines.length}`
+      lines.push(binding === "default" ? `export default ${agent}` : `const ${local} = ${agent}; export { ${local} as ${JSON.stringify(binding)} }`)
+    }
+    const stubs = lines.join("\n") + "\n"
+    if (onlyRemote) return agentTransformResult(output.overwrite(0, code.length, stubs))
+    output.prepend(stubs)
+  }
+  if (runnerOnly || !definition || definition.runner || definition.handler.replaceAll("\\", "/") !== file.replaceAll("\\", "/")) return agentTransformResult(output)
+  const skills = readColocatedAgentSkills(definition.handler)
   decorateDiscoveredAgentExport(output, code, parse, [
     ...declaredWorkspaceDecorators(definition),
     ...(skills ? [colocatedAgentSkillsDecorator(skills)] : []),
@@ -1415,21 +1429,29 @@ async function transformDiscoveredAgentDefinition(
   return agentTransformResult(output)
 }
 
+export async function prepareRunnerAgentSources(sources: { resolve: (path: string) => string }, root: string, serverDirs?: string[]): Promise<void> {
+  await prepareRetainedAgentSources(sources, discoverProjectAgentDefinitions(root, serverDirs), [], undefined, true)
+}
+
 async function prepareRetainedAgentSources(
   sources: { resolve: (path: string) => string },
   definitions: DiscoveredAgentDefinition[],
   channels: ReadonlyArray<{ handler: string, name: string }>,
   resolveModule?: NamedChannelModuleResolver,
+  runnerOnly = false,
 ): Promise<void> {
   const parse = await parseTypeScript()
-  for (const definition of definitions) {
-    const handler = sources.resolve(definition.handler)
-    if (handler === definition.handler || !existsSync(handler)) continue
-    const retainedChannels = channels.map(channel => ({ ...channel, handler: moduleImportSpecifier(handler, sources.resolve(channel.handler)) }))
-    const code = await readFile(handler, "utf8")
-    await namedAgentChannelModules(code, parse, definition.handler, channels, resolveModule)
-    const transformed = await transformDiscoveredAgentDefinition(code, parse, definition.handler, definition, retainedChannels)
-    if (transformed) await writeFile(handler, transformed.code, "utf8")
+  for (const [file, bindings] of agentImportBindings(definitions)) {
+    const definition = bindings.get("default")
+    const local = !runnerOnly && definition && !definition.runner && definition.handler.replaceAll("\\", "/") === file
+    if (!local && ![...bindings.values()].some(item => item?.runner)) continue
+    const retained = sources.resolve(file)
+    if (retained === file || !existsSync(retained)) continue
+    const code = await readFile(retained, "utf8")
+    if (local) await namedAgentChannelModules(code, parse, file, channels, resolveModule)
+    const retainedChannels = channels.map(channel => ({ ...channel, handler: moduleImportSpecifier(retained, sources.resolve(channel.handler)) }))
+    const transformed = await transformDiscoveredAgentDefinition(code, parse, file, bindings, retainedChannels, undefined, runnerOnly)
+    if (transformed) await writeFile(retained, transformed.code, "utf8")
   }
 }
 
@@ -1855,8 +1877,8 @@ async function generateAgentDeploymentCatalog(
   const entries = await Promise.all(definitions.map(async (definition, index) => {
     const moduleName = `agent${index}`
     const { sourceRootDir, projectSourceRoot } = resolveDiscoveredAgentSourceRoot(definition)
-    const colocatedInstructions = await resolveDeploymentColocatedInstructions(definition)
-    const colocatedSkills = readColocatedAgentSkills(definition.handler)
+    const colocatedInstructions = definition.runner ? undefined : await resolveDeploymentColocatedInstructions(definition)
+    const colocatedSkills = definition.runner ? undefined : readColocatedAgentSkills(definition.handler)
     const sourceArguments = `${JSON.stringify(sourceRootDir)}, ${JSON.stringify(colocatedInstructions)}, ${JSON.stringify(colocatedSkills)}, ${projectSourceRoot}`
     const agentExpression = `withWorkspaceSourceRoot(agentWithColocatedInstructions(resolveAgentModule(${moduleName}), ${JSON.stringify(colocatedInstructions)}), ${sourceArguments})`
     return {
@@ -2646,7 +2668,7 @@ async function writeAgentDenoServer(
   const channels = discoverAgentChannelModules(serverDirs)
   const sourceDefinitions = registryDefinitions ?? definitions
   const names = listedAgentChannelNames(sourceDefinitions)
-  if (names.size) {
+  if (names.size || sourceDefinitions.some(definition => definition.runner)) {
     const retainedSources = await retainProviderOutputSources({
       artifactDir: join(root, "agent/deno-sources"),
       paths: [...sourceDefinitions.map(definition => definition.handler), ...channels.filter(channel => names.has(channel.name)).map(channel => channel.handler)],
@@ -2977,6 +2999,7 @@ export function hubAgent(options?: AgentOptions): AgentVitePlugin {
   let recoveryDurability: AgentRecoveryDurabilityInput | undefined
   let processHostDurability: AgentProcessHostDurabilityInput | undefined
   let closeDiscoveryWatcher: (() => Promise<void>) | undefined
+  let agentDefinitionForTransform = createAgentImportResolver()
   let serverDirs: string[] | undefined
 
   function discoverHostedChannels(config: { root?: string }, agentServerDirs?: string[]) {
@@ -3187,6 +3210,9 @@ export function hubAgent(options?: AgentOptions): AgentVitePlugin {
       if (id.startsWith(excludedGatewayProviderPrefix)) return excludedGatewayProviderSources.get(id.slice(excludedGatewayProviderPrefix.length))
       return packageLoading.load(id, this.environment?.name)
     },
+    watchChange() {
+      agentDefinitionForTransform = createAgentImportResolver()
+    },
     async configureServer(server) {
       publishViteHubDevServer(server)
       let discoveryRefresh: Promise<void> | undefined
@@ -3297,17 +3323,8 @@ export function hubAgent(options?: AgentOptions): AgentVitePlugin {
         const normalizedId = id.split(/[?#]/, 1)[0]!.replace(/\\/g, "/")
         const typescriptModule = /\.(?:c|m)?[jt]s$/i.test(normalizedId)
         const definitionServerDirs = serverDirs ?? [join(resolved.root, "server")]
-        const serverProjectModule = definitionServerDirs.some(directory =>
-          normalizedId.startsWith(`${resolve(directory).replace(/\\/g, "/")}/`),
-        )
-        const projectModule = typescriptModule
-          && (serverProjectModule
-            || (!normalizedId.includes("/node_modules/") && normalizedId.startsWith(`${resolve(resolved.root).replace(/\\/g, "/")}/`)))
-        if (projectModule) {
-          const agentModule = /\.agent\.(?:c|m)?[jt]s$/i.test(normalizedId)
-            || definitionServerDirs.some(directory => normalizedId.startsWith(`${resolve(directory, "agents").replace(/\\/g, "/")}/`))
-          const definition = agentModule && discoverProjectAgentDefinitions(resolved.root, serverDirs)
-            .find(definition => definition.handler.replace(/\\/g, "/") === normalizedId)
+        if (typescriptModule) {
+          const definition = agentDefinitionForTransform(normalizedId, resolved.root, definitionServerDirs)
           if (definition) {
             const transformed = await transformDiscoveredAgentDefinition(code, value => this.parse(value), normalizedId, definition,
               discoverAgentChannelModules(definitionServerDirs), namedChannelModuleResolver(resolved!))
@@ -3333,6 +3350,7 @@ export function hubAgent(options?: AgentOptions): AgentVitePlugin {
       providerOutput: {
         async prepareSources(sources) {
           if (!resolved) return
+          if (sources.runnerOnly) return prepareRunnerAgentSources(sources, resolved.root, serverDirs)
           await prepareRetainedAgentSources(sources, discoverProjectAgentDefinitions(resolved.root, serverDirs),
             discoverAgentChannelModules(serverDirs ?? [join(resolved.root, "server")]), namedChannelModuleResolver(resolved))
         },
@@ -3367,10 +3385,7 @@ export function hubAgent(options?: AgentOptions): AgentVitePlugin {
         async transformAgentDefinition(code, id, { root, projectRoot = root, serverDirs, resolve: resolveId }) {
           const file = id.split(/[?#]/, 1)[0]!.replace(/\\/g, "/")
           const roots = serverDirs ?? [join(root, "server")]
-          if (!/\.agent\.(?:c|m)?[jt]s$/i.test(file)
-            && !roots.some(directory => file.startsWith(`${resolve(directory, "agents").replace(/\\/g, "/")}/`))) return
-          const definition = discoverProjectAgentDefinitions(root, serverDirs)
-            .find(definition => definition.handler.replace(/\\/g, "/") === file)
+          const definition = agentDefinitionForTransform(file, root, roots)
           if (!definition) return
           return await transformDiscoveredAgentDefinition(code, await parseTypeScript(), file, definition,
             discoverAgentChannelModules(roots), resolveId && applicationModuleResolver([root, projectRoot, ...roots], resolveId))
@@ -3429,6 +3444,7 @@ export function hubAgent(options?: AgentOptions): AgentVitePlugin {
       },
     },
     async config(config, environment) {
+      setAgentProjectAliases(config.root || process.cwd(), config.resolve?.alias)
       vitest = viteHubGeneratedOwner(config) === "vitest"
       const resolved = normalizeAgentOptions(agent)
       serverDirs = (config as typeof config & { [VITEHUB_SERVER_DIRS]?: string[] })[VITEHUB_SERVER_DIRS] ?? serverDirs
@@ -3655,6 +3671,7 @@ export function hubAgent(options?: AgentOptions): AgentVitePlugin {
       return result
     },
     async configResolved(config) {
+      setAgentProjectAliases(config.root, config.resolve?.alias)
       vitest = viteHubGeneratedOwner(config) === "vitest"
       if (config.command === "build") startViteHubHints(config)
       resolved = config
@@ -3787,6 +3804,7 @@ export function hubAgent(options?: AgentOptions): AgentVitePlugin {
           : []
         const parse = await parseTypeScript()
         const definitionSources = await Promise.all(definitions.map(async (definition) => {
+          if (definition.runner) return { definition, instructions: undefined, paths: [definition.handler] }
           const instructionDependencies = new Set<string>()
           const instructions = await readColocatedAgentInstructions(definition.handler, { dependencies: instructionDependencies })
           const skillsRoot = resolveColocatedAgentSkillsRoot(definition.handler)
@@ -3914,7 +3932,7 @@ export function hubAgent(options?: AgentOptions): AgentVitePlugin {
 export function discoverAgentDefinitionEntries(
   root: string,
   serverDirs?: string[],
-): Array<{ handler: string, name: string }> {
+): Array<{ handler: string, name: string, runner?: string }> {
   const resolvedServerDirs = serverDirs ?? [join(root, "server")]
   const entries = [
     ...discoverAgentDefinitions({ mode: "vite-suffix", rootDir: root }),
@@ -3928,6 +3946,7 @@ export function discoverAgentDefinitionEntries(
   return [...new Map(entries.map(definition => [definition.handler, {
     handler: definition.handler,
     name: definition.name,
+    ...(definition.runner ? { runner: definition.runner } : {}),
   }])).values()].sort((left, right) => left.name.localeCompare(right.name) || left.handler.localeCompare(right.handler))
 }
 

@@ -12,7 +12,6 @@ import { describeServerEnv } from "@vite-hub/env/server"
 import { buildEnvVariableNames, deploymentServerEnvRegistry, hubEnv } from "@vite-hub/env/vite"
 import { hubBundle } from "@vite-hub/bundle/vite"
 import { hubSource } from "@vite-hub/source/vite"
-import { parsePublicOrigin } from "@vite-hub/runtime/internal/public-url"
 import { viteHubHintsPlugin } from "@vite-hub/internal/hints"
 import { composeNitroCloudflareProviderOutput, contributeCloudflareProviderOutput, createProviderDeploymentOutputGenerationState, finalizeProviderDeploymentOutputs, useProviderOutputCatalog } from "@vite-hub/internal/build/deployment-output"
 import { collapseWranglerConfigFile, renderCloudflareWorkerEnvPlugin } from "@vite-hub/internal/build/cloudflare"
@@ -22,7 +21,7 @@ import { denoServerPackagesPlugin, finalizeDenoDeploymentOutput, type DenoServer
 import { nitroCacheBypass } from "@vite-hub/internal/build/nitro-cache-bypass"
 import { cloudflareResourceScope, createNativePackageLoading, createNoExternalAddition, generatedViteHubWatchIgnoredAddition, getDeploymentHost, getResolvedFeatureOptions, isProductionBuild, isServerEnvironment, resolveViteHubGeneratedRoot, resolveViteHubProjectRoot, setResolvedFeatureOptions, VITEHUB_DEPLOYMENT_HOST, VITEHUB_NITRO_CONFIG_CONTEXT, VITEHUB_PROJECT_ROOT, VITEHUB_SERVER_DIRS, workerdDependencyConfig } from "@vite-hub/internal/build/vite"
 import type { ViteHubCliContributingPlugin } from "@vite-hub/internal/cli"
-import { findProviderHostConflict, hostFromNitroPreset, normalizeNitroPreset, resolveBuildHost, resolveDeploymentPlan } from "@vite-hub/internal/deployment"
+import { findProviderHostConflict, hostFromNitroPreset, normalizeNitroPreset, resolveBuildHost, resolveBuildRunner, resolveDeploymentPlan } from "@vite-hub/internal/deployment"
 import { formatDiagnostic } from "nostics"
 
 import { viteHubTypesPlugin } from "./internal/types.ts"
@@ -86,6 +85,8 @@ import { viteHubDurabilityPlugin } from "./durability/vite.ts"
 import { viteHubEventLoopPlugin, type EventLoopWarningOptions } from "./event-loop-vite.ts"
 import { browserErrorsVitePlugin } from "./browser-errors-vite.ts"
 import { otlpIngestVitePlugin } from "./otlp-ingest-vite.ts"
+import { normalizePublicUrl } from "./public-url.ts"
+import { agentPlacementPlugin, runnerOptions, runnerPlugins } from "./runner-build.ts"
 import { logsVitePlugin } from "./logs-vite.ts"
 import { observabilityVitePlugin, type LogsOptions, type ObservabilityOptions } from "./observability-vite.ts"
 import { resolveConsoleSectionIds } from "./console/runtime/sections.ts"
@@ -1005,7 +1006,7 @@ function deploymentPlugins(
             }
             const systemdOptions = options.systemd === true || options.systemd === undefined ? {} : options.systemd || undefined
             const systemd = plan.host === "node" && systemdOptions
-              ? { drainMs: agentDrainMs(options.agent), name: systemdUnitName(systemdOptions, name), options: systemdOptions }
+              ? { drainMs: agentDrainMs(options.agent), name: systemdUnitName(systemdOptions, name, resolveBuildRunner()), options: systemdOptions }
               : undefined
             const compileCache = plan.host === "node" && options.node?.compileCache !== false
             const docker = plan.host === "node" && options.docker !== false
@@ -1207,12 +1208,6 @@ function hostBlobOptions(
     case "vercel": return fromHost({ ...configured, driver: "vercel" })
     default: throw viteHubErrorDiagnostics.VITE_HUB_R0084({ message: "[vitehub] Missing Blob driver for deployment host " + JSON.stringify(plan.host) + "." })
   }
-}
-
-function normalizePublicUrl(value: string): string {
-  const origin = parsePublicOrigin(value)
-  if (!origin) throw viteHubErrorDiagnostics.VITE_HUB_PUBLIC_URL_INVALID({ value: JSON.stringify(value) })
-  return origin
 }
 
 const addRuntimeNoExternal = createNoExternalAddition("@vite-hub/runtime")
@@ -1584,6 +1579,7 @@ function createViteHubPlugins(options: ViteHubOptions, reportVersionError: boole
       workspaceDependencyRuntimeImports,
     } as AgentPluginOptions))
   }
+  else if (options.agent === false) plugins.push(agentPlacementPlugin())
   if (options.browser) plugins.push(requireOptionalOwner(ownerModules.browserVite, "browser").hubBrowser(options.browser === true ? undefined : options.browser))
   if (options.channels) plugins.push(requireOptionalOwner(ownerModules.channelsVite, "channels").hubChannels(options.channels === true ? undefined : options.channels, { databaseImport: "vite-hub/database", operationsImport: "vite-hub/channels/operations", queueImport: "vite-hub/queue", serverImport: "vite-hub/channels/server" }))
   if (options.connections) {
@@ -1890,8 +1886,13 @@ export function viteHubPlugins(options: ViteHubOptions, reportVersionError = tru
     if (featureOptionsResolved(resolved)) return plain(configured)
     return withCmsStorePlugins(configured, plain, { auth: discoverAuth, onPlugins: guardFrameworkPlugins })
   }
-  if (featureOptionsResolved(options)) return create(options)
   const project = { projectRoot: resolveViteHubProjectRoot(process.cwd()), viteRoot: process.cwd() }
+  const runner = resolveBuildRunner()
+  if (runner) {
+    const resolved = runnerOptions(options, project)
+    return withPrintedDiagnostics(runnerPlugins(options, createViteHubPlugins(resolved, reportVersionError, layerAliases), runner, resolved, project))
+  }
+  if (featureOptionsResolved(options)) return create(options)
   const earlyOptions = { ...options, database: false as const }
   const rootPlugin = (rootOptions = earlyOptions, validate?: () => void) => withPrintedDiagnostics(definitionFeaturesRootPlugin(rootOptions, project, validate))
   const build = (configured: ViteHubOptions) => configured.auth === undefined

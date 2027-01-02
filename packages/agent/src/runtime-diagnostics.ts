@@ -882,6 +882,10 @@ export const agentDiagnostics = /*#__PURE__*/ defineDiagnostics({
       why: "[vitehub] A web chat route with `resumable.scope: \"shared\"` keeps its streams in the database of the Agent journal. This Agent has no journal, or keeps it in memory or a custom store.",
       fix: "Keep the Agent on the default journal with D1 or a shared `VITEHUB_AGENT_INVOCATIONS_DATABASE_URL`, or set `invocations: \"database\"`. Use `scope: \"process\"` when the chat runs in one process.",
     },
+    AGENT_RUNNER_RUN: {
+      why: ({ agent, runner }: { agent: string, runner: string }) => `[vitehub] The Agent ${JSON.stringify(agent)} runs on the runner ${JSON.stringify(runner)}, so this app cannot run it.`,
+      fix: ({ runner }: { runner: string }) => `Call the Agent from a Schedule with \`runner: ${JSON.stringify(runner)}\`, and build the server of that machine with \`VITEHUB_RUNNER=${runner} vite build\`. To run the Agent in this app, remove \`runner\` from its Agent Definition.`,
+    },
     AGENT_SKILL_FILE_PATH_INVALID: {
       why: ({ name, path }: { name: string, path?: string }) => path === undefined
         ? `[vitehub] Skill "${name}" has no SKILL.md.`

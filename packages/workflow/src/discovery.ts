@@ -1,8 +1,8 @@
-import { existsSync, readdirSync, statSync } from "node:fs"
+import { readdirSync, statSync } from "node:fs"
 import { relative } from "node:path"
 
 import { normalize, resolve } from "pathe"
-import { flatAgentProjectSourceRoot } from "@vite-hub/internal/build/colocated-agent-files"
+import { agentModuleBindings, flatAgentProjectSourceRoot, agentExportTargets } from "@vite-hub/internal/build/colocated-agent-files"
 
 import {
   createDirectoryDefinitionSource,
@@ -17,7 +17,7 @@ import {
   sortDefinitions,
 } from "@vite-hub/internal/definition-catalog"
 import { createModuleSuffixDefinitionSource } from "@vite-hub/internal/build/suffix-definitions"
-import { maskLiterals, scanModuleText } from "@vite-hub/internal/build/scan-module"
+import { argumentExpression, type Expression, findProperty, maskLiterals, scanModuleText, unwrapExpression } from "@vite-hub/internal/build/scan-module"
 import { deriveFromSource, readSourceText } from "@vite-hub/internal/source-files"
 
 import type { CollectedWorkflowContribution } from "./contributions.ts"
@@ -32,14 +32,10 @@ const stepFilePattern = /^\d+[.-].*\.(?:c|m)?[jt]s$/i
 const folderAgentFilePattern = /^agent\.(?:c|m)?[jt]s$/i
 const folderAgentIndexFilePattern = /^index\.(?:c|m)?[jt]s$/i
 const agentEvalFilePattern = /\.eval\.(?:c|m)?[jt]s$/i
-const optionsIdentifierPattern = /([A-Za-z_$][\w$]*)\b/y
 const driverExternalPattern = /(?:driver|(["'])driver\1)\s*:\s*(["'`])external\2\s*(?:,|})/y
 const runtimeShorthandPattern = /runtime\s*(?:,|})/y
 const runtimePropertyPattern = /runtime\s*:/y
 const quotedRuntimePropertyPattern = /["']runtime["']\s*:/y
-const exportDefaultReExportPattern = /\bexport\s+\{\s*default\s*\}\s+from\s*(["'])([^"']+)\1/g
-const exportDefaultReExportPrefixPattern = /export\s+\{\s*default\s*\}\s+from\b/y
-const importPrefixPattern = /import\b/y
 const agentWorkflowCallPattern = /^agentWorkflow\s*\(\s*(["'`])([^"'`]+)\1\s*\)$/
 
 function isWhitespaceCode(code: number): boolean {
@@ -84,33 +80,36 @@ function isSourceFile(file: string) {
   return sourceFilePattern.test(file) && isDefinitionSourceFile(file)
 }
 
-function findDefineAgentObjectStart(masked: string, start: number): number | undefined {
-  let index = start
-  while (index < masked.length && isWhitespaceCode(masked.charCodeAt(index))) index++
-  if (masked[index] === "<") {
-    let depth = 0
-    do {
-      if (masked[index] === "<") depth++
-      else if (masked[index] === ">" && masked[index - 1] !== "=") depth--
-      index++
-    } while (index < masked.length && depth > 0)
+function agentOptionsObject(source: string, file: string, name: string) {
+  const module = scanModuleText(source, file)
+  const { exported, resolveBinding } = agentModuleBindings(module, name)
+  const seen = new Set<Expression>()
+  function optionsFor(value: Expression | undefined, argument = false): Extract<Expression, { type: "ObjectExpression" }> | undefined {
+    const call = resolveBinding(value && unwrapExpression(value))
+    if (call?.type === "ConditionalExpression") {
+      if (seen.has(call)) return
+      seen.add(call)
+      const left = optionsFor(call.consequent, argument)
+      const right = optionsFor(call.alternate, argument)
+      seen.delete(call)
+      if (left && right && findProperty(left, "runner") && findProperty(right, "runner")) return left
+      return
+    }
+    if (argument) return call?.type === "ObjectExpression" ? call : undefined
+    if (call?.type !== "CallExpression") return
+    const factory = resolveBinding(call.callee)
+    if (factory?.type === "Identifier") {
+      if (!agentFactoryNames(source).includes(factory.name)) return
+    }
+    else if (factory?.type !== "MemberExpression" || factory.computed || factory.property.type !== "Identifier" || factory.property.name !== "defineAgent") return
+    return optionsFor(argumentExpression(call.arguments[0]), true)
   }
-  while (index < masked.length && isWhitespaceCode(masked.charCodeAt(index))) index++
-  if (masked[index++] !== "(") return undefined
-  while (index < masked.length && isWhitespaceCode(masked.charCodeAt(index))) index++
-  if (masked[index] === "{") return index
-  optionsIdentifierPattern.lastIndex = index
-  const options = optionsIdentifierPattern.exec(masked)?.[1]
-  if (options) {
-    const declaration = new RegExp(`\\b(?:const|let|var)\\s+${options}\\s*(?::(?:=>|[^=])*?)?=\\s*\\{`).exec(masked)
-    if (declaration) return declaration.index + declaration[0].lastIndexOf("{")
-  }
-  return undefined
+  return optionsFor(exported)
 }
 
 function agentFactoryNames(source: string): string[] {
   const names = new Set(["defineAgent"])
-  for (const match of source.matchAll(/\bimport\s*\{([^}]+)\}\s*from\s*["']@vite-hub\/agent["']/g)) {
+  for (const match of source.matchAll(/\bimport\s*\{([^}]+)\}\s*from\s*["']@?vite-hub\/agent["']/g)) {
     for (const specifier of match[1]!.split(",")) {
       const alias = /^\s*defineAgent\s+as\s+([A-Za-z_$][\w$]*)\s*$/.exec(specifier)?.[1]
       if (alias) names.add(alias)
@@ -119,49 +118,11 @@ function agentFactoryNames(source: string): string[] {
   return [...names]
 }
 
-function findAgentObjectStart(source: string, masked: string): number | undefined {
-  for (const factory of agentFactoryNames(source)) {
-    const inline = new RegExp(`\\bexport\\s+default\\s+${factory}\\b`).exec(masked)
-    if (inline) return findDefineAgentObjectStart(masked, inline.index + inline[0].length)
-  }
-
-  const exported = /\bexport\s+default\s+([A-Za-z_$][\w$]*)\b/.exec(masked)
-  if (!exported) return undefined
-  for (const factory of agentFactoryNames(source)) {
-    const declaration = new RegExp(`\\b(?:const|let|var)\\s+${exported[1]}\\s*(?::(?:=>|[^=])*?)?=\\s*${factory}\\b`).exec(masked)
-    if (declaration) return findDefineAgentObjectStart(masked, declaration.index + declaration[0].length)
-  }
-  return undefined
-}
-
 function hasExportedDefineAgent(source: string, masked: string): boolean {
   if (agentFactoryNames(source).some(factory => new RegExp(`\\bexport\\s+default\\s+${factory}\\b`).test(masked))) return true
   const exported = /\bexport\s+default\s+([A-Za-z_$][\w$]*)\b/.exec(masked)
   return Boolean(exported
     && agentFactoryNames(source).some(factory => new RegExp(`\\b(?:const|let|var)\\s+${exported[1]}\\s*(?::(?:=>|[^=])*?)?=\\s*${factory}\\b`).test(masked)))
-}
-
-function findUnmaskedSourceMatch(source: string, masked: string, pattern: RegExp, prefix: RegExp): RegExpMatchArray | undefined {
-  for (const match of source.matchAll(pattern)) {
-    prefix.lastIndex = match.index
-    if (prefix.test(masked)) return match
-  }
-  return undefined
-}
-
-function resolveAgentReExport(file: string, source: string, masked: string): string | undefined {
-  const direct = findUnmaskedSourceMatch(source, masked, exportDefaultReExportPattern, exportDefaultReExportPrefixPattern)
-  const exported = /\bexport\s+default\s+([A-Za-z_$][\w$]*)\b/.exec(masked)
-  const imported = exported && findUnmaskedSourceMatch(source, masked, new RegExp(`\\bimport\\s+${exported[1]}\\s+from\\s*(["'])([^"']+)\\1`, "g"), importPrefixPattern)
-  const specifier = direct?.[2] || imported?.[2]
-  if (!specifier?.startsWith(".")) return undefined
-  const target = resolve(file, "..", specifier)
-  const extensions = [".ts", ".mts", ".cts", ".js", ".mjs", ".cjs"]
-  const sourceTarget = target.replace(/\.(?:c|m)?js$/i, "")
-  for (const candidate of [target, ...extensions.map(extension => `${target}${extension}`), ...extensions.map(extension => `${sourceTarget}${extension}`), ...extensions.map(extension => resolve(target, `index${extension}`))]) {
-    if (existsSync(candidate) && statSync(candidate).isFile()) return candidate
-  }
-  return undefined
 }
 
 function maskSourceLiterals(source: string, file: string): string {
@@ -204,18 +165,21 @@ function readRuntimePropertyValue(source: string, masked: string, index: number)
   }
 }
 
-function extractAgentRuntime(file: string, seen = new Set<string>()): { masked?: string, raw?: string } | undefined {
+function extractAgentRuntime(file: string, seen = new Set<string>(), name = "default"): { masked?: string, raw?: string } | undefined {
   if (seen.has(file)) return undefined
   seen.add(file)
   const source = readSourceText(file)
   const masked = maskSourceLiterals(source, file)
-  const start = findAgentObjectStart(source, masked)
-  if (start === undefined) {
-    const target = resolveAgentReExport(file, source, masked)
-    if (target) return extractAgentRuntime(target, seen)
+  const options = agentOptionsObject(source, file, name)
+  if (!options) {
+    const targets = agentExportTargets(file, source, name)
+    if (targets.length === 1 && targets[0]) return extractAgentRuntime(targets[0].file, seen, targets[0].name)
+    if (targets.some(target => target && !extractAgentRuntime(target.file, new Set(seen), target.name))) return undefined
     if (hasExportedDefineAgent(source, masked)) return {}
     return /\bexport\s+default\s+[A-Za-z_$][\w$]*Agent\b/.test(masked) ? {} : undefined
   }
+  if (findProperty(options, "runner")) return undefined
+  const start = options.start
   const uncommented = sourceWithoutComments(source, file)
   let depth = 0
   let previous = ""
@@ -386,10 +350,10 @@ function scanFolderAgentEntries(scanDirs: string[]): FolderAgentScanEntry[] {
     const localTargets: Array<{ normalized: string, target: string }> = []
     for (const file of files) {
       const source = readSourceText(file)
-      const target = resolveAgentReExport(file, source, maskSourceLiterals(source, file))
-      const relativeTarget = target && normalize(relative(resolve(file, ".."), target))
-      if (target && relativeTarget && relativeTarget !== ".." && !relativeTarget.startsWith("../")) {
-        localTargets.push({ normalized: normalize(target), target })
+      for (const target of agentExportTargets(file, source)) {
+        if (!target) continue
+        const relativeTarget = normalize(relative(resolve(file, ".."), target.file))
+        if (relativeTarget !== ".." && !relativeTarget.startsWith("../")) localTargets.push({ normalized: normalize(target.file), target: target.file })
       }
     }
     return { agentsDir, files, localTargets }

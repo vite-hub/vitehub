@@ -150,7 +150,7 @@ The build fails with `SCHEDULE_B0008` when a name matches no schedule.
 
 ## Define a static schedule
 
-A Static Schedule Definition is a file in `server/schedules/<name>.ts` whose `cron` the build reads to write host cron entries, as in [Write the schedule](/docs/schedule/get-started#write-the-schedule). Cron uses UTC unless you set `timeZone`, and the file name is the schedule name.
+A Static Schedule Definition is a file in `server/schedules/<name>.ts` whose `cron` the build reads to write host cron entries, as in [Write the schedule](/docs/schedule/get-started#write-the-schedule). Cron uses UTC unless you set `timeZone`, and the file name is the schedule name. To run a Schedule on your own machine instead of the app host, set `runner` to a literal machine name and build with `VITEHUB_RUNNER`. See [Run an Agent on your own machine](/docs/hosts/runners).
 
 ## Schedule Definition options
 
@@ -158,6 +158,7 @@ A Static Schedule Definition is a file in `server/schedules/<name>.ts` whose `cr
 | --- | --- | --- | --- |
 | `cron` | `string` | Yes | Five-field cron expression, evaluated in `timeZone`. |
 | `run` | `ScheduleRunFunction` | Yes | Function called with the run context. |
+| `runner` | `string` | No | Literal runner name, such as `'home'`. Leaves the Schedule out of the app build and runs it on that machine instead. |
 | `schema` | Standard Schema | No | Checks the `payload` of `start()` and `run()`. Only a Definition without `cron` takes one. |
 | `manual` | `boolean` | No | Set `false` to stop `vitehub schedule run`, Console invocation, and `useSchedule(name).run()` from running this definition outside its cron. Defaults to `true`. |
 | `timeZone` | `string` | No | IANA time zone of `cron`, such as `Europe/Madrid`. Defaults to `UTC`. Works on every host. |

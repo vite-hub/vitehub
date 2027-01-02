@@ -17,7 +17,7 @@ import { createNitroServerKit } from "@vite-hub/internal/nitro-kit"
 
 import { scheduleDeploymentEnv } from "./deployment-env.ts"
 import { collectScheduleContributions } from "./contributions.ts"
-import { assertStaticScheduleCron, discoverScheduleDefinitions, discoverStartableScheduleDefinitions, isServerScheduleDefinition, scheduleTimerWorkflowContributions } from "./discovery.ts"
+import { assertStaticScheduleCron, discoverCronCatalog, discoverScheduleDefinitions, discoverStartableScheduleDefinitions, isServerScheduleDefinition, scheduleTimerWorkflowContributions } from "./discovery.ts"
 import { writeScheduleTypes } from "./registry-types.ts"
 import { inspectScheduleDefinitions } from "./inspect.ts"
 import { getVercelSchedulePath } from "./integrations/vercel.ts"
@@ -240,13 +240,15 @@ function hasVitePlugin(plugins: readonly unknown[] | undefined, name: string): b
 
 function resolveCronOverrides(
   value: unknown,
-  definitions: DiscoveredScheduleDefinition[] | undefined,
+  definitions: DiscoveredScheduleDefinition[],
+  all: DiscoveredScheduleDefinition[] | undefined,
 ): ScheduleCronOverrides | undefined {
   if (value === undefined) return
   if (!isObject(value) || Array.isArray(value)) {
     throw scheduleErrorDiagnostics.SCHEDULE_B0008({ message: "Schedule `cron` must map Schedule names to cron strings, such as `{ cleanup: \"0 0 * * *\" }`." })
   }
-  const names = definitions && new Set(definitions.map(definition => definition.name))
+  const names = all && new Set(all.map(definition => definition.name))
+  const selected = new Set(definitions.map(definition => definition.name))
   const overrides: Record<string, string> = {}
   for (const [name, cron] of Object.entries(value)) {
     if (typeof cron !== "string" || !cron.trim()) {
@@ -255,7 +257,7 @@ function resolveCronOverrides(
     if (names && !names.has(name)) {
       throw scheduleErrorDiagnostics.SCHEDULE_B0008({ message: `Schedule \`cron\` names "${name}", but no Schedule has that name. Schedules: ${[...names].map(entry => `"${entry}"`).join(", ") || "none"}.` })
     }
-    overrides[name] = cron
+    if (selected.has(name)) overrides[name] = cron
   }
   return overrides
 }
@@ -823,8 +825,8 @@ function selectHostCronDefinitions(definitions: DiscoveredScheduleDefinition[], 
   return resolveProcessRuntimeOptions(options.runtime) && options.providerOutput !== "nitro" ? [] : selectNitroScheduleDefinitions(definitions, options)
 }
 
-async function inspectScheduleResources(definitions: DiscoveredScheduleDefinition[], options: ScheduleOptions, output: { nitro: boolean, standalone: DiscoveredScheduleDefinition[] }): Promise<ViteHubResourceSummary[]> {
-  const overrides = resolveCronOverrides(options.cron, definitions)
+async function inspectScheduleResources({ definitions, all }: ReturnType<typeof discoverCronCatalog>, options: ScheduleOptions, output: { nitro: boolean, standalone: DiscoveredScheduleDefinition[] }): Promise<ViteHubResourceSummary[]> {
+  const overrides = resolveCronOverrides(options.cron, definitions, all)
   const nitro = await readDefinitionCrons(output.nitro ? selectHostCronDefinitions(definitions, options) : [], overrides)
   const standalone = await readDefinitionCrons(output.standalone.filter(definition => !nitro.has(definition.name)), overrides)
   const resource = (definition: string, cron: string, inStandalone: boolean): ViteHubResourceSummary => ({
@@ -877,7 +879,7 @@ export async function createScheduleNitroConfig(options: ScheduleNitroConfigOpti
   // SAFETY: Only `hubSchedule()` passes the internal `contributions` field; public callers leave it undefined.
   const contributions = (options as InternalScheduleNitroConfigOptions).contributions
     ?? await collectScheduleContributions(options.plugins, { projectRoot: roots.projectRoot, root: roots.viteRoot, serverDirs: options.serverDirs })
-  const definitions = discoverScheduleDefinitions({
+  const { definitions, all } = discoverCronCatalog({
     contributions,
     rootDir: roots.viteRoot,
     serverDirs: options.serverDirs,
@@ -890,7 +892,7 @@ export async function createScheduleNitroConfig(options: ScheduleNitroConfigOpti
     serverDirs: options.serverDirs,
     serverRootDir: roots.projectRoot,
   })
-  const cronOverrides = resolveCronOverrides(options.cron, (options as InternalScheduleNitroConfigOptions).preliminary ? undefined : definitions)
+  const cronOverrides = resolveCronOverrides(options.cron, definitions, internal.preliminary ? undefined : all)
   const installNitroPlugin = shouldInstallNitroSchedulePlugin(definitions, options, startableDefinitions.length)
   const nitroPreset = readNitroPreset(options.nitro)
   const nitroDefinitions = selectHostCronDefinitions(definitions, options)
@@ -1012,8 +1014,12 @@ export function hubSchedule(options: ScheduleOptions = {}): ScheduleVitePlugin {
     return { contributions, rootDir: roots.viteRoot, serverDirs: dirs, serverRootDir: roots.projectRoot }
   }
 
+  function registryCatalog() {
+    return projectRoot && viteRoot ? discoverCronCatalog(discoveryOptionsFor({ projectRoot, viteRoot })) : { all: [], definitions: [] }
+  }
+
   function discoverRegistrySchedules() {
-    return projectRoot && viteRoot ? discoverScheduleDefinitions(discoveryOptionsFor({ projectRoot, viteRoot })) : []
+    return registryCatalog().definitions
   }
 
   async function syncDiscovery(roots: ReturnType<typeof resolveSchedulePluginRoots>, plugins: readonly unknown[] | undefined, checkWorkflow = false) {
@@ -1176,9 +1182,9 @@ export function hubSchedule(options: ScheduleOptions = {}): ScheduleVitePlugin {
       const rootDir = projectRoot ?? config.root
       let artifactDir: string | undefined
       try {
-        const discovered = discoverRegistrySchedules()
+        const { definitions: discovered, all } = registryCatalog()
         const definitions = emitStandaloneProviderOutput ? discovered : []
-        const cron = resolveCronOverrides(options.cron, discovered)
+        const cron = resolveCronOverrides(options.cron, discovered, all)
         const crons = await readDefinitionCrons(definitions, cron)
         const prepareWorkflow = definitions.length
           ? ((config.plugins ?? []) as WorkflowVitePlugin[])
@@ -1307,12 +1313,13 @@ export function hubSchedule(options: ScheduleOptions = {}): ScheduleVitePlugin {
         const host = nitroPreset
           ? resolveHost({ nitro: { preset: nitroPreset } })
           : (resolved && getDeploymentHost(resolved)) ?? resolveHost({ nitro: Reflect.get(resolved ?? {}, "nitro") })
-        const definitions = discoverRegistrySchedules()
+        const catalog = registryCatalog()
+        const { definitions } = catalog
         const standaloneHost = resolveHost({ nitro: nitroPreset ? { preset: nitroPreset } : Reflect.get(resolved ?? {}, "nitro") })
         const standalone = emitStandaloneProviderOutput && (standaloneHost === undefined || standaloneHost === "cloudflare")
           ? definitions.filter(definition => !standaloneProviderSource || definition.source === standaloneProviderSource)
           : []
-        return await inspectScheduleResources(definitions, options, { nitro: host === "cloudflare", standalone })
+        return await inspectScheduleResources(catalog, options, { nitro: host === "cloudflare", standalone })
       },
     }),
   } satisfies ViteHubInspectionPluginMetadata & DurabilityPluginMetadata & { operations: readonly OperationContributionEntry[] }

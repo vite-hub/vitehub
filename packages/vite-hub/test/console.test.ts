@@ -885,6 +885,23 @@ describe("Agent invocation console", () => {
     })
   })
 
+  it("names the runner of an Agent and has no chat for it", async () => {
+    const invocations = defineAgentInvocations({ store: createMemoryAgentInvocationStore() })
+    installConsoleInvocations("/project", invocations)
+    const standIn = { driver: "external", runner: "home" } as const
+    installConsoleAgentDefinitions([
+      { definition: defineAgent(standIn), fallbackName: "learner" },
+      { definition: defineAgent({ driver: { run: () => "ok" } }), fallbackName: "support" },
+    ], { invoke: true, projectRoot: "/project" })
+
+    await expect(listConsoleAgents()).resolves.toEqual({
+      agents: ["learner", "support"],
+      invocation: { support: { profiles: [] } },
+      invocationAgents: [],
+      runners: { learner: "home" },
+    })
+  })
+
   it("serves Agent names without paging through invocation summaries", async () => {
     const store = createMemoryAgentInvocationStore()
     await store.create({
@@ -1214,6 +1231,10 @@ describe("Agent invocation console", () => {
     await expect(invocationHandler(detailEvent(running.id, { action: "cancel" }))).resolves.toMatchObject({ outcome: "terminal", status: "completed" })
     await expect(getConsoleInvocationDetail(detailEvent(running.id))).resolves.toMatchObject({
       invocation: { actions: { cancel: { available: true }, delete: { available: true }, rerun: { available: true, prompt: "Compile the digest." } } },
+    })
+    installAgent(defineAgent({ driver: "external" }), "support", { invoke: true, projectRoot: root })
+    await expect(getConsoleInvocationDetail(detailEvent(running.id))).resolves.toMatchObject({
+      invocation: { actions: { cancel: { available: false }, delete: { available: true }, rerun: { available: false } } },
     })
     await expect(invocationHandler(detailEvent(running.id, { action: "delete" }))).resolves.toEqual({ id: running.id, outcome: "deleted" })
     await expect(definition.invocations?.getSummary(running.id)).resolves.toBeUndefined()

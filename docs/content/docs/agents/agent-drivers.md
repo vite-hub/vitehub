@@ -217,6 +217,8 @@ export default defineAgent({
 
 Import completed runs into the journal with [`importAgentSession()`](/docs/agents/invocations#import-a-session-that-ran-elsewhere). Because an external Agent has no runtime, `runAgent()`, `streamAgent()`, and `startAgentInvocation()` fail with `AGENT_EXTERNAL_DRIVER_RUN` before writing a record, and setting `runtime` fails with `AGENT_EXTERNAL_DRIVER_RUNTIME`. ViteHub creates no Workflow for it, so a Workflow can share its name. Workspace commands such as `vitehub agent dev --agent coding-agent "!pnpm test"` still run because they do not start the Driver.
 
+To keep an Agent's Driver in the same project and run it on your own machine instead of the app host, set `runner` in `defineAgent()`. See [Run an Agent on your own machine](/docs/hosts/runners).
+
 ## Use a provider-backed Driver
 
 Provider-backed Drivers run a coding agent CLI such as Codex, Claude Code, Gemini CLI, or OpenCode through [ai-harnesses](https://github.com/onmax/ai-harnesses). ViteHub still owns Agents, Capabilities, Workspaces, Invocations, lifecycle events, and session cursor upgrades from SQLite.

@@ -101,6 +101,8 @@ export type NormalizedAgentDriver<
     /** A process outside the app runs the Agent. ViteHub keeps its journal and never runs it. */
     kind: "external"
     output?: undefined
+    /** The machine that runs the Agent, from `runner` in its Agent Definition. */
+    runner?: string
   }
 )
 
@@ -595,6 +597,7 @@ export function normalizeAgentDriver<
 >(options: AgentSettings<TRuntimeConfig, CALL_OPTIONS, TInvokerProfile>): NormalizedAgentDriver<TRuntimeConfig, CALL_OPTIONS> {
   // SAFETY: AgentSettings is an object contract; normalization validates its driver member before returning it.
   const record = options as Record<string, unknown>
+  if (record.driver === "external" && typeof record.runner === "string") return { kind: "external", runner: record.runner }
   // SAFETY: normalizeExplicitAgentDriver validates the runtime shape; options carries the matching compile-time driver contract.
   if (hasOwnDefined(record, "driver")) return normalizeExplicitAgentDriver(record.driver) as NormalizedAgentDriver<TRuntimeConfig, CALL_OPTIONS>
   throw agentDiagnostics.AGENT_R0497({ message: "[vitehub] Agent Driver is required. Expected a provider Driver such as codexDriver(), claudeCodeDriver(), or geminiDriver(), \"external\", or a custom { model }, { run }, or { ask } driver." })

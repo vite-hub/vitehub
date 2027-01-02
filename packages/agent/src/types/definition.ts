@@ -76,6 +76,7 @@ type AgentSharedSettings<
   invocations?: AgentInvocationsSetting
   messages?: AgentMessageChannelSettings<TRuntimeConfig>
   name?: string
+  runner?: string
   runtime?: AgentRuntimeBinding
   runEvents?: AgentRunEvents
   uiMessageStream?: AgentUIMessageStreamProjectionResolver<TRuntimeConfig, CALL_OPTIONS, TContextValues>

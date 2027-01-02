@@ -206,6 +206,7 @@ A child Agent's `data` or `intercept` replaces the parent's. Schemas and interce
 | `runtime` | Selects inline (`false`) or Workflow-backed hosted execution. |
 | `invocations` | Selects the [Invocation journal](/docs/agents/invocation-storage) and its storage policy. |
 | `hooks` | Observes input, completion, failure, Capability lifecycle, or hook execution. Finish and error hooks act on the Channel message through [`event.message`](/docs/channels/hooks#act-on-the-channel-message-in-hooks). |
+| `runner` | Names your own machine that [runs the Agent](/docs/hosts/runners) in place of the app host. |
 | `runEvents` | Publishes application-owned progress for an Invocation with a stable run ID. |
 | `name`, `description`, `version` | Explicit discovery and inspection metadata. |
 | `cli.capabilities` | Turns Capability-contributed CLI commands on or off. |

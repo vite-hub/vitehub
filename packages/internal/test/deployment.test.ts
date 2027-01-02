@@ -11,6 +11,8 @@ import {
   detectHost,
   findProviderHostConflict,
   hostFromNitroPreset,
+  resolveBuildHost,
+  resolveBuildRunner,
   resolveDeploymentPlan,
 } from "../src/deployment.ts"
 import { getHostingProvider } from "../src/hosting.ts"
@@ -247,5 +249,18 @@ describe("built-in deployment plans", () => {
     const manifest = await readJson(resolve(rootDir, "custom-netlify", "deployment.json"))
     expect(manifest.output).toEqual({ ...plan.output, directory: "custom-netlify", entry: "v1/functions/server/server.mjs" })
     expect(existsSync(resolve(rootDir, "custom-netlify", "functions"))).toBe(false)
+  })
+})
+
+describe("runner build", () => {
+  it("reads the runner from VITEHUB_RUNNER and builds for Node", () => {
+    expect(resolveBuildRunner({ VITEHUB_RUNNER: " home " })).toBe("home")
+    expect(resolveBuildHost("cloudflare", { VITEHUB_RUNNER: "home" })).toBe("node")
+    expect(resolveBuildRunner({ VITEHUB_RUNNER: "" })).toBeUndefined()
+    expect(resolveBuildHost("cloudflare", {})).toBe("cloudflare")
+  })
+
+  it.each(["Home", "home server", "../home", "-home"])("rejects VITEHUB_RUNNER=%s", (runner) => {
+    expect(() => resolveBuildRunner({ VITEHUB_RUNNER: runner })).toThrow(expect.objectContaining({ code: "INTERNAL_RUNNER_NAME_INVALID" }))
   })
 })

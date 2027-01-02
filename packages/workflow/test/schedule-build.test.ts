@@ -25,6 +25,8 @@ beforeEach(() => generated.mockClear())
 describe("Workflow preparation for Schedule", () => {
   it.each([true, false])("retains each reused build's Workflow sources and aliases with resolved forwarded directories %j", async (retainForwardedDirs) => {
     const plugin = hubWorkflow({ driver: "vercel" })
+    const prepareSources = vi.fn()
+    const contributor = { name: "test-provider", vitehub: { providerOutput: { prepareSources } } }
     const roots: string[] = []
     onTestFinished(async () => {
       await Promise.all(roots.map(root => rm(root, { recursive: true, force: true })))
@@ -41,7 +43,7 @@ describe("Workflow preparation for Schedule", () => {
       const input: UserConfig & { [VITEHUB_SERVER_DIRS]?: string[] } = {
         root,
         build: { outDir: "dist" },
-        plugins: [],
+        plugins: [contributor],
         resolve: { alias: [{ find: "build-alias", replacement: join(root, "alias.ts") }] },
         [VITEHUB_SERVER_DIRS]: [server],
       }
@@ -54,6 +56,8 @@ describe("Workflow preparation for Schedule", () => {
     const artifacts = await Promise.all(configs.map(config =>
       plugin.vitehub?.workflow?.prepareScheduleRuntime?.(join(config.root, "artifact"), config),
     ))
+    expect(prepareSources).toHaveBeenCalledTimes(configs.length)
+    expect(prepareSources).toHaveBeenCalledWith(expect.objectContaining({ runnerOnly: true }))
     for (const [index, runtime] of artifacts.entries()) {
       expect(runtime).toBeDefined()
       const name = index === 0 ? "first" : "second"
@@ -67,6 +71,8 @@ describe("Workflow preparation for Schedule", () => {
 
   it.each([true, false])("uses each environment config and owning catalog when the clone retains private metadata %j", async (retainPrivateMetadata) => {
     const plugin = hubWorkflow({ driver: "vercel" })
+    const prepareSources = vi.fn()
+    const contributor = { name: "test-provider", vitehub: { providerOutput: { prepareSources } } }
     const roots: string[] = []
     onTestFinished(async () => {
       await Promise.all(roots.map(root => rm(root, { recursive: true, force: true })))
@@ -81,7 +87,7 @@ describe("Workflow preparation for Schedule", () => {
       await writeFile(join(server, "workflows", `${name}.ts`), 'import { defineWorkflow } from "@vite-hub/workflow"\nexport default defineWorkflow({ run: async () => "ok" })\n')
       const input: UserConfig & { [VITEHUB_SERVER_DIRS]?: string[] } = {
         root,
-        plugins: [],
+        plugins: [contributor],
         [VITEHUB_SERVER_DIRS]: [server],
       }
       await (plugin.config as { handler: (config: UserConfig, env: { command: string }) => Promise<void> }).handler(input, { command: "build" })
@@ -125,6 +131,8 @@ describe("Workflow preparation for Schedule", () => {
         bundleDefines: config.define,
       }))
     }
+    expect(prepareSources).toHaveBeenCalledTimes(configs.length)
+    expect(prepareSources).toHaveBeenCalledWith(expect.objectContaining({ runnerOnly: true }))
     for (const [index, root] of roots.entries()) {
       const name = index === 0 ? "first" : "second"
       const registry = await readFile(join(root, ".vitehub/workflow/registry-runtime.mjs"), "utf8")

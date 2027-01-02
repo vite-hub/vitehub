@@ -95,6 +95,8 @@ export interface AgentInspectionDriverMetadata {
   kind: AgentDriverKind | "unknown"
   model?: AgentInspectionModelMetadata
   provider?: AgentInspectionProviderMetadata
+  /** The machine that runs the Agent, when the Agent Definition names one in `runner`. */
+  runner?: string
 }
 
 export interface AgentInspectionConfigMetadata {

@@ -61,8 +61,8 @@ export function systemdStopTimeoutSeconds(drainMs: number): number {
   return Math.ceil(drainMs / 1000) + shutdownOverheadSeconds
 }
 
-export function systemdUnitName(options: SystemdOptions, deploymentName: string): string {
-  const name = options.name ?? deploymentName
+export function systemdUnitName(options: SystemdOptions, deploymentName: string, runner?: string): string {
+  const name = [options.name ?? deploymentName, runner].filter(Boolean).join("-")
   if (!unitName.test(name)) invalid(`systemd.name ${JSON.stringify(name)} may use only letters, digits, and "_.:-".`)
   return name
 }

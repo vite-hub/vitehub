@@ -407,6 +407,22 @@ export const viteHubErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       why: ({ value }: { value: string }) => `\`redirects.trailingSlash\` must be \`"add"\` or \`"remove"\`, but it is ${value}.`,
       fix: "Set `redirects.trailingSlash` to `\"remove\"` to redirect `/pricing/` to `/pricing`, or to `\"add\"` for the other way. Leave it out to keep paths as they are.",
     },
+    VITE_HUB_RUNNER_EMPTY: {
+      why: ({ runner }: { runner: string }) => `[vitehub] VITEHUB_RUNNER=${runner}, but no Agent and no Schedule of this project has \`runner: ${JSON.stringify(runner)}\`.`,
+      fix: "Set `VITEHUB_RUNNER` to the `runner` of an Agent or a Schedule, or remove the variable to build the app.",
+    },
+    VITE_HUB_RUNNER_FEATURE_OFF: {
+      why: ({ feature, importer, runner }: { feature: string, importer: string, runner: string }) => `[vitehub] ${importer} uses ${feature} of the app, but the build for the runner ${JSON.stringify(runner)} has no ${feature}.`,
+      fix: "Read and write the data of the app through its API or its MCP server, or move the code to an Agent or a Schedule without `runner`.",
+    },
+    VITE_HUB_RUNNER_NUXT: {
+      why: ({ runner }: { runner: string }) => `[vitehub] VITEHUB_RUNNER=${runner} builds only Agents and Schedules, and a Nuxt build always includes the app.`,
+      fix: "Add a `vite.config.ts` that has only `vitehub()`, with the ViteHub options of the app, and run `vite build` for the runner.",
+    },
+    VITE_HUB_RUNNER_PRESET: {
+      why: ({ preset }: { preset: string }) => `[vitehub] A runner is a standalone Node.js server, but \`nitro()\` or \`nitro.config\` sets the preset ${JSON.stringify(preset)}.`,
+      fix: "Remove the Nitro preset, and set the host of the app with `vitehub({ host })`.",
+    },
     VITE_HUB_SANDBOX_CLI_DRAIN_TIMEOUT_INVALID: {
       why: "[vitehub] --drain-timeout must be a non-negative number of milliseconds.",
       fix: "Pass `--drain-timeout` or set `VITEHUB_SANDBOX_DRAIN_TIMEOUT_MS` to a whole number of milliseconds from 0 to 2147483647.",

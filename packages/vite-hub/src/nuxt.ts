@@ -28,13 +28,13 @@ import { drizzleBuildCheckPlugin } from "./internal/drizzle-build-check.ts"
 import { withPrintedDiagnostics } from "./hook-errors.ts"
 import { nitroCacheBypass } from "@vite-hub/internal/build/nitro-cache-bypass"
 import { createFileUrlPlugin } from "@vite-hub/internal/build/rolldown"
-import { hostFromNitroPreset, normalizeNitroPreset, resolveBuildHost, resolveDeploymentPlan } from "@vite-hub/internal/deployment"
+import { hostFromNitroPreset, normalizeNitroPreset, resolveBuildHost, resolveBuildRunner, resolveDeploymentPlan } from "@vite-hub/internal/deployment"
 import { cloudflareExportConditions } from "./deployment.ts"
 import { isPlainObject as isRecord } from "@vite-hub/internal/object"
-import { nuxtPageRoutes } from "@vite-hub/bundle/vite"
+import { nuxtPageRoutes, type BundleVitePlugin, type NuxtPageLike } from "@vite-hub/bundle/vite"
 import { createEnvImportAliases } from "@vite-hub/env/vite"
 import { mergeGeneratedSourceNitroConfig, type GeneratedSourceHandler } from "@vite-hub/source/vite"
-import { createLogger, mergeConfig } from "vite"
+import { createLogger, mergeConfig, type ConfigEnv, type HookHandler, type Plugin, type PluginOption, type ResolvedConfig, type UserConfig, type ViteDevServer } from "vite"
 
 import { isIncludedNitroPlugin } from "@vite-hub/internal/build/included-nitro-registry"
 import { resolveCloudflareNames, resolveDeploymentIdentity } from "./internal/deployment-identity.ts"
@@ -64,13 +64,11 @@ import { filterPluginOptions, flattenPlugins, pluginOptionHasName } from "./nuxt
 import { nuxtConsolePluginDiscovery } from "./console/nuxt-plugin-discovery.ts"
 import { assertConsoleAccess, assertConsoleProductionAuth, resolveConsoleOptions, resolveConsoleUrl, consoleInvocationRootPlugin, consoleAppModuleId, consoleOperationContributions, resolveConsoleAccessBuild, resolveGeneratedConsoleApp, reloadGeneratedServerModule, type ConsoleInvocationRootState } from "./console/vite.ts"
 
-import type { BundleVitePlugin, NuxtPageLike } from "@vite-hub/bundle/vite"
 import type { DatabaseNuxtIntegrationOptions } from "@vite-hub/database"
 import type { CommentsVitePlugin } from "@vite-hub/comments/vite"
 import type { EnvDeclarations } from "@vite-hub/env"
 import type { resolveKVViteConfig } from "@vite-hub/kv/vite"
 import type { WorkflowVitePlugin } from "@vite-hub/workflow/vite"
-import type { ConfigEnv, HookHandler, Plugin, PluginOption, ResolvedConfig, UserConfig, ViteDevServer } from "vite"
 import { viteHubErrorDiagnostics } from "./error-diagnostics.ts"
 import { configFilePlugin, layerViteHubOptions, loadVitehubConfig, withDefaultHost } from "./config-file.ts"
 import { assertViteHubOptions } from "./option-checks.ts"
@@ -842,6 +840,8 @@ function assertSupportedNuxt(nuxt: NuxtLike): void {
 }
 
 const viteHubNuxtModule: ViteHubNuxtModule = async function viteHubNuxtModule(inlineOptions, nuxtInstance): Promise<void> {
+  const runner = resolveBuildRunner()
+  if (runner) throw viteHubErrorDiagnostics.VITE_HUB_RUNNER_NUXT({ runner })
   if (!nuxtInstance) return
   // SAFETY: Nuxt supplies this module callback with its instance; NuxtLike describes only the members this integration uses.
   const nuxt = nuxtInstance as NuxtLike

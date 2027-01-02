@@ -31,13 +31,15 @@ function agentNameList(value: unknown): string[] {
 /**
  * Reads the Console agents response. `agents` are the registered Agents.
  * `historicalAgents` are names that appear only in invocation history, such as retired jobs.
+ * `runners` maps an Agent that runs on another machine to the name of its runner.
  */
 export function resolveConsoleAgentCatalog(
   value: Readonly<Record<string, unknown>> | undefined,
-): { agents: string[], historicalAgents: string[] } {
+): { agents: string[], historicalAgents: string[], runners: Map<string, string> } {
   const agents = agentNameList(value?.agents)
   const historicalAgents = agentNameList(value?.invocationAgents).filter(name => !agents.includes(name))
-  return { agents, historicalAgents }
+  const runners = new Map(Object.entries(value?.runners ?? {}).filter((entry): entry is [string, string] => typeof entry[1] === "string"))
+  return { agents, historicalAgents, runners }
 }
 
 export function readConsoleAgentListOpen(storage?: ConsoleAgentListStorage): boolean {

@@ -34,7 +34,7 @@ import type {
   AgentDefinition,
   AgentDriverKind,
 } from "../types.ts"
-import { baseAgentDriverKind } from "../definition/base-agent-keys.ts"
+import { baseAgentDriver, baseAgentDriverKind } from "../definition/base-agent-keys.ts"
 
 export interface AgentWorkflowPayloadFields<CALL_OPTIONS> {
   journalAgentName?: string
@@ -212,15 +212,24 @@ export async function portableAgentWorkflowInput<CALL_OPTIONS>(input: AgentRunIn
 
 const workspaceCommandRun = Symbol.for("vitehub.agentWorkspaceCommandRun")
 
+/** The external Driver of an Agent that runs outside the app, with the `runner` that runs it. */
+export function externalAgentDriver(agent: unknown): { runner?: string } | undefined {
+  if (!hasAgentDefinition(agent)) return
+  // SAFETY: defineBaseAgent sets these private Driver fields on every Agent Definition.
+  const { [baseAgentDriver]: driver, [baseAgentDriverKind]: kind } = agent as { [baseAgentDriver]?: { runner?: string }, [baseAgentDriverKind]?: AgentDriverKind }
+  return kind === "external" ? { runner: driver?.runner } : undefined
+}
+
 /**
  * An Agent with `driver: "external"` runs outside the app. Fail before ViteHub writes an activity or a journal record.
  * A Dev Loop Workspace command (`vitehub agent dev "!cmd"`) does not start the Driver, so it can still use the Workspace.
  */
 export function assertAgentRunsInApp(agent: unknown, context: Pick<AgentRuntimeContext, "agentIdentity">): void {
-  if (!hasAgentDefinition(agent) || Reflect.get(agent, workspaceCommandRun) === true) return
-  // SAFETY: defineBaseAgent sets this private Driver kind on every Agent Definition.
-  if ((agent as { [baseAgentDriverKind]?: AgentDriverKind })[baseAgentDriverKind] !== "external") return
-  throw agentDiagnostics.AGENT_EXTERNAL_DRIVER_RUN({ agent: agentInvocationName(agent, context) ?? "agent" })
+  const driver = externalAgentDriver(agent)
+  if (!driver || !hasAgentDefinition(agent) || Reflect.get(agent, workspaceCommandRun) === true) return
+  const name = agentInvocationName(agent, context) ?? "agent"
+  if (driver.runner) throw agentDiagnostics.AGENT_RUNNER_RUN({ agent: name, runner: driver.runner })
+  throw agentDiagnostics.AGENT_EXTERNAL_DRIVER_RUN({ agent: name })
 }
 
 /** Run the Agent as a durable Workflow, optionally with a named Workflow definition. */

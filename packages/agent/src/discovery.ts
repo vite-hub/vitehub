@@ -2,18 +2,12 @@ import { readdirSync } from "node:fs"
 import { basename, dirname, extname, isAbsolute, relative, resolve } from "node:path"
 import { transformWithOxc } from "vite"
 
-import {
-  createDirectoryDefinitionSource,
-  discoverDefinitions,
-  isGitRepositoryDirectory,
-  listMatchingFiles,
-  mergeDefinitions,
-  normalizeSuffixDefinitionName,
-} from "@vite-hub/internal/definition-catalog"
+import { createDirectoryDefinitionSource, discoverDefinitions, isGitRepositoryDirectory, listMatchingFiles, mergeDefinitions, normalizeSuffixDefinitionName } from "@vite-hub/internal/definition-catalog"
 import { argumentExpression, exportNames, findProperty, moduleTokens, objectProperties, scanModuleText, scanSourceFile, staticValue, unwrapExpression, walk } from "@vite-hub/internal/build/scan-module"
 import { createModuleSuffixDefinitionSource } from "@vite-hub/internal/build/suffix-definitions"
 import { deriveFromSource, readSourceText } from "@vite-hub/internal/source-files"
-import { flatAgentProjectSourceRoot } from "@vite-hub/internal/build/colocated-agent-files"
+import { agentExportTargets, agentModuleBindings, flatAgentProjectSourceRoot } from "@vite-hub/internal/build/colocated-agent-files"
+import { isRunnerName, resolveBuildRunner } from "@vite-hub/internal/deployment"
 
 import type { CallExpression, Expression, Node, ObjectExpression, Program, ScannedModule } from "@vite-hub/internal/build/scan-module"
 
@@ -217,7 +211,7 @@ export async function discoverProcessHostAgentNames(definitions: readonly Discov
     return fromExport(file, "default")
   }
   const names: string[] = []
-  for (const definition of definitions) if (await usesPreset(definition.handler)) names.push(definition.name)
+  for (const definition of definitions) if (!definition.runner && await usesPreset(definition.handler)) names.push(definition.name)
   return names.sort()
 }
 
@@ -380,7 +374,7 @@ function agentOptions({ call, scope }: AgentFactoryCall): { node: ObjectExpressi
   return node.type === "ObjectExpression" ? { node, scope: at } : undefined
 }
 
-function defaultAgentCalls({ calls, module, scope }: AgentModule): AgentFactoryCall[] | undefined {
+function defaultAgentCalls({ calls, module, scope }: AgentModule, binding = "default"): (AgentFactoryCall | undefined)[] | undefined {
   let exported: Expression | undefined
   for (const statement of module.program.body) {
     if (statement.type === "ExportDefaultDeclaration") {
@@ -393,11 +387,12 @@ function defaultAgentCalls({ calls, module, scope }: AgentModule): AgentFactoryC
       }
     }
   }
-  const results = (expression: Expression, at: Scope, seen: Set<Binding>): AgentFactoryCall[] => {
+  const results = (expression: Expression, at: Scope, seen: Set<Binding>): (AgentFactoryCall | undefined)[] => {
     const { node, scope: from } = resolveValue(expression, at, seen)
     if (node.type === "ConditionalExpression") return [...results(node.consequent, from, new Set(seen)), ...results(node.alternate, from, new Set(seen))]
-    return calls.filter(entry => entry.call === node)
+    return [calls.find(entry => entry.call === node)]
   }
+  if (binding !== "default") exported = agentModuleBindings(module, binding).exported
   return exported && results(exported, scope, new Set())
 }
 
@@ -415,9 +410,66 @@ function declaresOwnedWorkspace(options: ObjectExpression, scope: Scope): boolea
 function isWorkspaceAgentDefinition(source: string, file: string): boolean {
   const agentModule = readAgentModule(source, file)
   return (defaultAgentCalls(agentModule) ?? agentModule.calls).some((call) => {
-    const options = agentOptions(call)
+    const options = call && agentOptions(call)
     return options !== undefined && declaresOwnedWorkspace(options.node, options.scope)
   })
+}
+
+function agentLiteral(definition: DiscoveredAgentDefinition, name: string): { value: unknown } | undefined {
+  const seen = new Set<string>()
+  function literals(expression: Expression, scope: Scope, visited = new Set<Binding>()): ({ value: unknown } | undefined)[] {
+    const { node, scope: at } = resolveValue(expression, scope, visited)
+    if (node.type === "ConditionalExpression") {
+      return [...literals(node.consequent, at, new Set(visited)), ...literals(node.alternate, at, new Set(visited))]
+    }
+    if (node.type !== "ObjectExpression" || !findProperty(node, name)) return [undefined]
+    return [{ value: literalOption(node, name, at) }]
+  }
+  function read(file: string, binding: string): ({ value: unknown } | undefined)[] {
+    const key = JSON.stringify([file, binding])
+    if (seen.has(key)) return [undefined]
+    seen.add(key)
+    const source = readSourceText(file)
+    const targets = agentExportTargets(file, source, binding)
+    const values = targets.map(target => target && read(target.file, target.name))
+    seen.delete(key)
+    if (values.every(value => value !== undefined)) return values.flat()
+    const agentModule = readAgentModule(source, file)
+    const calls = defaultAgentCalls(agentModule, binding) ?? (binding === "default" ? agentModule.calls : [])
+    if (!calls.length) return [undefined]
+    return calls.flatMap((call, index) => {
+      if (values[index]) return values[index]
+      const argument = call && argumentExpression(call.call.arguments[0])
+      return call && argument ? literals(argument, call.scope) : [undefined]
+    })
+  }
+  const values = read(definition.handler, "default")
+  const declared = values.find(value => value !== undefined)
+  if (name === "runner" && declared && values.some(value => value?.value !== declared.value)) {
+    throw agentDiagnostics.AGENT_RUNNER_INVALID({ agent: definition.name, file: definition.handler })
+  }
+  return declared
+}
+
+export function selectRunnerAgents(definitions: DiscoveredAgentDefinition[]): DiscoveredAgentDefinition[] {
+  const target = resolveBuildRunner()
+  return definitions.flatMap((definition) => {
+    const declared = agentLiteral(definition, "runner")
+    if (!declared) return target ? [] : [definition]
+    const runner = declared.value
+    if (!isRunnerName(runner)) throw agentDiagnostics.AGENT_RUNNER_INVALID({ agent: definition.name, file: definition.handler })
+    if (target) return runner === target ? [definition] : []
+    return [{ handler: definition.handler, name: definition.name, runner, source: definition.source === "vite-suffix" ? "vite-suffix" : "server-agents" }]
+  })
+}
+
+/** The options of the Agent that stands in for an Agent of a runner in the app build. */
+export function runnerAgentOptions(definition: DiscoveredAgentDefinition): Record<string, unknown> {
+  const literals = ["name", "description", "version"].flatMap((name) => {
+    const value = agentLiteral(definition, name)?.value
+    return typeof value === "string" ? [[name, value]] : []
+  })
+  return { ...Object.fromEntries(literals), driver: "external", runner: definition.runner }
 }
 
 /** The start offsets of the options objects of the `defineAgent()` calls in a module. */
@@ -621,7 +673,7 @@ function agentFileMayDeclareWebhookPaths(source: string, file: string): boolean 
  * `declared-webhook-route` middleware is only omitted when every Agent is provably free of custom webhook paths.
  */
 export function agentsMayDeclareWebhookPaths(definitions: readonly DiscoveredAgentDefinition[]): boolean {
-  return definitions.some(definition => agentFileMayDeclareWebhookPaths(readSourceText(definition.handler), definition.handler))
+  return definitions.some(definition => !definition.runner && agentFileMayDeclareWebhookPaths(readSourceText(definition.handler), definition.handler))
 }
 
 function resolveProperty(options: ObjectExpression, name: string, scope: Scope): Expression | undefined {
@@ -895,10 +947,15 @@ export async function assertAgentDefaultExport(definition: Pick<DiscoveredAgentD
   throw agentDiagnostics.AGENT_DEFINITION_EXPORT_MISSING({ file, name: definition.name })
 }
 
-export function discoverAgentDefinitions(options:
+type DiscoverAgentDefinitionsOptions =
   | { mode?: "vite-suffix", rootDir: string, scanDirs?: string[] }
   | { mode: "server-agents", rootDir?: string, scanDirs: string[] }
-): DiscoveredAgentDefinition[] {
+
+export function discoverAgentDefinitions(options: DiscoverAgentDefinitionsOptions): DiscoveredAgentDefinition[] {
+  return selectRunnerAgents(discoverAllAgentDefinitions(options))
+}
+
+export function discoverAllAgentDefinitions(options: DiscoverAgentDefinitionsOptions): DiscoveredAgentDefinition[] {
   if (options.mode === "server-agents") {
     const folderDefinitions = discoverFolderAgentDefinitions(options.scanDirs)
     const folderAgentDirs = new Set(folderDefinitions.map(definition => dirname(definition.handler)))
