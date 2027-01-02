@@ -680,9 +680,9 @@ async function runDrizzleKit(
     const dropped = await reset.drop()
     if (dropped !== 0) return dropped
   }
-  const generated: { database: ResolvedDrizzleDatabaseConfig, migrationsDir: string, foldersBefore: string[] }[] = []
+  const generated: { database: ResolvedDrizzleDatabaseConfig, migrationsDir: string, destination: string, foldersBefore: string[] }[] = []
   const stagingDirs: string[] = []
-  const pendingFolders: { source: string, destination: string }[] = []
+  const published: string[] = []
   try {
     let postgresMigrated = false
     for (const run of runs) {
@@ -755,7 +755,7 @@ async function runDrizzleKit(
         if (snapshot !== 0) return snapshot
       }
       if (feature === "generate" && migrationsDir && destination && run.database) {
-        generated.push({ database: run.database, migrationsDir: destination, foldersBefore })
+        generated.push({ database: run.database, migrationsDir, destination, foldersBefore })
         if (config && !args.includes("--custom")) {
           const candidates = (await listMigrationFolders(migrationsDir)).filter(name => !foldersBefore.includes(name)
             && existsSync(join(migrationsDir, name, "migration.sql")) && existsSync(join(migrationsDir, name, "snapshot.json")))
@@ -766,22 +766,31 @@ async function runDrizzleKit(
           const [folder] = candidates
           if (!folder) continue
           const dir = join(migrationsDir, folder)
-          pendingFolders.push({ source: dir, destination: join(destination, folder) })
           if (!await checkNewTableForeignKeys(config, run.database, context, { alias: getAlias?.(), bin: drizzleKitBin, dir, migrationsDir })) return 1
         }
       }
     }
-    for (const { source, destination } of pendingFolders) {
-      await mkdir(dirname(destination), { recursive: true })
-      await mkdir(destination)
-      await cp(source, destination, { recursive: true, force: false, errorOnExist: true })
+    for (const { database, migrationsDir, destination, foldersBefore } of generated) {
+      await addContributedMigrations(config, database, migrationsDir, context, foldersBefore, destination)
+      if (destination === migrationsDir) continue
+      for (const folder of await listMigrationFolders(migrationsDir)) {
+        if (foldersBefore.includes(folder)) continue
+        const target = join(destination, folder)
+        await mkdir(destination, { recursive: true })
+        await mkdir(target)
+        published.push(target)
+        await cp(join(migrationsDir, folder), target, { recursive: true, force: false, errorOnExist: true })
+      }
     }
+  }
+  catch (error) {
+    await Promise.all(published.map(path => rm(path, { recursive: true, force: true })))
+    throw error
   }
   finally {
     for (const path of stagingDirs) await rm(path, { recursive: true, force: true })
   }
-  for (const { database, migrationsDir, foldersBefore } of generated) {
-    await addContributedMigrations(config, database, migrationsDir, context, foldersBefore)
+  for (const { database, destination: migrationsDir } of generated) {
     if (database.dialect === "sqlite" && database.cloudflare) {
       const { recordD1MigrationNames } = await import("./internal/d1-migrations.ts")
       recordD1MigrationNames(migrationsDir)
@@ -815,7 +824,7 @@ async function checkNewTableForeignKeys(
   return false
 }
 
-async function addContributedMigrations(config: ResolvedDBViteConfig | undefined, database: ResolvedDrizzleDatabaseConfig, migrationsDir: string, context: ViteHubCliContext, foldersBefore: readonly string[]): Promise<void> {
+async function addContributedMigrations(config: ResolvedDBViteConfig | undefined, database: ResolvedDrizzleDatabaseConfig, migrationsDir: string, context: ViteHubCliContext, foldersBefore: readonly string[], destination: string): Promise<void> {
   const contributed = config?.migrationContributionsByDatabase?.[database.name] ?? []
   if (!config || !contributed.length) return
   const { describeContributedMigration, orderGeneratedMigrations, planContributedMigrations, writeExtensionMigrations, writeContributedMigrations } = await import("./internal/contributed-migrations.ts")
@@ -826,7 +835,7 @@ async function addContributedMigrations(config: ResolvedDBViteConfig | undefined
   const folders = writeContributedMigrations(migrationsDir, pending, database.dialect)
   for (const folder of [...early, ...folders]) {
     const migration = plan.pending.find(item => item.key === folder.slice(15))!
-    context.stdout.write(`[vitehub] Database "${database.name}": added the migration ${relative(config.rootDir, join(migrationsDir, folder))} from ${describeContributedMigration(migration)}.\n`)
+    context.stdout.write(`[vitehub] Database "${database.name}": added the migration ${relative(config.rootDir, join(destination, folder))} from ${describeContributedMigration(migration)}.\n`)
   }
 }
 
