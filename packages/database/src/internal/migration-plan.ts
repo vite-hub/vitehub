@@ -441,7 +441,7 @@ export async function readMigrationPlan(
       const adopted = ledger.adopted.map(migration => ({ from: migration.from, name: migration.tag }))
       const checked = withoutNewTableDataLoss(pending)
       const accepted = await withoutEmptyDatabaseDataLoss(checked, () => isEmptySqlite(query, [ledger.table], true))
-      const d1BatchThrough = checked.findLast((file, index) => file.dataLoss.length > accepted[index]!.dataLoss.length)?.name
+      const d1BatchThrough = accepted === checked ? undefined : pending.findLast(file => file.dataLoss.length)?.name
       return [undefined, { adopted, applied: ledger.applied.size, ...d1BatchThrough && { d1BatchThrough }, database: database.name, pending: accepted, target: describeTarget(target, options.projectRoot) }]
     }
     const missing = target.kind === "local" && !existsSync(target.path)

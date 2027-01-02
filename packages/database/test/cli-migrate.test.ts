@@ -1641,14 +1641,15 @@ describe("vitehub database migrate with D1 over HTTP", () => {
     const files = {
       "0000_init.sql": "CREATE TABLE notes (id INTEGER PRIMARY KEY, tags TEXT);",
       "0001_copy.sql": "UPDATE notes SET tags = (SELECT json_group_array(value) FROM json_each(notes.tags));",
-      "0002_drop.sql": "ALTER TABLE notes DROP COLUMN tags;",
+      "0002_drop.sql": "ALTER TABLE notes DROP COLUMN tags; CREATE TABLE scratch (id INTEGER);",
+      "0003_cleanup.sql": "DROP TABLE scratch;",
     }
     const project = await handwrittenD1Project(files)
     const empty = await createFakeD1(project.rootDir)
     vi.stubGlobal("fetch", empty.fetch)
     await expect(project.migrate(["--dry-run"])).resolves.toMatchObject({ exitCode: 0, stderr: "" })
     vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
-      if (String(init.body).includes("DROP COLUMN tags")) return Response.json({ success: false }, { status: 400 })
+      if (String(init.body).includes("DROP TABLE scratch")) return Response.json({ success: false }, { status: 400 })
       return empty.fetch(url, init)
     })
     await expect(project.migrate()).resolves.toMatchObject({ exitCode: 1 })
