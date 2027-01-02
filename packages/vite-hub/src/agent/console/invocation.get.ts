@@ -79,7 +79,7 @@ function actionError(statusCode: number, statusMessage: string): Error {
   return consoleHttpError(statusCode, viteHubErrorDiagnostics.VITE_HUB_R0046({ message: statusMessage }))
 }
 
-function ingestedActions(invocation: AgentInvocationRecord): ConsoleInvocationActions {
+function journalOnlyActions(invocation: AgentInvocationRecord): ConsoleInvocationActions {
   return {
     cancel: { available: false },
     delete: getConsoleInvocations().supportsDelete
@@ -90,9 +90,9 @@ function ingestedActions(invocation: AgentInvocationRecord): ConsoleInvocationAc
 }
 
 function invocationActions(invocation: AgentInvocationRecord): ConsoleInvocationActions | undefined {
-  if (invocation.origin === "otlp") return ingestedActions(invocation)
+  if (invocation.origin === "otlp") return journalOnlyActions(invocation)
   const agent = invocation.agentName ? getConsoleAgentDefinition(invocation.agentName) : undefined
-  if (!agent) return
+  if (!agent) return invocation.agentName && getConsoleAgentDefinition(invocation.agentName, "journal") ? journalOnlyActions(invocation) : undefined
   const input = terminalStatuses.has(invocation.status)
     ? agentInvocationRerunInput(invocation)
     : { available: false, reason: "invocation-not-terminal" } as const
@@ -129,7 +129,7 @@ async function deleteConsoleInvocationAction(event: ConsoleRequestEvent, body: u
   const invocations = getConsoleInvocations()
   const summary = await invocations.getSummary(id)
   if (!summary) throw notFound()
-  if (summary.origin !== "otlp" && (!summary.agentName || !getConsoleAgentDefinition(summary.agentName))) throw actionError(403, "Deleting this invocation requires Console invoke access for its Agent.")
+  if (summary.origin !== "otlp" && (!summary.agentName || !getConsoleAgentDefinition(summary.agentName, "journal"))) throw actionError(403, "Deleting this invocation requires Console invoke access for its Agent.")
   if (!invocations.supportsDelete) throw actionError(409, "This invocation store does not support deletion.")
   const outcome = await invocations.delete(id)
   if (outcome === "not-found") throw notFound()

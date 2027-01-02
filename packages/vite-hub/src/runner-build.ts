@@ -84,8 +84,29 @@ export function runnerPlugins(options: ViteHubOptions, plugins: readonly PluginO
   ]
 }
 
-function runnerBuildPlugin(runner: string, { agent, schedule }: ViteHubOptions): Plugin {
+export function agentPlacementPlugin(): Plugin {
   let checkImport: ((file: string) => void) | undefined
+  return {
+    name: "vite-hub/agent-placement",
+    enforce: "pre",
+    configResolved(config) {
+      // SAFETY: ViteHub sets the shared server directories during configuration.
+      const serverDirs = (config as typeof config & { [VITEHUB_SERVER_DIRS]?: string[] })[VITEHUB_SERVER_DIRS]
+      const dirs = (serverDirs ?? [resolve(config.root, "server")]).map(dir => resolve(dir, "agents").replace(/\\/g, "/") + "/")
+      checkImport = (file) => {
+        if (/\.agent\.[cm]?[jt]s$/i.test(file) || dirs.some(dir => file.startsWith(dir))) {
+          ownerModules.agentVite?.assertRunnerAgentImport(file, config.root, serverDirs)
+        }
+      }
+    },
+    load(id) {
+      checkImport?.(id.split(/[?#]/, 1)[0]!.replace(/\\/g, "/"))
+      return null
+    },
+  }
+}
+
+function runnerBuildPlugin(runner: string, { agent, schedule }: ViteHubOptions): Plugin {
   return {
     name: "vite-hub/runner-build",
     enforce: "pre",
@@ -113,21 +134,9 @@ function runnerBuildPlugin(runner: string, { agent, schedule }: ViteHubOptions):
       const serverRootDir = typeof schedule === "object" && schedule.projectRoot
         ? resolveViteHubProjectRoot(config.root, { projectRoot: schedule.projectRoot })
         : rootDir
-      if (!agent) {
-        const dirs = (serverDirs ?? [resolve(config.root, "server")]).map(dir => resolve(dir, "agents").replace(/\\/g, "/") + "/")
-        checkImport = (file) => {
-          if (/\.agent\.[cm]?[jt]s$/i.test(file) || dirs.some(dir => file.startsWith(dir))) {
-            ownerModules.agentVite?.assertRunnerAgentImport(file, config.root, serverDirs)
-          }
-        }
-      }
       const hasAgents = agent && ownerModules.agentVite?.discoverAgentDefinitionEntries(config.root, serverDirs).length
       const hasSchedules = schedule && ownerModules.scheduleVite?.discoverScheduleDefinitions({ rootDir: config.root, serverDirs, serverRootDir }).length
       if (!hasAgents && !hasSchedules) throw viteHubErrorDiagnostics.VITE_HUB_RUNNER_EMPTY({ runner })
-    },
-    load(id) {
-      checkImport?.(id.split(/[?#]/, 1)[0]!.replace(/\\/g, "/"))
-      return null
     },
     resolveId(source, importer) {
       const feature = appDataImports.get(source)

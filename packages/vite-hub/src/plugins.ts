@@ -86,7 +86,7 @@ import { viteHubEventLoopPlugin, type EventLoopWarningOptions } from "./event-lo
 import { browserErrorsVitePlugin } from "./browser-errors-vite.ts"
 import { otlpIngestVitePlugin } from "./otlp-ingest-vite.ts"
 import { normalizePublicUrl } from "./public-url.ts"
-import { runnerOptions, runnerPlugins } from "./runner-build.ts"
+import { agentPlacementPlugin, runnerOptions, runnerPlugins } from "./runner-build.ts"
 import { logsVitePlugin } from "./logs-vite.ts"
 import { observabilityVitePlugin, type LogsOptions, type ObservabilityOptions } from "./observability-vite.ts"
 import { resolveConsoleSectionIds } from "./console/runtime/sections.ts"
@@ -1579,6 +1579,7 @@ function createViteHubPlugins(options: ViteHubOptions, reportVersionError: boole
       workspaceDependencyRuntimeImports,
     } as AgentPluginOptions))
   }
+  else if (options.agent === false) plugins.push(agentPlacementPlugin())
   if (options.browser) plugins.push(requireOptionalOwner(ownerModules.browserVite, "browser").hubBrowser(options.browser === true ? undefined : options.browser))
   if (options.channels) plugins.push(requireOptionalOwner(ownerModules.channelsVite, "channels").hubChannels(options.channels === true ? undefined : options.channels, { databaseImport: "vite-hub/database", operationsImport: "vite-hub/channels/operations", queueImport: "vite-hub/queue", serverImport: "vite-hub/channels/server" }))
   if (options.connections) {

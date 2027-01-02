@@ -20,7 +20,7 @@ import { scanModuleText } from "@vite-hub/internal/build/scan-module"
 import { flatAgentSourceSnapshotDir, resolveColocatedAgentWorkspaceRoot, resolveDiscoveredAgentSourceRoot, snapshotFlatAgentSources } from "@vite-hub/internal/build/colocated-agent-files"
 import { providerOutputAliasSources, rebasePublishedProviderSourceLinks, removeProviderOutputArtifactDir, retainProviderOutputAliases, retainProviderOutputSources, rewriteRetainedProviderSourcePaths } from "@vite-hub/internal/build/provider-output-sources"
 import { copyNodeRuntimePackages } from "@vite-hub/internal/build/vercel-runtime-packages"
-import { hostFromNitroPreset, resolveBuildRunner } from "@vite-hub/internal/deployment"
+import { hostFromNitroPreset } from "@vite-hub/internal/deployment"
 import { registerViteHubNitroDevEndpoint, renderViteHubNitroDevHandler } from "@vite-hub/internal/dev-endpoint"
 import { ownModule } from "@vite-hub/internal/build/paths"
 import { writeFileIfChanged } from "@vite-hub/internal/definition-catalog"
@@ -56,7 +56,8 @@ import {
 import { discoverAgentChannelHandlers, discoverBuiltInChannelUses } from "./channel-env-discovery.ts"
 import { agentStateAuthTokenEnvNames, normalizeAgentOptions } from "./config.ts"
 import { agentDeploymentEnv } from "./deployment-env.ts"
-import { agentsMayDeclareWebhookPaths, assertAgentDefaultExport, discoverAgentDefinitions, discoverAgentEvalFiles, discoverAgentOptionsStarts, discoverAllAgentDefinitions, discoverOpenChannelAuthority, discoverProcessHostAgentNames, isFolderAgentDefinition, runnerAgentOptions } from "./discovery.ts"
+import { agentDefinitionForTransform, discoverProjectAgentDefinitions } from "./project-agent-definitions.ts"
+import { agentsMayDeclareWebhookPaths, assertAgentDefaultExport, discoverAgentDefinitions, discoverAgentEvalFiles, discoverAgentOptionsStarts, discoverOpenChannelAuthority, discoverProcessHostAgentNames, isFolderAgentDefinition, runnerAgentOptions } from "./discovery.ts"
 import { generatedAgentNameTypes, renderAgentNameTypes } from "./internal/agent-name-types.ts"
 import { removeAgentEvaliteConfig, resolveAgentEvalOptions, writeAgentEvaliteConfig } from "./internal/evalite-config.ts"
 import { resolveProviderRuntimePackages } from "./internal/provider-runtime-packages.ts"
@@ -613,37 +614,7 @@ function generatedAgentRouteCapabilities(options: AgentGeneratedImportOptions) {
   }
 }
 
-/** Check direct imports even when a Schedule runs without the Agent plugin. */
-export function assertRunnerAgentImport(file: string, root: string, serverDirs = [join(root, "server")]): void {
-  agentDefinitionForTransform(file, root, serverDirs)
-}
-
-function agentDefinitionForTransform(file: string, root: string, serverDirs: string[]) {
-  const matches = (definition: DiscoveredAgentDefinition) => definition.handler.replace(/\\/g, "/") === file
-  const definition = discoverProjectAgentDefinitions(root, serverDirs).find(matches)
-  const runner = resolveBuildRunner()
-  if (!definition && runner && (
-    discoverAllAgentDefinitions({ mode: "vite-suffix", rootDir: root }).some(matches)
-    || discoverAllAgentDefinitions({ mode: "server-agents", scanDirs: serverDirs }).some(matches)
-  )) throw agentDiagnostics.AGENT_RUNNER_MISMATCH({ file, runner })
-  return definition
-}
-
-function discoverProjectAgentDefinitions(root: string, serverDirs = [join(root, "server")]): DiscoveredAgentDefinition[] {
-  const definitions = [
-    ...discoverAgentDefinitions({ mode: "vite-suffix", rootDir: root }),
-    ...discoverAgentDefinitions({ mode: "server-agents", scanDirs: serverDirs }),
-  ]
-  const unique = new Map<string, DiscoveredAgentDefinition>()
-  for (const definition of definitions) {
-    const existing = unique.get(definition.name)
-    if (existing && existing.handler !== definition.handler) {
-      throw agentDiagnostics.AGENT_B0002({ message: `[vitehub] Duplicate Agent name "${definition.name}" in ${existing.handler} and ${definition.handler}. Give each Agent a unique name.` })
-    }
-    unique.set(definition.name, definition)
-  }
-  return [...unique.values()]
-}
+export { assertRunnerAgentImport } from "./project-agent-definitions.ts"
 
 /** Lists each discovered Agent Definition with its name and file. Vite Doctor rules read it. */
 export function listAgentDefinitionFiles(root: string, serverDirs?: string[]): { name: string, handler: string }[] {

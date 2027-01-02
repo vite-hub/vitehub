@@ -220,10 +220,10 @@ export function getConsoleAgents(): readonly string[] {
   return (resolveConsoleInvocations() as ConsoleAgentInvocations | undefined)?.[consoleAgentsKey] ?? []
 }
 
-export function getConsoleAgentDefinition(name: string, access: "invoke" | "inspect" = "invoke"): AgentInput | undefined {
+export function getConsoleAgentDefinition(name: string, access: "invoke" | "inspect" | "journal" = "invoke"): AgentInput | undefined {
   // SAFETY: The global journal registry may be absent; installConsoleAgentDefinitions owns these metadata fields.
   const invocations = resolveConsoleInvocations() as ConsoleAgentInvocations | undefined
-  if (access === "invoke" && invocations?.[consoleInvokeEnabledKey] !== true) return undefined
+  if (access !== "inspect" && invocations?.[consoleInvokeEnabledKey] !== true) return undefined
   const agent = invocations?.[consoleAgentDefinitionsKey]?.get(name)
   return access === "invoke" && externalAgentDriver(agent) ? undefined : agent
 }

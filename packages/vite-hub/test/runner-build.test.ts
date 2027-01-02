@@ -120,6 +120,13 @@ export default defineConfig({
     await expect(build(root)).rejects.toThrow("imports an Agent assigned elsewhere")
   }, 180_000)
 
+  it("rejects runner imports in the app without the Agent plugin", async () => {
+    const root = await project({
+      "server/schedules/learn.ts": files["server/schedules/learn.ts"].replace('runner: "home",', ""),
+    })
+    await expect(build(root, { options: { agent: false, console: false, observability: false } })).rejects.toThrow("app build imports an Agent assigned elsewhere")
+  }, 180_000)
+
   it("checks Agent placement even without the Agent plugin", async () => {
     const root = await project({
       "server/agents/learner.ts": files["server/agents/learner.ts"].replace('"home"', '"office"'),

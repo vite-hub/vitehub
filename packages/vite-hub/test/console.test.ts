@@ -1232,6 +1232,10 @@ describe("Agent invocation console", () => {
     await expect(getConsoleInvocationDetail(detailEvent(running.id))).resolves.toMatchObject({
       invocation: { actions: { cancel: { available: true }, delete: { available: true }, rerun: { available: true, prompt: "Compile the digest." } } },
     })
+    installAgent(defineAgent({ driver: "external" }), "support", { invoke: true, projectRoot: root })
+    await expect(getConsoleInvocationDetail(detailEvent(running.id))).resolves.toMatchObject({
+      invocation: { actions: { cancel: { available: false }, delete: { available: true }, rerun: { available: false } } },
+    })
     await expect(invocationHandler(detailEvent(running.id, { action: "delete" }))).resolves.toEqual({ id: running.id, outcome: "deleted" })
     await expect(definition.invocations?.getSummary(running.id)).resolves.toBeUndefined()
   })
