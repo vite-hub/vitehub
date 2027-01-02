@@ -31,7 +31,8 @@ export async function isEmptySqlite(query: (sql: string) => Promise<ArrayLike<un
         return false
       }
       const [recorded] = Array.from(await query(`SELECT count(*) AS count FROM ${quoteIdentifier(name)}`))
-      if (Number(readRowValue(recorded, "count", 0)) !== 0) return false
+      const count = readRowValue(recorded, "count", 0)
+      if (count !== 0 && count !== "0" && count !== 0n) return false
     }
     return true
   }

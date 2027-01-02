@@ -550,6 +550,9 @@ export async function migrateD1Http(
   try {
     const query = createD1Query(target, problem => databaseErrorDiagnostics.DATABASE_D1_MIGRATION_FAILED({ database: database.name, problem }), options.fetch)
     const ledger = await readD1Ledger(query, database, readMigrations(database.migrationsDir, database.name, { flat: true }))
+    if (batchThrough && (ledger.applied.size || !await isEmptySqlite(query, [ledger.table], true))) {
+      return "Could not confirm that the D1 database is still empty. Run the migration check again."
+    }
     await applyD1Migrations(query, ledger, database.migrationsDir, onApplied, migration => onAdopted({ from: migration.from, name: migration.tag }), batchThrough)
   }
   catch (error) {

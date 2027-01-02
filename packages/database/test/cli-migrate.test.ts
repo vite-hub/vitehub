@@ -1637,6 +1637,29 @@ describe("vitehub database migrate with D1 over HTTP", () => {
     }
   })
 
+  it("stops when another deployment applies the first D1 migration after the empty check", async () => {
+    const create = "CREATE TABLE notes (id INTEGER PRIMARY KEY, tags TEXT);"
+    const project = await handwrittenD1Project({
+      "0000_init.sql": create,
+      "0001_copy.sql": "UPDATE notes SET tags = (SELECT json_group_array(value) FROM json_each(notes.tags));",
+      "0002_drop.sql": "ALTER TABLE notes DROP COLUMN tags;",
+    })
+    const d1 = await createFakeD1(project.rootDir)
+    let populated = false
+    vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+      const response = await d1.fetch(url, init)
+      if (!populated && String(init.body).includes("json_group_array(name)")) {
+        populated = true
+        await d1.client.executeMultiple(`${create} INSERT INTO notes VALUES (1, '[]'); CREATE TABLE d1_migrations (name TEXT UNIQUE); INSERT INTO d1_migrations VALUES ('0000_init.sql');`)
+      }
+      return response
+    })
+    const result = await project.migrate()
+    expect(result.exitCode).toBe(1)
+    expect(result.stderr).toContain("still empty")
+    await expect(d1.rows("SELECT tags FROM notes")).resolves.toEqual([["[]"]])
+  })
+
   it("accepts a full history on an empty database and refuses its data loss on a database with tables", async () => {
     const files = {
       "0000_init.sql": "CREATE TABLE notes (id INTEGER PRIMARY KEY, tags TEXT);",

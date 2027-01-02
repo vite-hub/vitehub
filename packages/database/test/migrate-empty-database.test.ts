@@ -7,6 +7,7 @@ import { describe, expect, it, onTestFinished } from "vitest"
 import { listD1Migrations } from "../src/internal/d1-migrations.ts"
 import { readStartMigrations } from "../src/internal/migrate-on-start.ts"
 import { readMigrationPlan } from "../src/internal/migration-plan.ts"
+import { isEmptySqlite } from "../src/internal/sqlite-ledger.ts"
 import { migrateOnStart, readMigrationStatus } from "../src/runtime/migrate-on-start.ts"
 import { tempDir, writeMigrations } from "./support/temp.ts"
 
@@ -158,6 +159,11 @@ describe.each([
   ])("refuses the loss on a database with %s", async (_name, setup) => {
     await expect(losses(await createProject(history, setup), d1)).resolves.toEqual([expect.stringContaining("drops column")])
   })
+})
+
+it.each([null, "", false])("rejects an invalid D1 ledger count of %j", async (count) => {
+  const query = async (sql: string) => sql.includes("count(*)") ? [{ count }] : [{ names: '["d1_migrations"]' }]
+  await expect(isEmptySqlite(query, [], true)).resolves.toBe(false)
 })
 
 it.each([true, false])("refuses the loss when it cannot read what the database holds (D1 over HTTP: %s)", async (d1) => {
