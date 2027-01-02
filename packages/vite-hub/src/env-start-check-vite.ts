@@ -1,6 +1,7 @@
 import { fileURLToPath } from "node:url"
 
 import { serverEnvStartCheckRegistry } from "@vite-hub/env/vite"
+import { createViteHubEnvImportAliases } from "@vite-hub/internal/build/vite"
 
 import { generatedNitroPlugin } from "./generated-nitro-plugin.ts"
 
@@ -91,19 +92,26 @@ export function renderEnvStartCheck(registry: EnvRuntimeRegistry | undefined, ho
 
 /**
  * Logs one `ENV_SERVER_VALUES_MISSING` warning when a built server starts without a required Server Env value. The
- * server still starts. `vite dev` and prerendering do not check.
+ * server still starts. `vite dev` and prerendering do not check. The prerender build runs outside Vite, so it bundles
+ * Env with the generated registry, and `useServerEnv()` works in a prerendered route.
  */
-export function envStartCheckVitePlugin(host: ViteHubHost, registry: () => EnvRuntimeRegistry | undefined): Plugin {
+export function envStartCheckVitePlugin(host: ViteHubHost, registry: () => EnvRuntimeRegistry | undefined, resolveProjectRoot: (viteRoot: string) => string): Plugin {
+  let projectRoot: string
   return {
     ...generatedNitroPlugin("vite-hub/env-start-check", envStartCheckPluginFile, () => startCheckPlugin),
     name: "vite-hub/env-start-check",
     apply: "build",
     enforce: "pre",
+    configResolved(config) {
+      projectRoot = resolveProjectRoot(config.root)
+    },
     nitro: {
       name: "vite-hub/env-start-check",
       setup(nitro) {
         nitro.hooks.hook("prerender:config", (config) => {
           config.plugins = config.plugins?.filter(plugin => !plugin.replace(/\\/g, "/").endsWith(`/.vitehub/nitro/${envStartCheckPluginFile}`))
+          config.alias = { ...createViteHubEnvImportAliases(projectRoot), ...config.alias }
+          if (config.noExternals !== true) config.noExternals = [...(config.noExternals || []), "vite-hub", "@vite-hub/env"]
         })
       },
     },
