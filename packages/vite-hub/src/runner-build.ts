@@ -61,7 +61,7 @@ function runnerFeatures(options: ViteHubOptions): ViteHubOptions {
     env: options.env,
     name: options.name,
     node: options.node,
-    sandbox: options.sandbox,
+    sandbox: options.sandbox && { driver: options.sandbox.driver },
     schedule: typeof options.schedule === "object" ? { projectRoot, retention, runtime } : options.schedule,
     systemd: options.systemd !== false && { ...systemd, environment: { HOST: "127.0.0.1", ...environment } },
     workspace: options.workspace,

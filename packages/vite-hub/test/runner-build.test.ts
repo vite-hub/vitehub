@@ -161,7 +161,8 @@ export default defineConfig({
 
   it("keeps the settings of Agents and Schedules and turns off the app", async () => {
     const root = await project()
-    const options = runnerOptions({ ...appOptions, auth: true, blob: true, console: true, database: true, mcp: true, schedule: { cron: { learn: "0 0 * * *" }, retention: "7d", runtime: { driver: "process", catchUp: "6h" } }, systemd: { environment: { HOST: "0.0.0.0" } } } as never, { projectRoot: root, viteRoot: root })
+    const options = runnerOptions({ ...appOptions, auth: true, blob: true, console: true, database: true, mcp: true, sandbox: { driver: "container", tasks: { driver: "cloudflare" } }, schedule: { cron: { learn: "0 0 * * *" }, retention: "7d", runtime: { driver: "process", catchUp: "6h" } }, systemd: { environment: { HOST: "0.0.0.0" } } } as never, { projectRoot: root, viteRoot: root })
+    expect(options.sandbox).toEqual({ driver: "container" })
     expect(options.kv).toEqual({ driver: "fs-lite" })
     expect(options.schedule).toEqual({ projectRoot: undefined, retention: "7d", runtime: { driver: "process", catchUp: "6h" } })
     expect(options).toMatchObject({ auth: false, blob: false, console: false, database: false, docker: false, mcp: false, systemd: { environment: { HOST: "0.0.0.0" } } })

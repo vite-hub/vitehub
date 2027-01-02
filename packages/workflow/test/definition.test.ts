@@ -60,6 +60,7 @@ describe("workflow definitions", () => {
     await writeFile(join(rootDir, "src", "daily.workflow.ts"), "export default null")
     await writeFile(join(rootDir, "src", "daily.agent.ts"), 'export default defineAgent({ runner: "home", driver: { run } })')
     await writeFile(join(rootDir, "src", "other.agent.ts"), 'export default defineAgent({ runtime: agentWorkflow("other"), runner: "home" })')
+    await writeFile(join(rootDir, "src", "alias.agent.ts"), 'const settings = { runner: "home" }; const options = settings; export default defineAgent(options)')
     expect(discoverWorkflowDefinitions({ rootDir })).toEqual([expect.objectContaining({ name: "daily", source: "vite-suffix" })])
   })
 

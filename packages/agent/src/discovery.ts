@@ -13,7 +13,7 @@ import {
 import { argumentExpression, exportNames, findProperty, moduleTokens, objectProperties, scanModuleText, scanSourceFile, staticValue, unwrapExpression, walk } from "@vite-hub/internal/build/scan-module"
 import { createModuleSuffixDefinitionSource } from "@vite-hub/internal/build/suffix-definitions"
 import { deriveFromSource, readSourceText } from "@vite-hub/internal/source-files"
-import { flatAgentProjectSourceRoot } from "@vite-hub/internal/build/colocated-agent-files"
+import { flatAgentProjectSourceRoot, resolveAgentReExport } from "@vite-hub/internal/build/colocated-agent-files"
 import { isRunnerName, resolveBuildRunner } from "@vite-hub/internal/deployment"
 
 import type { CallExpression, Expression, Node, ObjectExpression, Program, ScannedModule } from "@vite-hub/internal/build/scan-module"
@@ -422,7 +422,17 @@ function isWorkspaceAgentDefinition(source: string, file: string): boolean {
 }
 
 function agentLiteral(definition: DiscoveredAgentDefinition, name: string): { value: unknown } | undefined {
-  const agentModule = readAgentModule(readSourceText(definition.handler), definition.handler)
+  let file = definition.handler
+  const seen = new Set<string>()
+  while (!seen.has(file)) {
+    seen.add(file)
+    const target = resolveAgentReExport(file, readSourceText(file))
+    if (!target) break
+    file = target
+  }
+  const source = readSourceText(file)
+  if (!source.includes(name)) return
+  const agentModule = readAgentModule(source, file)
   const calls = defaultAgentCalls(agentModule) ?? agentModule.calls
   const values = calls.map((call) => {
     const options = call && agentOptions(call)
@@ -438,7 +448,7 @@ function agentLiteral(definition: DiscoveredAgentDefinition, name: string): { va
 function selectRunnerAgents(definitions: DiscoveredAgentDefinition[]): DiscoveredAgentDefinition[] {
   const target = resolveBuildRunner()
   return definitions.flatMap((definition) => {
-    const declared = readSourceText(definition.handler).includes("runner") ? agentLiteral(definition, "runner") : undefined
+    const declared = agentLiteral(definition, "runner")
     if (!declared) return target ? [] : [definition]
     const runner = declared.value
     if (!isRunnerName(runner)) throw agentDiagnostics.AGENT_RUNNER_INVALID({ agent: definition.name, file: definition.handler })

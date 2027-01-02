@@ -4,8 +4,33 @@ import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "nod
 
 import { Minimatch } from "minimatch"
 
-import { argumentExpression, dynamic, findCalls, findProperty, objectProperties, scanModule, staticValue, walk } from "./scan-module.ts"
+import { argumentExpression, defaultExportExpression, dynamic, findCalls, findProperty, objectProperties, scanModule, scanModuleText, staticValue, walk } from "./scan-module.ts"
 import { isRecord } from "../object.ts"
+
+/** Resolve a local default re-export for Agent and Workflow discovery. */
+export function resolveAgentReExport(file: string, source: string): string | undefined {
+  const module = scanModuleText(source, file)
+  const exported = defaultExportExpression(module)
+  let specifier: string | undefined
+  for (const statement of module.program.body) {
+    if (statement.type === "ExportNamedDeclaration" && statement.source && statement.specifiers.some(item =>
+      item.local.type === "Identifier" && item.local.name === "default" && item.exported.type === "Identifier" && item.exported.name === "default")) {
+      specifier = statement.source.value
+    }
+    if (exported?.type === "Identifier" && statement.type === "ImportDeclaration" && statement.specifiers.some(item =>
+      item.type === "ImportDefaultSpecifier" && item.local.name === exported.name)) {
+      specifier = statement.source.value
+    }
+  }
+  if (!specifier?.startsWith(".")) return undefined
+  const target = resolve(file, "..", specifier)
+  const extensions = [".ts", ".mts", ".cts", ".js", ".mjs", ".cjs"]
+  const sourceTarget = target.replace(/\.(?:c|m)?js$/i, "")
+  for (const candidate of [target, ...extensions.map(extension => `${target}${extension}`), ...extensions.map(extension => `${sourceTarget}${extension}`), ...extensions.map(extension => resolve(target, `index${extension}`))]) {
+    if (existsSync(candidate) && statSync(candidate).isFile()) return candidate
+  }
+  return undefined
+}
 
 export function flatAgentProjectSourceRoot(handler: string, serverDir: string | undefined, projectRoot: string | undefined): string | undefined {
   if (!serverDir || !projectRoot) return

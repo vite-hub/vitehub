@@ -45,6 +45,17 @@ describe("Agent discovery with a runner", () => {
     expect(runnerAgentOptions(definitions[0]!)).toEqual({ description: "Learns from the sessions.", driver: "external", name: "learner", runner: "home" })
   })
 
+  it("uses the placement and metadata of a local default re-export", async () => {
+    const discover = await project({
+      "server/agents/learner.ts": 'export { default } from "../../lib/learner"',
+      "lib/learner.ts": learner,
+    })
+    expect(discover()[0]).toMatchObject({ name: "learner", runner: "home" })
+    expect(runnerAgentOptions(discover()[0]!)).toMatchObject({ description: "Learns from the sessions.", driver: "external" })
+    vi.stubEnv("VITEHUB_RUNNER", "home")
+    expect(discover()).toEqual([expect.objectContaining({ name: "learner" })])
+  })
+
   it("keeps only the Agents of the runner in its build", async () => {
     const discover = await project({ ...files, "server/agents/other.ts": learner.replace("\"home\"", "\"office\"") })
     vi.stubEnv("VITEHUB_RUNNER", "home")

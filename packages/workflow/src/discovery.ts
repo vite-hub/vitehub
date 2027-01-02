@@ -1,8 +1,8 @@
-import { existsSync, readdirSync, statSync } from "node:fs"
+import { readdirSync, statSync } from "node:fs"
 import { relative } from "node:path"
 
 import { normalize, resolve } from "pathe"
-import { flatAgentProjectSourceRoot } from "@vite-hub/internal/build/colocated-agent-files"
+import { flatAgentProjectSourceRoot, resolveAgentReExport } from "@vite-hub/internal/build/colocated-agent-files"
 
 import {
   createDirectoryDefinitionSource,
@@ -17,9 +17,10 @@ import {
   sortDefinitions,
 } from "@vite-hub/internal/definition-catalog"
 import { createModuleSuffixDefinitionSource } from "@vite-hub/internal/build/suffix-definitions"
-import { findProperty, maskLiterals, scanModuleText, walk } from "@vite-hub/internal/build/scan-module"
+import { findProperty, maskLiterals, scanModuleText, unwrapExpression, walk } from "@vite-hub/internal/build/scan-module"
 import { deriveFromSource, readSourceText } from "@vite-hub/internal/source-files"
 
+import type { Expression } from "@vite-hub/internal/build/scan-module"
 import type { CollectedWorkflowContribution } from "./contributions.ts"
 import type { DiscoveredWorkflowDefinition } from "./types.ts"
 import { describeWorkflowContribution } from "./contributions.ts"
@@ -37,9 +38,6 @@ const driverExternalPattern = /(?:driver|(["'])driver\1)\s*:\s*(["'`])external\2
 const runtimeShorthandPattern = /runtime\s*(?:,|})/y
 const runtimePropertyPattern = /runtime\s*:/y
 const quotedRuntimePropertyPattern = /["']runtime["']\s*:/y
-const exportDefaultReExportPattern = /\bexport\s+\{\s*default\s*\}\s+from\s*(["'])([^"']+)\1/g
-const exportDefaultReExportPrefixPattern = /export\s+\{\s*default\s*\}\s+from\b/y
-const importPrefixPattern = /import\b/y
 const agentWorkflowCallPattern = /^agentWorkflow\s*\(\s*(["'`])([^"'`]+)\1\s*\)$/
 
 function isWhitespaceCode(code: number): boolean {
@@ -84,7 +82,7 @@ function isSourceFile(file: string) {
   return sourceFilePattern.test(file) && isDefinitionSourceFile(file)
 }
 
-function findDefineAgentObjectStart(masked: string, start: number): number | undefined {
+function findDefineAgentObjectStart(source: string, file: string, masked: string, start: number): number | undefined {
   let index = start
   while (index < masked.length && isWhitespaceCode(masked.charCodeAt(index))) index++
   if (masked[index] === "<") {
@@ -100,10 +98,21 @@ function findDefineAgentObjectStart(masked: string, start: number): number | und
   while (index < masked.length && isWhitespaceCode(masked.charCodeAt(index))) index++
   if (masked[index] === "{") return index
   optionsIdentifierPattern.lastIndex = index
-  const options = optionsIdentifierPattern.exec(masked)?.[1]
-  if (options) {
-    const declaration = new RegExp(`\\b(?:const|let|var)\\s+${options}\\s*(?::(?:=>|[^=])*?)?=\\s*\\{`).exec(masked)
-    if (declaration) return declaration.index + declaration[0].lastIndexOf("{")
+  let options = optionsIdentifierPattern.exec(masked)?.[1]
+  if (!options) return
+  const bindings = new Map<string, Expression>()
+  for (const statement of scanModuleText(source, file).program.body) {
+    const declaration = statement.type === "ExportNamedDeclaration" ? statement.declaration : statement
+    if (declaration?.type !== "VariableDeclaration") continue
+    for (const binding of declaration.declarations) {
+      if (binding.id.type === "Identifier" && binding.init) bindings.set(binding.id.name, unwrapExpression(binding.init))
+    }
+  }
+  while (options) {
+    const value = bindings.get(options)
+    bindings.delete(options)
+    if (value?.type === "ObjectExpression") return value.start
+    options = value?.type === "Identifier" ? value.name : undefined
   }
   return undefined
 }
@@ -119,17 +128,17 @@ function agentFactoryNames(source: string): string[] {
   return [...names]
 }
 
-function findAgentObjectStart(source: string, masked: string): number | undefined {
+function findAgentObjectStart(source: string, file: string, masked: string): number | undefined {
   for (const factory of agentFactoryNames(source)) {
     const inline = new RegExp(`\\bexport\\s+default\\s+${factory}\\b`).exec(masked)
-    if (inline) return findDefineAgentObjectStart(masked, inline.index + inline[0].length)
+    if (inline) return findDefineAgentObjectStart(source, file, masked, inline.index + inline[0].length)
   }
 
   const exported = /\bexport\s+default\s+([A-Za-z_$][\w$]*)\b/.exec(masked)
   if (!exported) return undefined
   for (const factory of agentFactoryNames(source)) {
     const declaration = new RegExp(`\\b(?:const|let|var)\\s+${exported[1]}\\s*(?::(?:=>|[^=])*?)?=\\s*${factory}\\b`).exec(masked)
-    if (declaration) return findDefineAgentObjectStart(masked, declaration.index + declaration[0].length)
+    if (declaration) return findDefineAgentObjectStart(source, file, masked, declaration.index + declaration[0].length)
   }
   return undefined
 }
@@ -139,29 +148,6 @@ function hasExportedDefineAgent(source: string, masked: string): boolean {
   const exported = /\bexport\s+default\s+([A-Za-z_$][\w$]*)\b/.exec(masked)
   return Boolean(exported
     && agentFactoryNames(source).some(factory => new RegExp(`\\b(?:const|let|var)\\s+${exported[1]}\\s*(?::(?:=>|[^=])*?)?=\\s*${factory}\\b`).test(masked)))
-}
-
-function findUnmaskedSourceMatch(source: string, masked: string, pattern: RegExp, prefix: RegExp): RegExpMatchArray | undefined {
-  for (const match of source.matchAll(pattern)) {
-    prefix.lastIndex = match.index
-    if (prefix.test(masked)) return match
-  }
-  return undefined
-}
-
-function resolveAgentReExport(file: string, source: string, masked: string): string | undefined {
-  const direct = findUnmaskedSourceMatch(source, masked, exportDefaultReExportPattern, exportDefaultReExportPrefixPattern)
-  const exported = /\bexport\s+default\s+([A-Za-z_$][\w$]*)\b/.exec(masked)
-  const imported = exported && findUnmaskedSourceMatch(source, masked, new RegExp(`\\bimport\\s+${exported[1]}\\s+from\\s*(["'])([^"']+)\\1`, "g"), importPrefixPattern)
-  const specifier = direct?.[2] || imported?.[2]
-  if (!specifier?.startsWith(".")) return undefined
-  const target = resolve(file, "..", specifier)
-  const extensions = [".ts", ".mts", ".cts", ".js", ".mjs", ".cjs"]
-  const sourceTarget = target.replace(/\.(?:c|m)?js$/i, "")
-  for (const candidate of [target, ...extensions.map(extension => `${target}${extension}`), ...extensions.map(extension => `${sourceTarget}${extension}`), ...extensions.map(extension => resolve(target, `index${extension}`))]) {
-    if (existsSync(candidate) && statSync(candidate).isFile()) return candidate
-  }
-  return undefined
 }
 
 function maskSourceLiterals(source: string, file: string): string {
@@ -209,9 +195,9 @@ function extractAgentRuntime(file: string, seen = new Set<string>()): { masked?:
   seen.add(file)
   const source = readSourceText(file)
   const masked = maskSourceLiterals(source, file)
-  const start = findAgentObjectStart(source, masked)
+  const start = findAgentObjectStart(source, file, masked)
   if (start === undefined) {
-    const target = resolveAgentReExport(file, source, masked)
+    const target = resolveAgentReExport(file, source)
     if (target) return extractAgentRuntime(target, seen)
     if (hasExportedDefineAgent(source, masked)) return {}
     return /\bexport\s+default\s+[A-Za-z_$][\w$]*Agent\b/.test(masked) ? {} : undefined
@@ -396,7 +382,7 @@ function scanFolderAgentEntries(scanDirs: string[]): FolderAgentScanEntry[] {
     const localTargets: Array<{ normalized: string, target: string }> = []
     for (const file of files) {
       const source = readSourceText(file)
-      const target = resolveAgentReExport(file, source, maskSourceLiterals(source, file))
+      const target = resolveAgentReExport(file, source)
       const relativeTarget = target && normalize(relative(resolve(file, ".."), target))
       if (target && relativeTarget && relativeTarget !== ".." && !relativeTarget.startsWith("../")) {
         localTargets.push({ normalized: normalize(target), target })
