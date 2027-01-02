@@ -4,7 +4,7 @@ import { describe, expectTypeOf, it } from "vitest"
 
 import type { Result } from "@vite-hub/runtime"
 import { blob, file, image } from "../src/index.ts"
-import type { BlobOptions, BlobStorage, ReadonlyBlobStorage, BlobReference, BlobReferenceInput, BlobErrorCode, BlobObject, BlobPutOptions, BlobServeAnonymousAuthorize, BlobServeAuthorize, BlobStoreConfig, ResolvedBlobModuleOptions } from "../src/types.ts"
+import type { BlobOptions, BlobStorage, ReadonlyBlobStorage, BlobReference, BlobReferenceInput, BlobErrorCode, BlobObject, BlobPutOptions, BlobServeAnonymousAuthorize, BlobServeAuthorize, BlobServeRequest, BlobStoreConfig, ResolvedBlobModuleOptions } from "../src/types.ts"
 import type { H3Event } from "h3"
 import { hubBlob } from "../src/vite.ts"
 
@@ -68,6 +68,12 @@ describe("types", () => {
       "Cache-Control": string
       "X-Content-Type-Options": string
     }>()
+  })
+
+  it("serves a request whose Request type comes from other declarations", () => {
+    type ForeignRequest = Omit<Request, "cache"> & { cache?: Request["cache"] }
+    expectTypeOf(blob.serve).toBeCallableWith({} as ForeignRequest, "avatars/1")
+    expectTypeOf(blob.serve).toBeCallableWith(new Request("https://app.example/avatars/1"), "avatars/1")
   })
 
   it("requires the serve route to say who may read the files", () => {
@@ -141,7 +147,7 @@ describe("types", () => {
     expectTypeOf(blob.list).toBeFunction()
     expectTypeOf(blob.put).toBeFunction()
     expectTypeOf(blob.serve).returns.toEqualTypeOf<Promise<Response>>()
-    expectTypeOf(blob.serve).parameter(0).toEqualTypeOf<Request>()
+    expectTypeOf(blob.serve).parameter(0).toEqualTypeOf<BlobServeRequest>()
     expectTypeOf(blob.sign("private/audio.mp3", { expiresIn: 900, method: "GET" })).toEqualTypeOf<Promise<Result<{
       headers: Record<string, string>
       method: "GET" | "PUT"
