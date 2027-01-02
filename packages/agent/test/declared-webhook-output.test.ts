@@ -7,7 +7,7 @@ import { join, resolve } from "node:path"
 import { Miniflare } from "miniflare"
 import { nitro } from "nitro/vite"
 import { createBuilder } from "vite"
-import { expect, it, onTestFinished } from "vitest"
+import { expect, it } from "vitest"
 
 import { hubAgent } from "../src/vite.ts"
 import { tempDir } from "./support/temp-dir-g.ts"
@@ -37,19 +37,23 @@ async function buildApp(preset: string, options: { agent: string, aliases?: Reco
   return join(root, ".output/server")
 }
 
-async function startNode(server: string): Promise<Send> {
+async function startNode(server: string, check: (send: Send) => Promise<void>) {
   const probe = createServer().listen(0, "127.0.0.1")
   await once(probe, "listening")
   const address = probe.address()
   if (!address || typeof address === "string") throw new Error("Could not allocate a test port")
   probe.close()
   const child = spawn(process.execPath, [join(server, "index.mjs")], { env: { ...process.env, HOST: "127.0.0.1", PORT: String(address.port) }, stdio: ["ignore", "pipe", "inherit"] })
-  onTestFinished(() => void child.kill())
-  await once(child.stdout, "data")
-  return (path, init) => fetch(`http://127.0.0.1:${address.port}${path}`, init)
+  try {
+    await once(child.stdout, "data")
+    await check((path, init) => fetch(`http://127.0.0.1:${address.port}${path}`, init))
+  }
+  finally {
+    if (child.kill()) await once(child, "close")
+  }
 }
 
-async function startCloudflare(server: string): Promise<Send> {
+async function startCloudflare(server: string, check: (send: Send) => Promise<void>) {
   const modules = (await readdir(server, { recursive: true })).filter(path => path.endsWith(".mjs")).sort((a, b) => Number(b === "index.mjs") - Number(a === "index.mjs"))
   const worker = new Miniflare({
     compatibilityDate: "2026-07-30",
@@ -58,8 +62,12 @@ async function startCloudflare(server: string): Promise<Send> {
     modules: modules.map(path => ({ type: "ESModule" as const, path: join(server, path) })),
     modulesRoot: server,
   })
-  onTestFinished(() => worker.dispose())
-  return (path, init) => worker.dispatchFetch(`http://app${path}`, init)
+  try {
+    await check((path, init) => worker.dispatchFetch(`http://app${path}`, init))
+  }
+  finally {
+    await worker.dispose()
+  }
 }
 
 const agent = (channels: string) => `import { defineAgent } from "@vite-hub/agent"
@@ -78,18 +86,24 @@ it.each(hosts)("answers the first webhook on %s when the build knows every webho
     agent: agent(`hook: github({ pullRequest: { workspace: false }, webhooks: { secret: () => "secret" } })`),
     aliases: { "/api/old-hook": { agent: "support", webhook: "hook" }, "/api/slash-hook/": { agent: "support", webhook: "hook" } },
   })
-  const idle = await start(server)
-  for (const [path, method] of [["/", "GET"], ["/missing", "POST"], ["/api/old-hook/child", "POST"]] as const) {
-    expect((await idle(path, { method })).status).toBe(404)
-  }
-  if (preset === "cloudflare-module") expect(await (await idle("/loads")).json()).toEqual({ loads: 0 })
+  await start(server, async idle => {
+    for (const [path, method] of [["/", "GET"], ["/missing", "POST"], ["/api/old-hook/child", "POST"]] as const) {
+      expect((await idle(path, { method })).status).toBe(404)
+    }
+    if (preset === "cloudflare-module") expect(await (await idle("/loads")).json()).toEqual({ loads: 0 })
+  })
 
   for (const path of ["/api/old-hook", "/api/old-hook/", "/api/old-hook?token=1", "/api/slash-hook", "/api/slash-hook/", builtIn]) {
-    const probe = await start(server)
-    expect((await probe(path, { method: "HEAD" })).headers.get("x-vitehub-channel-provider"), path).toBe("github")
-    expect(await (await probe("/loads")).json()).toEqual({ loads: 1 })
-    expect((await (await start(server))(path, { body: "{}", method: "POST" })).status, path).toBe(401)
-    expect((await (await start(server))(path)).status, path).toBe(405)
+    await start(server, async probe => {
+      expect((await probe(path, { method: "HEAD" })).headers.get("x-vitehub-channel-provider"), path).toBe("github")
+      expect(await (await probe("/loads")).json()).toEqual({ loads: 1 })
+    })
+    await start(server, async send => {
+      expect((await send(path, { body: "{}", method: "POST" })).status, path).toBe(401)
+    })
+    await start(server, async send => {
+      expect((await send(path)).status, path).toBe(405)
+    })
   }
 }, 180_000)
 
@@ -103,10 +117,14 @@ ${agent(`
     aliases: { "/api/alias": { agent: "support", webhook: "custom" } },
   })
   for (const [path, ok] of [["/api/custom", "custom"], ["/api/custom/", "custom"], ["/api/custom-old", "custom"], ["/api/dynamic", "dynamic"], ["/api/alias/", "custom"]] as const) {
-    const response = await (await start(server))(path, { body: "{}", headers: secret, method: "POST" })
-    expect(response.status, path).toBe(200)
-    expect(await response.json()).toEqual({ ok })
-    expect((await (await start(server))(path)).status, path).toBe(405)
+    await start(server, async send => {
+      const response = await send(path, { body: "{}", headers: secret, method: "POST" })
+      expect(response.status, path).toBe(200)
+      expect(await response.json()).toEqual({ ok })
+    })
+    await start(server, async send => {
+      expect((await send(path)).status, path).toBe(405)
+    })
   }
 }, 180_000)
 
@@ -117,9 +135,12 @@ it.each(hosts)("answers the first webhook below a base URL on %s", async (preset
     baseURL: "/portal/",
   })
   for (const path of ["/api/old-hook", "/portal/api/old-hook", "/portal/api/old-hook/", `/portal${builtIn}`]) {
-    expect((await (await start(server))(path, { body: "{}", method: "POST" })).status, path).toBe(401)
+    await start(server, async send => {
+      expect((await send(path, { body: "{}", method: "POST" })).status, path).toBe(401)
+    })
   }
-  const idle = await start(server)
-  await idle("/portal/missing")
-  if (preset === "cloudflare-module") expect(await (await idle("/portal/loads")).json()).toEqual({ loads: 0 })
+  await start(server, async idle => {
+    await idle("/portal/missing")
+    if (preset === "cloudflare-module") expect(await (await idle("/portal/loads")).json()).toEqual({ loads: 0 })
+  })
 }, 180_000)
