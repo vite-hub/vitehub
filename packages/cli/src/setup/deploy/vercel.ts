@@ -10,6 +10,7 @@ import { setupExitCodes, setupFailure } from "../envelope.ts"
 import { createDeployRun, hostCli, hostCliFailed, hostListFailed, isoTime, isRecord, lastJsonObject, optionalString, runBoundedHostWork } from "./host.ts"
 
 import type { ViteHubCliContext } from "@vite-hub/internal/cli"
+import type { HostCliRunResult } from "@vite-hub/internal/host-credentials"
 import type { SetupLink } from "../link.ts"
 import type { DeployAdapter, DeployContext, DeployResult, HostDeployment, HostDeploymentSource, HostEnv, HostEnvContext, ListDeployments } from "./host.ts"
 
@@ -42,7 +43,7 @@ export async function hasVercelLogin(root: string, context: ViteHubCliContext, s
   try {
     const [command, ...args] = hostCli("vercel", "vercel", root, context.env)
     const run = context.runHostCli ?? createDeployRun(context.stderr, [])
-    const result = await abortable(signal, "Vercel login check timed out", () => run(command, [...args, "whoami"], { cwd: root, env: context.env, ...(signal ? { signal } : {}) }))
+    const result = await abortable<HostCliRunResult>(signal, "Vercel login check timed out", () => run(command, [...args, "whoami"], { cwd: root, env: context.env, ...(signal ? { signal } : {}) }))
     return result.exitCode === 0
   }
   catch {

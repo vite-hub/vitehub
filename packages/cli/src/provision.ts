@@ -4,6 +4,8 @@ import { getProvisionStatePath, mergeProvisionState, readProvisionState, writePr
 import { relative } from "pathe"
 import { planProvisionSteps, resolveCloudflareProvisionConfig, resolveVercelProvisionConfig } from "@vite-hub/internal/provision"
 
+import { cliErrorDiagnostics } from "./error-diagnostics.ts"
+
 import type { ViteHubCliCommandNamespace, ViteHubCliContext, ViteHubCliProvision } from "@vite-hub/internal/cli"
 import type { HostCredentials } from "@vite-hub/internal/host-credentials"
 import type {
@@ -17,7 +19,7 @@ import type {
 
 import type { SetupLink } from "./setup/link.ts"
 
-type ProvisionFeatureContext = Pick<ViteHubCliContext, "cwd" | "env" | "rootDir" | "runHostCli" | "stderr" | "stdout">
+type ProvisionFeatureContext = Pick<ViteHubCliContext, "cwd" | "env" | "rootDir" | "runHostCli" | "stderr" | "stdout"> & { loginTimeout?: string }
 type ProvisionCommand = "run" | "status"
 
 /**
@@ -192,15 +194,24 @@ function hasHostCredentials(host: ProvisionProvider, env: ProvisionFeatureContex
   return Boolean(host === "cloudflare" ? resolveCloudflareProvisionConfig(env) : resolveVercelProvisionConfig(env))
 }
 
+export function provisionAccountTimeout(credentials: HostCredentials, env: NodeJS.ProcessEnv) {
+  if (credentials.ok && credentials.accountTimedOut && !env.CLOUDFLARE_ACCOUNT_ID?.trim()) return cliErrorDiagnostics.SETUP_ACCOUNT_TIMEOUT()
+}
+
 async function withHostCredentials(host: ProvisionProvider, context: ProvisionFeatureContext, projectRoot: string, link?: SetupLink): Promise<ProvisionFeatureContext> {
   const credentials = await resolveHostCredentials(host, { cwd: host === "vercel" ? projectRoot : context.rootDir, env: context.env, ...(context.runHostCli ? { run: context.runHostCli } : {}) })
   const target = host === "vercel" ? await (await import("./setup/deploy/vercel.ts")).resolveVercelTarget(projectRoot, context.env, link) : link
-  return { ...context, env: provisionHostEnv(context.env, credentials, target) }
+  const env = provisionHostEnv(context.env, credentials, target)
+  if (!credentials.ok && credentials.unknown === "timeout") return { ...context, env, loginTimeout: credentials.fix }
+  const timeout = provisionAccountTimeout(credentials, env)
+  if (timeout) return { ...context, env, loginTimeout: `${timeout.why} ${timeout.fix}` }
+  return { ...context, env }
 }
 
 async function planProvision(provider: ProvisionProvider, context: ProvisionFeatureContext, steps: readonly ProvisionStep[], json: boolean): Promise<ProvisionPlan> {
   return await planProvisionSteps(provider, [...steps], {
     env: context.env,
+    ...(context.loginTimeout && { loginTimeout: context.loginTimeout }),
     fetch: globalThis.fetch,
     logger: {
       log: message => (json ? context.stderr : context.stdout).write(`${message}\n`),
@@ -328,7 +339,7 @@ async function runProvision(args: string[], cliContext: ProvisionFeatureContext,
   const { context, parsed, provider, steps } = loaded
 
   if (!parsed.dryRun && !hasHostCredentials(provider, context.env)) {
-    context.stderr.write(`Provision requires ${requiredHostCredentials(provider)}. Dry-run preview does not require credentials (--dry-run).\n`)
+    context.stderr.write(context.loginTimeout ? `${context.loginTimeout}\n` : `Provision requires ${requiredHostCredentials(provider)}. Dry-run preview does not require credentials (--dry-run).\n`)
     return 1
   }
 
@@ -389,7 +400,7 @@ async function runProvisionStatus(args: string[], cliContext: ProvisionFeatureCo
   const hasCredentials = hasHostCredentials(provider, context.env)
   const { actions, checked, warnings } = hasCredentials
     ? await planProvision(provider, context, steps, parsed.json)
-    : { actions: [], checked: false, warnings: [`provision: plan not checked, missing ${requiredHostCredentials(provider)}.`] }
+    : { actions: [], checked: false, warnings: [context.loginTimeout ?? `provision: plan not checked, missing ${requiredHostCredentials(provider)}.`] }
   const pending = actions.filter(({ action }) => action.pending ?? !action.exists).length
 
   if (parsed.json) {

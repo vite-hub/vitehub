@@ -109,7 +109,7 @@ export function createKVCloudflareProvisionStep(resolveOptions: () => KVOptions 
 
       const config = resolveCloudflareProvisionConfig(context.env)
       if (!config) {
-        context.logger.warn(cloudflareProvisionSkipWarning("kv: skipping Cloudflare KV"))
+        context.logger.warn(cloudflareProvisionSkipWarning("kv: skipping Cloudflare KV", context.loginTimeout))
         context.markPlanUnchecked?.()
         return []
       }

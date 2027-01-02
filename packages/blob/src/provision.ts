@@ -280,7 +280,7 @@ export function createBlobCloudflareProvisionStep(resolveOptions: () => BlobOpti
 
       const config = resolveCloudflareProvisionConfig(context.env)
       if (!config) {
-        context.logger.warn(cloudflareProvisionSkipWarning("blob: skipping Cloudflare R2"))
+        context.logger.warn(cloudflareProvisionSkipWarning("blob: skipping Cloudflare R2", context.loginTimeout))
         context.markPlanUnchecked?.()
         return []
       }

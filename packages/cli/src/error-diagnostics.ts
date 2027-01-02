@@ -93,6 +93,10 @@ export const cliErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       fix: "Check the network and the npm registry in `npm_config_registry`, then run `vitehub update` again.",
       why: ({ status, url }: { status?: unknown, url?: unknown }) => `The request to ${String(url)} failed (${String(status)}). Nothing was changed.`,
     },
+    SETUP_ACCOUNT_TIMEOUT: {
+      fix: "Run the command again, or set CLOUDFLARE_ACCOUNT_ID.",
+      why: "Wrangler did not answer in time to read the Cloudflare account.",
+    },
     SETUP_CMS_STORE_MANUAL: {
       fix: ({ file }: { file: string }) => `Edit ${file} to select an editable store, or add an editable collection with \`collections\`. See https://vitehub.dev/docs/cms.`,
       why: ({ file }: { file: string }) => `ViteHub could not detect an editable CMS store in the existing Content Definition at ${file}. ViteHub never overwrites it.`,
@@ -108,6 +112,10 @@ export const cliErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
     SETUP_CONFIG_MANUAL: {
       fix: ({ fix, snippet }: { fix?: string, snippet?: unknown }) => fix ?? `Add these keys to the vitehub() options by hand:\n${String(snippet)}`,
       why: ({ file, reason }: { file?: unknown, reason?: unknown }) => `ViteHub cannot edit the vitehub() options in ${String(file)} without running the config (${String(reason)}).`,
+    },
+    SETUP_CREDENTIALS_TIMEOUT: {
+      fix: "Run the command again, or set CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID.",
+      why: "Wrangler did not answer in time, so ViteHub could not check the Cloudflare login.",
     },
     SETUP_FEATURE_UNSUPPORTED: {
       fix: "Remove the feature from the command, or set `host` to a host that supports it. Run `vitehub catalog` to compare hosts.",

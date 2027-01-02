@@ -374,6 +374,7 @@ export async function linkSetupProject(project: SetupProject, options: SetupLink
   const name = await projectName(project, options.project)
   const credentialsContext: HostCredentialsContext = { cwd: project.root, env: context.env, ...(context.runHostCli ? { run: context.runHostCli } : {}) }
   const credentials = await resolveHostCredentials(host, credentialsContext)
+  if (!credentials.ok && credentials.unknown === "timeout") throw setupFailure(cliErrorDiagnostics.SETUP_CREDENTIALS_TIMEOUT(), setupExitCodes.error)
   const fetchImpl = context.fetch ?? globalThis.fetch
 
   const vercelLogin = host === "vercel" && !credentials.ok && !options.create && await hasVercelLogin(project.root, context)
@@ -567,8 +568,8 @@ export interface SetupLinkStatus {
   credentials: SetupCredentialsStatus | null
 }
 
-/** The credentials of `vitehub status`. `unknown: "timeout"` when the host CLI login check ran past the status deadline, so a login can still exist. */
-export type SetupCredentialsStatus = HostCredentialsDescription | { ok: false, host: CredentialHost, missing: readonly string[], fix: string, unknown: "timeout" }
+/** The credentials of `vitehub status`. `unknown: "timeout"` when the host CLI login check ran past its deadline, so a login can still exist. */
+export type SetupCredentialsStatus = HostCredentialsDescription
 
 /** The link file and the credentials that `vitehub status` reads. `credentials` holds the token and never goes in output. */
 export interface SetupLinkState {
