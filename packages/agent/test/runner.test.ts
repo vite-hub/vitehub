@@ -75,7 +75,8 @@ describe("Agent discovery with a runner", () => {
     const discover = await project({
       "server/agents/learner.ts": 'export { learner as default } from "../../barrel"',
       "server/agents/support.ts": 'export { support as default } from "../../barrel"',
-      "barrel.ts": 'export * from "./support"; export * from "./learner"',
+      "barrel.ts": 'export * from "./support"; export * from "./learner"; export * from "./helpers"',
+      "helpers.ts": "export const helper = 1",
       "support.ts": 'export * from "./barrel"; export const support = defineAgent({})',
       "learner.ts": learner.replace("export default", "export const learner ="),
     })
@@ -84,9 +85,37 @@ describe("Agent discovery with a runner", () => {
     const transform = hubAgent().vitehub!.agent!.transformAgentDefinition
     const app = await transform(await readFile(file, "utf8"), file, { root: discover.root })
     expect(app?.code).toContain('from "./support"')
+    expect(app?.code).toContain('from "./helpers"')
     expect(app?.code).toContain('"driver":"external"')
     vi.stubEnv("VITEHUB_RUNNER", "home")
     expect(discover().map(item => item.name)).toEqual(["learner"])
+  })
+
+  it("preserves independent helpers beside a runner re-export", async () => {
+    const code = 'export { default as remote } from "./learner"; export const helper = 1'
+    const { root } = await project({
+      "server/agents/learner.ts": 'export { remote as default } from "../../barrel"',
+      "barrel.ts": code,
+      "learner.ts": learner,
+    })
+    const app = await hubAgent().vitehub!.agent!.transformAgentDefinition(code, join(root, "barrel.ts"), { root })
+    expect(app?.code).toContain("export const helper = 1")
+    expect(app?.code).toContain('"driver":"external"')
+    expect(app?.code).not.toContain('from "./learner"')
+  })
+
+  it("retains Deno runner stubs without named Channels", async () => {
+    const { root } = await project({ "server/agents/learner.ts": learner })
+    const plugin = hubAgent({ runtime: "deno" })
+    if (typeof plugin.configResolved !== "function") throw new Error("Expected configResolved hook")
+    await plugin.configResolved.call({} as never, { root } as never)
+    const folder = join(root, ".vitehub", "agent")
+    const server = await readFile(join(folder, "deno-server.ts"), "utf8")
+    const path = server.match(/import \* as agent0 from "([^"]+)"/)?.[1]
+    if (!path) throw new Error("Expected a retained Agent import")
+    const stub = await readFile(join(folder, path), "utf8")
+    expect(stub).toContain('"driver":"external"')
+    expect(stub).not.toContain("node:os")
   })
 
   it.each(["default", "remote"])("keeps a %s runner stub beside a local Agent", async (binding) => {

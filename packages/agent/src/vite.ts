@@ -16,7 +16,7 @@ import { contributeProviderDeploymentOutput, createDefaultNetlifyOutputRoot, cre
 import { resolveDurabilityModule } from "@vite-hub/internal/durability"
 import { sqliteUrlInput } from "@vite-hub/runtime/durability"
 import { encodeProviderOutputAliases, resolveViteHubBundleDefines } from "@vite-hub/internal/build/bundle-options"
-import { scanModuleText } from "@vite-hub/internal/build/scan-module"
+import { exportNames, scanModuleText } from "@vite-hub/internal/build/scan-module"
 import { setAgentProjectAliases, flatAgentSourceSnapshotDir, resolveColocatedAgentWorkspaceRoot, resolveDiscoveredAgentSourceRoot, snapshotFlatAgentSources } from "@vite-hub/internal/build/colocated-agent-files"
 import { providerOutputAliasSources, rebasePublishedProviderSourceLinks, removeProviderOutputArtifactDir, retainProviderOutputAliases, retainProviderOutputSources, rewriteRetainedProviderSourcePaths } from "@vite-hub/internal/build/provider-output-sources"
 import { copyNodeRuntimePackages } from "@vite-hub/internal/build/vercel-runtime-packages"
@@ -1398,7 +1398,9 @@ async function transformDiscoveredAgentDefinition(
   const definition = bindings.get("default")
   const remote = [...bindings].filter(([, item]) => item?.runner)
   const onlyRemote = remote.length === bindings.size
-  if (!onlyRemote && bindings.size > 1) {
+    && !exportNames(code, file).some(name => !bindings.has(name))
+    && !scanModuleText(code, file).program.body.some(statement => statement.type === "ExportAllDeclaration")
+  if (!onlyRemote && (bindings.size > 1 || remote.length)) {
     for (const { start, end, replacement = "" } of excludedAgentDeclarations(code, file, bindings)) output.overwrite(start, end, replacement)
   }
   if (remote.length) {
@@ -2666,7 +2668,7 @@ async function writeAgentDenoServer(
   const channels = discoverAgentChannelModules(serverDirs)
   const sourceDefinitions = registryDefinitions ?? definitions
   const names = listedAgentChannelNames(sourceDefinitions)
-  if (names.size) {
+  if (names.size || sourceDefinitions.some(definition => definition.runner)) {
     const retainedSources = await retainProviderOutputSources({
       artifactDir: join(root, "agent/deno-sources"),
       paths: [...sourceDefinitions.map(definition => definition.handler), ...channels.filter(channel => names.has(channel.name)).map(channel => channel.handler)],

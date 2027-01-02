@@ -59,29 +59,34 @@ export function excludedAgentDeclarations(code: string, file: string, bindings: 
   const excluded = new Set([...bindings].filter(([, item]) => !item || item.runner).map(([name]) => name))
   if (!excluded.size) return []
   const removed = new Set(excluded)
-  const ranges: { start: number, end: number }[] = []
+  const ranges: { start: number, end: number, replacement?: string }[] = []
   const { program } = scanModuleText(code, file)
-  if (program.body.every(statement => statement.type === "ExportAllDeclaration" && !statement.exported || statement.type === "EmptyStatement")) {
-    const lines: string[] = []
-    for (const name of bindings.keys()) {
-      if (excluded.has(name)) continue
-      const source = agentExportTargets(file, code, name)[0]?.starSource
-      if (!source) throw agentDiagnostics.AGENT_RUNNER_SHARED_MODULE({ file })
-      lines.push(`export { ${JSON.stringify(name)} } from ${JSON.stringify(source)}`)
-    }
-    return [{ start: 0, end: code.length, replacement: lines.join("\n") + "\n" }]
-  }
   for (const statement of program.body) {
     if (statement.type === "EmptyStatement") continue
+    if (statement.type === "ExportAllDeclaration" && !statement.exported) {
+      const names = [...bindings.keys()].filter(name => agentExportTargets(file, code, name)[0]?.starSource === statement.source.value)
+      for (const name of names) excluded.delete(name)
+      if (names.length && names.every(name => !bindings.get(name))) ranges.push({ start: statement.start, end: statement.end })
+      continue
+    }
+    if (statement.type === "ExportNamedDeclaration" && statement.source) {
+      const keep = statement.specifiers.filter(item => item.exported.type !== "Identifier" || !excluded.delete(item.exported.name))
+      if (keep.length !== statement.specifiers.length) {
+        const replacement = keep.length ? `export { ${keep.map(item => code.slice(item.start, item.end)).join(", ")} } from ${JSON.stringify(statement.source.value)};` : ""
+        ranges.push({ start: statement.start, end: statement.end, replacement })
+      }
+      continue
+    }
     if (statement.type === "ImportDeclaration" && (statement.importKind === "type" || ["vite-hub/agent", "@vite-hub/agent"].includes(statement.source.value))) continue
     const declaration = statement.type === "ExportNamedDeclaration" && statement.declaration
     if (declaration && declaration.type === "VariableDeclaration" && declaration.declarations.length === 1) {
       const variable = declaration.declarations[0]!
-      if (variable.id.type === "Identifier" && bindings.has(variable.id.name)) {
+      if (variable.id.type === "Identifier") {
         if (excluded.delete(variable.id.name)) ranges.push({ start: statement.start, end: statement.end })
         continue
       }
     }
+    if (declaration && declaration.type === "FunctionDeclaration") continue
     if (statement.type === "ExportDefaultDeclaration" && bindings.has("default")) {
       if (excluded.delete("default")) ranges.push({ start: statement.start, end: statement.end })
       continue
