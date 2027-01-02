@@ -4,7 +4,7 @@ import { basename, join } from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
 
 import { describe, expect, it, onTestFinished, vi } from "vitest"
-import { VITEHUB_NITRO_CONFIG_CONTEXT, VITEHUB_PREPARE } from "@vite-hub/internal/build/vite"
+import { VITEHUB_APP_BASE_URL, VITEHUB_NITRO_CONFIG_CONTEXT, VITEHUB_PREPARE } from "@vite-hub/internal/build/vite"
 import { nitro } from "nitro/vite"
 import { build, createBuilder, resolveConfig } from "vite"
 import { Miniflare } from "miniflare"
@@ -46,9 +46,11 @@ describe("hubRealtime", () => {
     { base: "/nested/portal/", nitro: { baseURL: "/nested/" }, route: "/portal/_vitehub/realtime/**", served: "/nested/portal" },
     { base: "https://cdn.example/assets/", nitro: { baseURL: "/api/" }, route: "/_vitehub/realtime/**", served: "/api" },
     { base: "/assets/", define: { __VITEHUB_APP_BASE_URL__: JSON.stringify("/portal/") }, nitro: { baseURL: "/portal/" }, route: "/_vitehub/realtime/**", served: "/portal" },
-  ])("mounts Realtime for $base with Nitro $nitro", async ({ base, define, nitro, route, served }) => {
+    { appBase: "/", base: "/_nuxt/", nitro: {}, route: "/_vitehub/realtime/**", served: "" },
+    { appBase: "/portal/", base: "/portal/_nuxt/", nitro: {}, route: "/portal/_vitehub/realtime/**", served: "/portal" },
+  ])("mounts Realtime for $base with Nitro $nitro", async ({ appBase, base, define, nitro, route, served }) => {
     const root = await realtimeProject("comments")
-    const config = { root, base, define, nitro }
+    const config = { root, base, define, nitro, ...appBase ? { [VITEHUB_APP_BASE_URL]: appBase } : {} }
     const plugin = hubRealtime({ driver: "memory" })
     const hook = plugin.config as unknown as (config: Record<string, unknown>, environment: { command: string }) => Promise<void>
     await hook(config, { command: "build" })

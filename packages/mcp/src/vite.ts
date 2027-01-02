@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from "node:fs"
 
 import { viteHubNitroBase } from "@vite-hub/internal/build/page-tools"
-import { createNoExternalAddition, isServerEnvironment, resolveViteHubProjectRoot, viteHubGeneratedCodeRoot, viteHubGeneratedOwner, VITEHUB_SERVER_DIRS } from "@vite-hub/internal/build/vite"
+import { createNoExternalAddition, isServerEnvironment, resolveViteHubProjectRoot, viteHubGeneratedCodeRoot, viteHubGeneratedOwner, VITEHUB_APP_BASE_URL, VITEHUB_SERVER_DIRS } from "@vite-hub/internal/build/vite"
 import { normalizeNitroPreset } from "@vite-hub/internal/deployment"
 import { createDirectoryDefinitionSource, createSuffixDefinitionSource, discoverDefinitions, writeFileIfChanged, writeFileIfChangedSync } from "@vite-hub/internal/definition-catalog"
 import { mcpPublicRouteNeedsSignedAuth } from "@vite-hub/internal/feature-inputs"
@@ -331,7 +331,8 @@ export function hubMcp(options: McpVitePluginOptions = {}): McpVitePlugin {
       const configured = (config as UserConfig & { [VITEHUB_SERVER_DIRS]?: string[] })[VITEHUB_SERVER_DIRS]
       serverDirs = configured ?? [resolve(projectRoot, "server")]
       const kit = createNitroServerKit((config as { nitro?: unknown }).nitro)
-      base = viteHubNitroBase(config)
+      const appBase: unknown = Reflect.get(config, VITEHUB_APP_BASE_URL)
+      base = typeof appBase === "string" ? viteHubBasePath(appBase) : viteHubNitroBase(config)
       write(writeFileIfChangedSync)
       kit.addHandler({ handler: handlerFile(), ...auth === true ? { meta: { ...ownAccessRouteMeta } } : {}, route })
       if (publicRoute) kit.addHandler({ handler: publicHandlerFile(), meta: { ...ownAccessRouteMeta }, route: publicRoute })
