@@ -140,7 +140,7 @@ it("rejects app writes before a driver without write groups can save a partial c
   const store = createCommentsStore(new Proxy(database, {
     get: (target, key, receiver) => key === "batch" || key === "transaction" ? undefined : Reflect.get(target, key, receiver),
   }))
-  await expect(store.deleteMessage(threadId, replyId, Date.now(), line("remove"))).rejects.toThrow("require batch() or transaction()")
+  await expect(store.deleteMessage(threadId, replyId, Date.now(), line("remove"))).rejects.toMatchObject({ code: "COMMENTS_WRITES_UNSUPPORTED" })
   expect(await read()).toEqual(before)
   expect(await lines()).toEqual([])
 })

@@ -55,5 +55,9 @@ export const commentsErrors = /*#__PURE__*/ defineErrors({
       why: "The thread changed since the `ifUpdatedAt` you passed to `comments.resolve()`. The call did not change its status.",
       fix: "Read the thread again with `comments.get(id)`. Review the messages and pass the new `updatedAt` as `ifUpdatedAt` if you still want to close it.",
     },
+    COMMENTS_WRITES_UNSUPPORTED: {
+      why: "The Database cannot save app writes and a comment change together.",
+      fix: "Use a Database driver with `batch()` or `transaction()`, or omit `writes`.",
+    },
   },
 })

@@ -469,7 +469,7 @@ export function createCommentsStore(database: CommentsDatabase, tables: Comments
 
   function appWrites(writes: CommentWrites | undefined, changed: SQL, target: CommentsDatabase) {
     if (!writes) return []
-    if (!groups()) throw new TypeError("Comment writes require batch() or transaction().")
+    if (!groups()) throw commentsErrors.COMMENTS_WRITES_UNSUPPORTED()
     return writes(changed, target)
   }
 
