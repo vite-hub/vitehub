@@ -20,14 +20,14 @@ export interface ViteHubProviderImportContributor {
   vitehub?: {
     providerOutput?: {
       getImportAliases?: () => Promise<Record<string, string>> | Record<string, string>
-      prepareSources?: (sources: { resolve: (path: string) => string }) => Promise<void> | void
+      prepareSources?: (sources: { resolve: (path: string) => string, runnerOnly?: boolean }) => Promise<void> | void
     }
   }
 }
 
 export async function prepareViteHubProviderSources(
   plugins: ViteHubProviderImportContributor[],
-  sources: { resolve: (path: string) => string },
+  sources: { resolve: (path: string) => string, runnerOnly?: boolean },
 ): Promise<void> {
   for (const plugin of plugins) await plugin.vitehub?.providerOutput?.prepareSources?.(sources)
 }

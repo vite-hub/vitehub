@@ -57,7 +57,7 @@ import { discoverAgentChannelHandlers, discoverBuiltInChannelUses } from "./chan
 import { agentStateAuthTokenEnvNames, normalizeAgentOptions } from "./config.ts"
 import { agentDeploymentEnv } from "./deployment-env.ts"
 import { createAgentImportResolver, discoverProjectAgentDefinitions } from "./project-agent-definitions.ts"
-import { agentImplementationFiles, agentsMayDeclareWebhookPaths, assertAgentDefaultExport, discoverAgentDefinitions, discoverAgentEvalFiles, discoverAgentOptionsStarts, discoverOpenChannelAuthority, discoverProcessHostAgentNames, isFolderAgentDefinition, runnerAgentOptions } from "./discovery.ts"
+import { agentImplementationFiles, agentImplementationName, agentsMayDeclareWebhookPaths, assertAgentDefaultExport, discoverAgentDefinitions, discoverAgentEvalFiles, discoverAgentOptionsStarts, discoverOpenChannelAuthority, discoverProcessHostAgentNames, isFolderAgentDefinition, runnerAgentOptions } from "./discovery.ts"
 import { generatedAgentNameTypes, renderAgentNameTypes } from "./internal/agent-name-types.ts"
 import { removeAgentEvaliteConfig, resolveAgentEvalOptions, writeAgentEvaliteConfig } from "./internal/evalite-config.ts"
 import { resolveProviderRuntimePackages } from "./internal/provider-runtime-packages.ts"
@@ -126,7 +126,7 @@ interface AgentCliContributingPlugin {
     operations?: OperationContributions
     queues?: ContributionFactory
     providerOutput?: {
-      prepareSources: (sources: { resolve: (path: string) => string }) => Promise<void>
+      prepareSources: (sources: { resolve: (path: string) => string, runnerOnly?: boolean }) => Promise<void>
     }
   }
 }
@@ -1397,10 +1397,13 @@ async function transformDiscoveredAgentDefinition(
   if (definition.runner) {
     const identity = discoveredAgentIdentityDecorator(definition)
     const agent = `defineAgent(${JSON.stringify(runnerAgentOptions(definition))})`
+    const binding = agentImplementationName(definition.handler, file)
     return agentTransformResult(output.overwrite(0, code.length, [
       `import { defineAgent } from ${JSON.stringify(agentRuntimeModule("index"))}`,
       ...identity.imports,
-      `export default ${identity.decorate(agent)}`,
+      binding === "default"
+        ? `export default ${identity.decorate(agent)}`
+        : `const runnerAgent = ${identity.decorate(agent)}; export { runnerAgent as ${JSON.stringify(binding)} }`,
       "",
     ].join("\n")))
   }
@@ -3340,6 +3343,7 @@ export function hubAgent(options?: AgentOptions): AgentVitePlugin {
       providerOutput: {
         async prepareSources(sources) {
           if (!resolved) return
+          if (sources.runnerOnly) return prepareRunnerAgentSources(sources, resolved.root, serverDirs)
           await prepareRetainedAgentSources(sources, discoverProjectAgentDefinitions(resolved.root, serverDirs),
             discoverAgentChannelModules(serverDirs ?? [join(resolved.root, "server")]), namedChannelModuleResolver(resolved))
         },

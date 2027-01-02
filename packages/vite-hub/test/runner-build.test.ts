@@ -143,6 +143,21 @@ export default defineConfig({
     expect(await readFile(file, "utf8")).toBe(files["server/agents/learner.ts"])
   })
 
+  it("keeps ordinary Agent exports intact for Workflow discovery", async () => {
+    const root = await project()
+    const config = await resolveConfig({ configFile: false, logLevel: "silent", plugins: [vitehub({ agent: true })], root }, "build")
+    const support = join(root, "server/agents/support.ts")
+    const learner = join(root, "server/agents/learner.ts")
+    const sources = await retainProviderOutputSources({
+      artifactDir: await tempDir("vitehub-workflow-sources-"),
+      paths: [support, learner],
+      roots: [root],
+    })
+    await prepareViteHubProviderSources([...config.plugins] as ViteHubProviderImportContributor[], { ...sources, runnerOnly: true })
+    expect(await readFile(sources.resolve(support), "utf8")).toBe(files["server/agents/support.ts"])
+    expect(await readFile(sources.resolve(learner), "utf8")).toContain('"driver":"external"')
+  })
+
   it("rejects runner imports in the app without the Agent plugin", async () => {
     const root = await project({
       "server/schedules/learn.ts": files["server/schedules/learn.ts"].replace('runner: "home",', ""),

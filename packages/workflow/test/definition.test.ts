@@ -62,6 +62,8 @@ describe("workflow definitions", () => {
     await writeFile(join(rootDir, "src", "daily.ts"), 'export default defineAgent({ runner: "home", driver: { run } })')
     await writeFile(join(rootDir, "src", "other.agent.ts"), 'export default defineAgent({ runtime: agentWorkflow("other"), runner: "home" })')
     await writeFile(join(rootDir, "src", "alias.agent.ts"), 'const settings = { runner: "home" }; const options = settings; export default defineAgent(options)')
+    await writeFile(join(rootDir, "src", "named.agent.ts"), 'export { daily as default } from "./named"')
+    await writeFile(join(rootDir, "src", "named.ts"), 'export const daily = defineAgent({ runner: "home" }); export default defineAgent({ driver })')
     await writeFile(join(rootDir, "src", "factory.agent.ts"), 'const make = defineAgent; const dailyAgent = make({ runner: "home", driver }); export default dailyAgent')
     await writeFile(join(rootDir, "src", "selected.agent.ts"), 'const dailyAgent = defineAgent({ runner: "home" }); const selectedAgent = dailyAgent; export default selectedAgent')
     expect(discoverWorkflowDefinitions({ rootDir })).toEqual([expect.objectContaining({ name: "daily", source: "vite-suffix" })])

@@ -57,6 +57,7 @@ describe("Workflow preparation for Schedule", () => {
       plugin.vitehub?.workflow?.prepareScheduleRuntime?.(join(config.root, "artifact"), config),
     ))
     expect(prepareSources).toHaveBeenCalledTimes(configs.length)
+    expect(prepareSources).toHaveBeenCalledWith(expect.objectContaining({ runnerOnly: true }))
     for (const [index, runtime] of artifacts.entries()) {
       expect(runtime).toBeDefined()
       const name = index === 0 ? "first" : "second"
@@ -131,6 +132,7 @@ describe("Workflow preparation for Schedule", () => {
       }))
     }
     expect(prepareSources).toHaveBeenCalledTimes(configs.length)
+    expect(prepareSources).toHaveBeenCalledWith(expect.objectContaining({ runnerOnly: true }))
     for (const [index, root] of roots.entries()) {
       const name = index === 0 ? "first" : "second"
       const registry = await readFile(join(root, ".vitehub/workflow/registry-runtime.mjs"), "utf8")

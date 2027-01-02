@@ -13,7 +13,7 @@ import {
 import { argumentExpression, exportNames, findProperty, moduleTokens, objectProperties, scanModuleText, scanSourceFile, staticValue, unwrapExpression, walk } from "@vite-hub/internal/build/scan-module"
 import { createModuleSuffixDefinitionSource } from "@vite-hub/internal/build/suffix-definitions"
 import { deriveFromSource, readSourceText } from "@vite-hub/internal/source-files"
-import { flatAgentProjectSourceRoot, resolveAgentReExport } from "@vite-hub/internal/build/colocated-agent-files"
+import { agentImplementationChain, agentModuleBindings, flatAgentProjectSourceRoot } from "@vite-hub/internal/build/colocated-agent-files"
 import { isRunnerName, resolveBuildRunner } from "@vite-hub/internal/deployment"
 
 import type { CallExpression, Expression, Node, ObjectExpression, Program, ScannedModule } from "@vite-hub/internal/build/scan-module"
@@ -381,7 +381,7 @@ function agentOptions({ call, scope }: AgentFactoryCall): { node: ObjectExpressi
   return node.type === "ObjectExpression" ? { node, scope: at } : undefined
 }
 
-function defaultAgentCalls({ calls, module, scope }: AgentModule): (AgentFactoryCall | undefined)[] | undefined {
+function defaultAgentCalls({ calls, module, scope }: AgentModule, binding = "default"): (AgentFactoryCall | undefined)[] | undefined {
   let exported: Expression | undefined
   for (const statement of module.program.body) {
     if (statement.type === "ExportDefaultDeclaration") {
@@ -399,6 +399,7 @@ function defaultAgentCalls({ calls, module, scope }: AgentModule): (AgentFactory
     if (node.type === "ConditionalExpression") return [...results(node.consequent, from, new Set(seen)), ...results(node.alternate, from, new Set(seen))]
     return [calls.find(entry => entry.call === node)]
   }
+  if (binding !== "default") exported = agentModuleBindings(module, binding).exported
   return exported && results(exported, scope, new Set())
 }
 
@@ -422,22 +423,19 @@ function isWorkspaceAgentDefinition(source: string, file: string): boolean {
 }
 
 export function agentImplementationFiles(file: string): string[] {
-  const seen = new Set<string>()
-  while (!seen.has(file)) {
-    seen.add(file)
-    const target = resolveAgentReExport(file, readSourceText(file))
-    if (!target) break
-    file = target
-  }
-  return [...seen]
+  return [...agentImplementationChain(file).keys()]
+}
+
+export function agentImplementationName(handler: string, file: string) {
+  return agentImplementationChain(handler).get(file) ?? "default"
 }
 
 function agentLiteral(definition: DiscoveredAgentDefinition, name: string): { value: unknown } | undefined {
-  const file = agentImplementationFiles(definition.handler).at(-1)!
+  const [file, binding] = [...agentImplementationChain(definition.handler)].at(-1)!
   const source = readSourceText(file)
   if (!source.includes(name)) return
   const agentModule = readAgentModule(source, file)
-  const calls = defaultAgentCalls(agentModule) ?? agentModule.calls
+  const calls = defaultAgentCalls(agentModule, binding) ?? (binding === "default" ? agentModule.calls : [])
   const values = calls.map((call) => {
     const options = call && agentOptions(call)
     if (options && findProperty(options.node, name)) return { value: literalOption(options.node, name, options.scope) }

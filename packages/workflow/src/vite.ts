@@ -273,7 +273,7 @@ export function hubWorkflow(workflow?: WorkflowOptions, internalOptions: Interna
           roots: [config.root],
         })
       : undefined
-    if (retainedSources) await prepareViteHubProviderSources(providerPlugins(config), retainedSources)
+    if (retainedSources) await prepareViteHubProviderSources(providerPlugins(config), { ...retainedSources, runnerOnly: true })
     const definitionRootDir = retainedSources?.resolve(config.root) ?? config.root
     const retainedServerDirs = workflowServerDirs?.map(directory => retainedSources?.resolve(directory) ?? directory)
     const retainedAgentInstructions = new Map([...providerSources.agentInstructions]
@@ -765,7 +765,7 @@ export function hubWorkflow(workflow?: WorkflowOptions, internalOptions: Interna
           ],
           roots: [config.root],
         })
-        if (retainsSources) await prepareViteHubProviderSources(providerPlugins(config), retainedSources)
+        if (retainsSources) await prepareViteHubProviderSources(providerPlugins(config), { ...retainedSources, runnerOnly: true })
         const retainedImportAliases = retainProviderOutputAliases(importAliases, retainedSources)
         const retainedRuntimeImportAliases = {
           cloudflare: retainProviderOutputAliases(runtimeImportAliases.cloudflare, retainedSources),

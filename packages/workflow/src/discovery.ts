@@ -80,9 +80,9 @@ function isSourceFile(file: string) {
   return sourceFilePattern.test(file) && isDefinitionSourceFile(file)
 }
 
-function agentOptionsObject(source: string, file: string) {
+function agentOptionsObject(source: string, file: string, name: string) {
   const module = scanModuleText(source, file)
-  const { exported: call, resolveBinding } = agentModuleBindings(module)
+  const { exported: call, resolveBinding } = agentModuleBindings(module, name)
   if (call?.type !== "CallExpression" || call.callee.type !== "Identifier") return
   const factory = resolveBinding(call.callee)
   if (factory?.type !== "Identifier" || !agentFactoryNames(source).includes(factory.name)) return
@@ -148,15 +148,15 @@ function readRuntimePropertyValue(source: string, masked: string, index: number)
   }
 }
 
-function extractAgentRuntime(file: string, seen = new Set<string>()): { masked?: string, raw?: string } | undefined {
+function extractAgentRuntime(file: string, seen = new Set<string>(), name = "default"): { masked?: string, raw?: string } | undefined {
   if (seen.has(file)) return undefined
   seen.add(file)
   const source = readSourceText(file)
   const masked = maskSourceLiterals(source, file)
-  const options = agentOptionsObject(source, file)
+  const options = agentOptionsObject(source, file, name)
   if (!options) {
-    const target = resolveAgentReExport(file, source)
-    if (target) return extractAgentRuntime(target, seen)
+    const target = resolveAgentReExport(file, source, name)
+    if (target) return extractAgentRuntime(target.file, seen, target.name)
     if (hasExportedDefineAgent(source, masked)) return {}
     return /\bexport\s+default\s+[A-Za-z_$][\w$]*Agent\b/.test(masked) ? {} : undefined
   }
@@ -332,7 +332,7 @@ function scanFolderAgentEntries(scanDirs: string[]): FolderAgentScanEntry[] {
     const localTargets: Array<{ normalized: string, target: string }> = []
     for (const file of files) {
       const source = readSourceText(file)
-      const target = resolveAgentReExport(file, source)
+      const target = resolveAgentReExport(file, source)?.file
       const relativeTarget = target && normalize(relative(resolve(file, ".."), target))
       if (target && relativeTarget && relativeTarget !== ".." && !relativeTarget.startsWith("../")) {
         localTargets.push({ normalized: normalize(target), target })

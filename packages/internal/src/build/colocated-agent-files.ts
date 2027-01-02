@@ -5,10 +5,11 @@ import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "nod
 import { Minimatch } from "minimatch"
 
 import { argumentExpression, defaultExportExpression, dynamic, type Expression, findCalls, findProperty, objectProperties, scanModule, scanModuleText, staticValue, unwrapExpression, walk } from "./scan-module.ts"
+import { readSourceText } from "../source-files.ts"
 import { isRecord } from "../object.ts"
 
 /** Resolve the default Agent export and its local aliases without running the module. */
-export function agentModuleBindings(module: ReturnType<typeof scanModuleText>) {
+export function agentModuleBindings(module: ReturnType<typeof scanModuleText>, name = "default") {
   const bindings = new Map<string, Expression>()
   for (const statement of module.program.body) {
     const declaration = statement.type === "ExportNamedDeclaration" ? statement.declaration : statement
@@ -25,29 +26,38 @@ export function agentModuleBindings(module: ReturnType<typeof scanModuleText>) {
     }
     return value
   }
-  let exported = defaultExportExpression(module)
+  let exported = name === "default" ? defaultExportExpression(module) : undefined
   for (const statement of module.program.body) {
     if (statement.type !== "ExportNamedDeclaration" || statement.source || statement.exportKind === "type") continue
+    if (statement.declaration?.type === "VariableDeclaration" && statement.declaration.declarations.some(item => item.id.type === "Identifier" && item.id.name === name)) exported = bindings.get(name)
     for (const item of statement.specifiers) {
-      if (item.exportKind !== "type" && item.local.type === "Identifier" && item.exported.type === "Identifier" && item.exported.name === "default") exported = item.local
+      if (item.exportKind !== "type" && item.local.type === "Identifier" && item.exported.type === "Identifier" && item.exported.name === name) exported = item.local
     }
   }
   return { exported: resolveBinding(exported), resolveBinding }
 }
 
 /** Resolve a local default re-export for Agent and Workflow discovery. */
-export function resolveAgentReExport(file: string, source: string): string | undefined {
+export function resolveAgentReExport(file: string, source: string, name = "default"): { file: string, name: string } | undefined {
   const module = scanModuleText(source, file)
-  const { exported } = agentModuleBindings(module)
-  const binding = exported?.type === "Identifier" ? exported.name : undefined
+  const { exported } = agentModuleBindings(module, name)
   let specifier: string | undefined
+  let imported = "default"
   for (const statement of module.program.body) {
-    if (statement.type === "ExportNamedDeclaration" && statement.source && statement.specifiers.some(item =>
-      item.local.type === "Identifier" && item.local.name === "default" && item.exported.type === "Identifier" && item.exported.name === "default")) {
-      specifier = statement.source.value
+    if (statement.type === "ExportNamedDeclaration" && statement.source && statement.exportKind !== "type") {
+      for (const item of statement.specifiers) {
+        if (item.exportKind === "type" || item.exported.type !== "Identifier" || item.exported.name !== name) continue
+        imported = item.local.type === "Identifier" ? item.local.name : String(item.local.value)
+        specifier = statement.source.value
+      }
     }
-    if (binding && statement.type === "ImportDeclaration" && statement.importKind !== "type" && statement.specifiers.some(item =>
-      item.local.name === binding && (item.type === "ImportDefaultSpecifier" || (item.type === "ImportSpecifier" && item.importKind !== "type" && item.imported.type === "Identifier" && item.imported.name === "default")))) {
+    if (exported?.type !== "Identifier" || statement.type !== "ImportDeclaration" || statement.importKind === "type") continue
+    for (const item of statement.specifiers) {
+      if (item.local.name !== exported.name || item.type === "ImportNamespaceSpecifier") continue
+      if (item.type === "ImportSpecifier") {
+        if (item.importKind === "type") continue
+        imported = item.imported.type === "Identifier" ? item.imported.name : String(item.imported.value)
+      }
       specifier = statement.source.value
     }
   }
@@ -56,9 +66,19 @@ export function resolveAgentReExport(file: string, source: string): string | und
   const extensions = [".ts", ".mts", ".cts", ".js", ".mjs", ".cjs"]
   const sourceTarget = target.replace(/\.(?:c|m)?js$/i, "")
   for (const candidate of [target, ...extensions.map(extension => `${target}${extension}`), ...extensions.map(extension => `${sourceTarget}${extension}`), ...extensions.map(extension => resolve(target, `index${extension}`))]) {
-    if (existsSync(candidate) && statSync(candidate).isFile()) return candidate
+    if (existsSync(candidate) && statSync(candidate).isFile()) return { file: candidate, name: imported }
   }
   return undefined
+}
+
+export function agentImplementationChain(file: string) {
+  const chain = new Map<string, string>()
+  let target: { file: string, name: string } | undefined = { file, name: "default" }
+  while (target && !chain.has(target.file)) {
+    chain.set(target.file, target.name)
+    target = resolveAgentReExport(target.file, readSourceText(target.file), target.name)
+  }
+  return chain
 }
 
 export function flatAgentProjectSourceRoot(handler: string, serverDir: string | undefined, projectRoot: string | undefined): string | undefined {

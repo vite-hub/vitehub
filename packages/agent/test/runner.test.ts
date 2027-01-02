@@ -62,6 +62,19 @@ describe("Agent discovery with a runner", () => {
     expect(discover()).toEqual([expect.objectContaining({ name: "learner" })])
   })
 
+  it.each([
+    'export { learner as default } from "../../lib/learner"',
+    'import { learner as selected } from "../../lib/learner"; export default selected',
+  ])("selects only the named Agent in %s", async (entry) => {
+    const discover = await project({
+      "server/agents/learner.ts": entry,
+      "lib/learner.ts": learner.replace("export default", "export const learner =") + '\nexport default defineAgent({ runner: "office" })',
+    })
+    expect(discover()[0]).toMatchObject({ name: "learner", runner: "home" })
+    vi.stubEnv("VITEHUB_RUNNER", "home")
+    expect(discover()).toHaveLength(1)
+  })
+
   it("keeps only the Agents of the runner in its build", async () => {
     const discover = await project({ ...files, "server/agents/other.ts": learner.replace("\"home\"", "\"office\"") })
     vi.stubEnv("VITEHUB_RUNNER", "home")
