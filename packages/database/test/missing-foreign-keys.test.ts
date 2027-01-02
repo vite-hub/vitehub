@@ -7,6 +7,8 @@ import { describe, expect, it, vi } from "vitest"
 import { createDbCliContributor } from "../src/cli.ts"
 import { resolveDBViteConfig } from "../src/config.ts"
 import { writeGeneratedDatabaseArtifacts } from "../src/internal/generated.ts"
+import { tablesCreatedBySql } from "../src/internal/migration-sql.ts"
+import { findMissingForeignKeys } from "../src/internal/missing-foreign-keys.ts"
 import { tempDir, testDir, writeProjectFile } from "./support/temp.ts"
 
 import type { CollectedDatabaseContribution } from "../src/contributions.ts"
@@ -217,6 +219,17 @@ describe("links without a foreign key in new tables", { timeout: 60_000 }, () =>
     expect(result.stderr).not.toContain("notes.order_id")
   })
 
+  it("stops publication when another migration appeared during generation", async () => {
+    let concurrent = ""
+    const project = await createProject("sqlite", { beforeSpawn: async () => {
+      await writeProjectFile(join(concurrent, "migration.sql"), "CREATE TABLE other (id TEXT);")
+    } })
+    concurrent = join(project.migrations, "20990101000000_other")
+    await project.define([customers], "customers")
+    await expect(project.generate()).rejects.toThrow("Migration folders changed")
+    expect(await project.folders()).toEqual(["20990101000000_other"])
+  })
+
   it("leaves a concurrent migration alone when generation writes nothing", async () => {
     let concurrent = ""
     const project = await createProject("sqlite", { beforeSpawn: async () => {
@@ -243,6 +256,40 @@ describe("links without a foreign key in new tables", { timeout: 60_000 }, () =>
     const result = await project.generate()
     expect(result.stderr).toContain("notes.customer_id")
     expect(await project.folders()).toEqual([])
+  })
+
+  it("uses the imported builder's own column name constant", async () => {
+    const project = await createProject("sqlite")
+    await project.write("server/schema/columns.ts", ["const name = 'customer_id'", "export const field = text(name)"])
+    await project.define([
+      "import { field } from '../../schema/columns'",
+      customers,
+      "const feedback = table('feedback', { customer: field })",
+    ], "customers, feedback")
+    expect((await project.generate()).stderr).toContain("feedback.customer_id")
+  })
+
+  it("keeps new tables, constraints and reasons separate across Postgres schemas", async () => {
+    const project = await createProject("postgresql")
+    await project.write("orders.ts", [
+      "import { pgSchema } from 'drizzle-orm/pg-core'",
+      "const archive = pgSchema('archive')",
+      "const archived = archive.table('orders', { customerId: text('customer_id') })",
+      "const current = table('orders', { customerId: text('customer_id') /* No foreign key: external */ })",
+    ])
+    const options = {
+      configDir: project.rootDir,
+      schemaFiles: [join(project.rootDir, "orders.ts")],
+      ddl: [
+        { entityType: "tables", name: "customers" },
+        { entityType: "columns", schema: "public", table: "orders", name: "customer_id" },
+        { entityType: "columns", schema: "archive", table: "orders", name: "customer_id" },
+        { entityType: "fks", schema: "public", table: "orders", columns: ["customer_id"] },
+      ],
+    }
+    const check = (sql: string) => findMissingForeignKeys({ ...options, newTables: tablesCreatedBySql(sql, "postgresql") })
+    expect(check('CREATE TABLE "archive"."orders" (customer_id text)')).toMatchObject([{ column: "customer_id", line: 4 }])
+    expect(check('CREATE TABLE "orders" (customer_id text)')).toEqual([])
   })
 
   it("checks namespace members re-exported from local imports", async () => {

@@ -774,8 +774,13 @@ async function runDrizzleKit(
     for (const { database, migrationsDir, destination, foldersBefore } of generated) {
       await addContributedMigrations(config, database, migrationsDir, context, foldersBefore, destination)
       if (destination === migrationsDir) continue
-      for (const folder of await listMigrationFolders(migrationsDir)) {
-        if (foldersBefore.includes(folder)) continue
+      const additions = (await listMigrationFolders(migrationsDir)).filter(folder => !foldersBefore.includes(folder))
+      if (!additions.length) continue
+      const current = await listMigrationFolders(destination)
+      if (current.length !== foldersBefore.length || current.some(folder => !foldersBefore.includes(folder))) {
+        throw databaseErrorDiagnostics.DATABASE_GENERATE_SNAPSHOT_FAILED({ problem: `Migration folders changed in ${destination} during generation. Run generate again.` })
+      }
+      for (const folder of additions) {
         const target = join(destination, folder)
         await mkdir(destination, { recursive: true })
         await mkdir(target)
@@ -803,10 +808,7 @@ async function runDrizzleKit(
   return 0
 }
 
-async function checkNewTableForeignKeys(
-  config: ResolvedDBViteConfig,
-  database: ResolvedDrizzleDatabaseConfig,
-  context: ViteHubCliContext,
+async function checkNewTableForeignKeys(config: ResolvedDBViteConfig, database: ResolvedDrizzleDatabaseConfig, context: ViteHubCliContext,
   { alias, bin, dir, migrationsDir }: { alias?: Record<string, string>, bin: string, dir: string, migrationsDir: string },
 ): Promise<boolean> {
   const { tablesCreatedBySql } = await import("./internal/migration-sql.ts")

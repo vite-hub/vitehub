@@ -91,7 +91,7 @@ function columnsObject(argument: Argument | undefined, constants: Constants): Ob
 }
 
 function columnName(value: Expression | undefined, constants: Constants): string | undefined {
-  let call = localValue(value, constants)
+  let call = value
   while (call?.type === "CallExpression" && call.callee.type === "MemberExpression" && call.callee.object.type === "CallExpression") call = call.callee.object
   return call?.type === "CallExpression" ? staticString(localValue(call.arguments[0], constants)) : undefined
 }
@@ -257,6 +257,10 @@ function readSchemaColumns(modules: Iterable<ScannedModule>, imports: WeakMap<No
         const table = staticString(localValue(node.arguments[0], constants))
         const object = table === undefined ? undefined : columnsObject(node.arguments[1], constants)
         if (!object) return
+        const receiver = node.callee.type === "MemberExpression" ? localValue(node.callee.object, constants) : undefined
+        const schema = receiver?.type === "CallExpression" && callee.name === "table"
+          ? staticString(localValue(receiver.arguments[0], owners.get(receiver)?.values ?? constants)) ?? "public"
+          : "public"
         const owner = owners.get(object)
         const { comments, source, file } = owner?.module ?? module
         let previousEnd = object.start
@@ -268,8 +272,10 @@ function readSchemaColumns(modules: Iterable<ScannedModule>, imports: WeakMap<No
             && (comment.start >= start ? !source.slice(end, comment.start).includes("\n") : index === 0 || source.slice(previousEnd, comment.start).includes("\n"))
             && reason.test(source.slice(comment.start, comment.end)))
           previousEnd = end
-          const name = columnName(property.value, owner?.values ?? constants) ?? property.key
-          if (name) columns.set(JSON.stringify([table, nameKey(name)]), { explained, file, line: source.slice(0, start).split("\n").length })
+          const bindings = owner?.values ?? constants
+          const builder = localValue(property.value, bindings)
+          const name = columnName(builder, (builder && owners.get(builder)?.values) ?? bindings) ?? property.key
+          if (name) columns.set(JSON.stringify([schema, table, nameKey(name)]), { explained, file, line: source.slice(0, start).split("\n").length })
         }
       })
     }
@@ -283,17 +289,19 @@ export function findMissingForeignKeys({ alias = {}, configDir, ddl, newTables, 
   alias?: Record<string, string>
   configDir: string
   ddl: readonly SnapshotEntity[]
-  newTables: readonly string[]
+  newTables: readonly { schema: string, table: string }[]
   schemaFiles: readonly string[]
 }): MissingForeignKey[] {
   const tables = ddl.flatMap(entity => entity.entityType === "tables" && entity.name ? [entity.name] : [])
   const answered = new Set(ddl
     .filter(entity => entity.entityType === "fks" || (entity.entityType === "pks" && entity.columns?.length === 1))
-    .flatMap(entity => (entity.columns ?? []).map(column => JSON.stringify([entity.table, column]))))
-  const links = ddl.flatMap(({ entityType, name, table }) => {
-    if (entityType !== "columns" || !name || !table || !newTables.includes(table) || answered.has(JSON.stringify([table, name]))) return []
+    .flatMap(entity => (entity.columns ?? []).map(column => JSON.stringify([entity.schema || "public", entity.table, column]))))
+  const links = ddl.flatMap(({ entityType, name, table, schema: namespace }) => {
+    const schema = namespace || "public"
+    if (entityType !== "columns" || !name || !table || answered.has(JSON.stringify([schema, table, name]))) return []
+    if (!newTables.some(created => created.schema === schema && created.table === table)) return []
     const target = findLinkedTable(name, [table, ...tables])
-    return target && target !== table ? [{ column: name, table, target }] : []
+    return target && target !== table ? [{ column: name, table, target, schema }] : []
   })
   if (!links.length) return []
   const imports = new WeakMap<Node, ScannedModule>()
@@ -303,8 +311,8 @@ export function findMissingForeignKeys({ alias = {}, configDir, ddl, newTables, 
   const aliases = Object.fromEntries(hostAliases(alias))
   for (const file of schemaFiles) collectModules(normalize(resolve(file)), aliases, matchPaths, modules, imports)
   const columns = readSchemaColumns(modules.values(), imports)
-  return links.flatMap((link) => {
-    const column = columns.get(JSON.stringify([link.table, nameKey(link.column)]))
+  return links.flatMap(({ schema, ...link }) => {
+    const column = columns.get(JSON.stringify([schema, link.table, nameKey(link.column)]))
     return column && !column.explained ? [{ ...link, file: column.file, line: column.line }] : []
   })
 }

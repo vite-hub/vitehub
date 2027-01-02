@@ -312,11 +312,14 @@ export function publicPostgresTablesCreatedBySql(sql: string): string[] {
   })
 }
 
-/** Lists the tables that the CREATE TABLE statements of a migration name, without their schema. */
-export function tablesCreatedBySql(sql: string, dialect: DatabaseDialect): string[] {
+/** Lists the tables that the CREATE TABLE statements of a migration name, with their schema. */
+export function tablesCreatedBySql(sql: string, dialect: DatabaseDialect) {
   return splitSqlStatements(sql, dialect).flatMap((statement) => {
     const name = statement.match(createTable)?.[2]
-    return name ? [unquote(name)] : []
+    if (!name) return []
+    const parts = name.match(identifierGlobal) ?? []
+    const schema = dialect === "postgresql" && parts.length > 1 ? unquote(parts[0]!) : "public"
+    return [{ schema, table: unquote(name) }]
   })
 }
 
