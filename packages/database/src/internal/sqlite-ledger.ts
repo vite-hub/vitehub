@@ -16,13 +16,18 @@ export function recordedLedgerTables(table?: string): string[] {
  * names that SQLite (`sqlite_`) and D1 (`_cf_`) reserve, and no recorded migration. Both reads must return a value, so a
  * database that does not answer is not empty.
  */
-export async function isEmptySqlite(query: (sql: string) => Promise<ArrayLike<unknown>>, migrationsTables: ReadonlyArray<string | undefined>): Promise<boolean> {
+export async function isEmptySqlite(query: (sql: string) => Promise<ArrayLike<unknown>>, migrationsTables: ReadonlyArray<string | undefined>, d1 = false): Promise<boolean> {
   const ledgers = new Set<unknown>([sqliteMigrationsTable, hubMigrationIdentitiesTable, ...nameLedgerTables, ...migrationsTables])
   try {
-    const [found] = Array.from(await query("SELECT json_group_array(name) AS names FROM sqlite_master WHERE type IN ('table', 'view') AND name NOT GLOB 'sqlite_*' AND name NOT GLOB '_cf_*'"))
+    const [found] = Array.from(await query("SELECT json_group_array(name) AS names FROM sqlite_master WHERE type IN ('table', 'view') AND name NOT GLOB 'sqlite_*'"))
     const names: unknown = JSON.parse(String(readRowValue(found, "names", 0)))
-    if (!Array.isArray(names) || !names.every(name => ledgers.has(name))) return false
+    if (!Array.isArray(names)) return false
     for (const name of names) {
+      if (typeof name !== "string") return false
+      if (!ledgers.has(name)) {
+        if (d1 && name.startsWith("_cf_")) continue
+        return false
+      }
       const [recorded] = Array.from(await query(`SELECT count(*) AS count FROM ${quoteIdentifier(name)}`))
       if (Number(readRowValue(recorded, "count", 0)) !== 0) return false
     }

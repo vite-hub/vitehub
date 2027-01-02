@@ -138,9 +138,13 @@ describe.each([
 
   const history = historiesWithUnprovenLoss["a table function"]
 
+  it("ignores the _cf_ prefix only on D1", async () => {
+    const project = await createProject(history, "CREATE TABLE _cf_KV (key TEXT PRIMARY KEY, value BLOB); INSERT INTO _cf_KV VALUES ('a', 'b');")
+    await expect(losses(project, d1)).resolves.toEqual(d1 ? [] : [expect.stringContaining("drops column")])
+  })
+
   it.each([
     ["a migrations table without rows", createLedger],
-    ["a table that D1 reserves", "CREATE TABLE _cf_KV (key TEXT PRIMARY KEY, value BLOB); INSERT INTO _cf_KV VALUES ('a', 'b');"],
     ["a table that SQLite reserves", "CREATE TABLE gone (id INTEGER PRIMARY KEY AUTOINCREMENT); DROP TABLE gone;"],
   ])("accepts the loss on a database with only %s", async (_name, setup) => {
     await expect(losses(await createProject(history, setup), d1)).resolves.toEqual([])

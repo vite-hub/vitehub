@@ -352,7 +352,7 @@ async function planD1(client: D1HttpClient, database: StartMigrationDatabase, op
   const pending = files.filter(file => !ledger.applied.has(file.name))
   const checked = withoutNewTableDataLoss(pending, "sqlite")
   if (options.allowDataLoss !== true) {
-    const refused = await withoutEmptyDatabaseDataLoss(checked, () => isEmptySqlite(client.query, [ledger.table]))
+    const refused = await withoutEmptyDatabaseDataLoss(checked, () => isEmptySqlite(client.query, [ledger.table], true))
     const losses = refused.flatMap(file => allowsDataLoss(options.allowDataLoss, database.name, file.tag) ? [] : file.dataLoss.map(loss => `${file.tag}: ${loss.reason}: ${loss.statement}`))
     if (losses.length) throw databaseErrorDiagnostics.DATABASE_MIGRATION_DATA_LOSS({ database: database.name, statements: losses })
   }

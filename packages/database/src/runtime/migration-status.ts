@@ -91,7 +91,7 @@ async function listPending(db: unknown, name: string, shipped: ShippedDatabase, 
   const checked = shipped.dialect === "postgresql" ? found : await withoutEmptyDatabaseDataLoss(found, () => {
     const client: unknown = Reflect.get(Object(db), "$client")
     const http = isD1HttpClient(client) ? client : undefined
-    return isEmptySqlite(http?.query ?? sqliteQuery(db, name), [http?.migrationsTable ?? shipped.sqliteHistory?.table])
+    return isEmptySqlite(http?.query ?? sqliteQuery(db, name), [http?.migrationsTable ?? shipped.sqliteHistory?.table], Boolean(http || shipped.d1))
   })
   return new Map(checked.map(migration => [migration.name, migration.dataLoss]))
 }

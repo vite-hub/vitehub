@@ -438,7 +438,7 @@ export async function readMigrationPlan(
         .filter(file => !ledger.applied.has(file.name))
         .map(file => readPendingMigration(database.migrationsDir, file.tag, entries, database.dialect))
       const adopted = ledger.adopted.map(migration => ({ from: migration.from, name: migration.tag }))
-      return [undefined, { adopted, applied: ledger.applied.size, database: database.name, pending: await withoutEmptyDatabaseDataLoss(withoutNewTableDataLoss(pending), () => isEmptySqlite(query, [ledger.table])), target: describeTarget(target, options.projectRoot) }]
+      return [undefined, { adopted, applied: ledger.applied.size, database: database.name, pending: await withoutEmptyDatabaseDataLoss(withoutNewTableDataLoss(pending), () => isEmptySqlite(query, [ledger.table], true)), target: describeTarget(target, options.projectRoot) }]
     }
     const missing = target.kind === "local" && !existsSync(target.path)
     const ledgers = !entries.length || missing
