@@ -451,7 +451,7 @@ const presetsWithoutDeclaredWebhookPaths = new Map<string, ReadonlySet<string>>(
   ["@vite-hub/presets/workspace", new Set(["workspace", "default"])],
   ["vite-hub/presets/workspace", new Set(["workspace", "default"])],
 ])
-const capabilitiesWithoutDeclaredWebhookPaths = new Set([
+export const capabilitiesWithoutDeclaredWebhookPaths = new Set([
   "access", "agentPlugins", "blob", "browser", "budget", "channelDelivery", "content", "db", "diagnostics", "email", "fetch", "forge", "forms",
   "git", "gmail", "i18n", "inputCommands", "kv", "mcp", "memory", "openapi", "operations", "otlp", "page", "papercuts", "progressSummary",
   "quotas", "rateLimit", "sandbox", "skills", "title", "transcribe", "usage", "webSearch", "workspaceShell",
