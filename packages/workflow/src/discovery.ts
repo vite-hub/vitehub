@@ -17,7 +17,7 @@ import {
   sortDefinitions,
 } from "@vite-hub/internal/definition-catalog"
 import { createModuleSuffixDefinitionSource } from "@vite-hub/internal/build/suffix-definitions"
-import { maskLiterals, scanModuleText } from "@vite-hub/internal/build/scan-module"
+import { findProperty, maskLiterals, scanModuleText, walk } from "@vite-hub/internal/build/scan-module"
 import { deriveFromSource, readSourceText } from "@vite-hub/internal/source-files"
 
 import type { CollectedWorkflowContribution } from "./contributions.ts"
@@ -215,6 +215,16 @@ function extractAgentRuntime(file: string, seen = new Set<string>()): { masked?:
     if (target) return extractAgentRuntime(target, seen)
     if (hasExportedDefineAgent(source, masked)) return {}
     return /\bexport\s+default\s+[A-Za-z_$][\w$]*Agent\b/.test(masked) ? {} : undefined
+  }
+  if (source.includes("runner")) {
+    let placed = false
+    walk(scanModuleText(source, file).program, (node) => {
+      if (node.type === "ObjectExpression" && node.start === start) {
+        placed = !!findProperty(node, "runner")
+        return false
+      }
+    })
+    if (placed) return undefined
   }
   const uncommented = sourceWithoutComments(source, file)
   let depth = 0

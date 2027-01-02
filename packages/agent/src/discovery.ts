@@ -381,7 +381,7 @@ function agentOptions({ call, scope }: AgentFactoryCall): { node: ObjectExpressi
   return node.type === "ObjectExpression" ? { node, scope: at } : undefined
 }
 
-function defaultAgentCalls({ calls, module, scope }: AgentModule): AgentFactoryCall[] | undefined {
+function defaultAgentCalls({ calls, module, scope }: AgentModule): (AgentFactoryCall | undefined)[] | undefined {
   let exported: Expression | undefined
   for (const statement of module.program.body) {
     if (statement.type === "ExportDefaultDeclaration") {
@@ -394,10 +394,10 @@ function defaultAgentCalls({ calls, module, scope }: AgentModule): AgentFactoryC
       }
     }
   }
-  const results = (expression: Expression, at: Scope, seen: Set<Binding>): AgentFactoryCall[] => {
+  const results = (expression: Expression, at: Scope, seen: Set<Binding>): (AgentFactoryCall | undefined)[] => {
     const { node, scope: from } = resolveValue(expression, at, seen)
     if (node.type === "ConditionalExpression") return [...results(node.consequent, from, new Set(seen)), ...results(node.alternate, from, new Set(seen))]
-    return calls.filter(entry => entry.call === node)
+    return [calls.find(entry => entry.call === node)]
   }
   return exported && results(exported, scope, new Set())
 }
@@ -416,7 +416,7 @@ function declaresOwnedWorkspace(options: ObjectExpression, scope: Scope): boolea
 function isWorkspaceAgentDefinition(source: string, file: string): boolean {
   const agentModule = readAgentModule(source, file)
   return (defaultAgentCalls(agentModule) ?? agentModule.calls).some((call) => {
-    const options = agentOptions(call)
+    const options = call && agentOptions(call)
     return options !== undefined && declaresOwnedWorkspace(options.node, options.scope)
   })
 }
@@ -425,7 +425,7 @@ function agentLiteral(definition: DiscoveredAgentDefinition, name: string): { va
   const agentModule = readAgentModule(readSourceText(definition.handler), definition.handler)
   const calls = defaultAgentCalls(agentModule) ?? agentModule.calls
   const values = calls.map((call) => {
-    const options = agentOptions(call)
+    const options = call && agentOptions(call)
     if (options && findProperty(options.node, name)) return { value: literalOption(options.node, name, options.scope) }
   })
   const declared = values.find(value => value !== undefined)

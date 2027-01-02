@@ -54,6 +54,15 @@ describe("workflow definitions", () => {
     expect(ranSteps).toEqual(["load"])
   })
 
+  it("lets an app Workflow share a name with a runner Agent", async () => {
+    const rootDir = await tempRoot("vitehub-workflow-discovery-", tmpdir())
+    await mkdir(join(rootDir, "src"))
+    await writeFile(join(rootDir, "src", "daily.workflow.ts"), "export default null")
+    await writeFile(join(rootDir, "src", "daily.agent.ts"), 'export default defineAgent({ runner: "home", driver: { run } })')
+    await writeFile(join(rootDir, "src", "other.agent.ts"), 'export default defineAgent({ runtime: agentWorkflow("other"), runner: "home" })')
+    expect(discoverWorkflowDefinitions({ rootDir })).toEqual([expect.objectContaining({ name: "daily", source: "vite-suffix" })])
+  })
+
   it("discovers Vite suffix and server workflow definitions", async () => {
     const rootDir = await tempRoot("vitehub-workflow-discovery-", tmpdir())
     await mkdir(join(rootDir, "src"), { recursive: true })
