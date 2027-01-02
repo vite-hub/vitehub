@@ -273,7 +273,7 @@ The command leaves source code alone. Review comparisons with `RATE_LIMIT_R0009`
 
 For a pnpm workspace, a release adds the ViteHub packages to `minimumReleaseAgeExclude`, and a preview sets `blockExoticSubdeps: false` so pnpm can install the preview URLs.
 
-For a preview, copy a 7 to 40 character commit SHA from the Continuous Releases comment of a `vite-hub/vitehub` pull request, or from a published `main` commit at `0.4.1` or newer. Each package then points at `https://pkg.pr.new/vite-hub/vitehub/<package>@<commit>`. Run `pnpm vitehub update` again to go back to the npm release. An older preview does not include `vitehub update`, so from it run `pnpm dlx vite-hub@latest update`.
+For a preview, copy a 7 to 40 character commit SHA from the Continuous Releases comment of a `vite-hub/vitehub` pull request, or from a published `main` commit at `0.4.1` or newer. Each package then points at `https://pkg.pr.new/vite-hub/vitehub/<package>@<commit>`, with the first 7 characters of the commit. The preview packages depend on each other under that short commit, so a longer one in your own `package.json` installs two copies of a package. Run `pnpm vitehub update` again to go back to the npm release. An older preview does not include `vitehub update`, so from it run `pnpm dlx vite-hub@latest update`.
 
 `--no-install` updates the files and prints the install command. If pnpm reports `ERR_PNPM_IGNORED_BUILDS` for `esbuild`, run `pnpm approve-builds`, then run the install command again.
 

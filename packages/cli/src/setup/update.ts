@@ -308,7 +308,7 @@ export function readUpdateArgs(args: readonly string[]): SetupUpdateArgs {
     else if (arg === "--preview" || arg.startsWith("--preview=")) {
       const value = arg.includes("=") ? arg.slice(arg.indexOf("=") + 1) : args[++index]
       if (!value || !/^[0-9a-f]{7,40}$/u.test(value)) throw invalid(`--preview needs a commit SHA of vite-hub/vitehub, such as \`--preview 01898b8\`. Got ${JSON.stringify(value ?? "")}.`)
-      parsed.preview = value
+      parsed.preview = value.slice(0, 7)
     }
     else throw invalid(`Unknown argument ${JSON.stringify(arg)}.`)
   }
