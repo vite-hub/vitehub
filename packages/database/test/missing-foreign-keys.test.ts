@@ -25,6 +25,7 @@ async function createProject(dialect: DatabaseDialect, { alias, tables }: { alia
   const head = `import { ${table} as table, text, primaryKey } from 'drizzle-orm/${dialect === "sqlite" ? "sqlite" : "pg"}-core'`
   const migrations = join(rootDir, "server/databases/default/migrations")
   return {
+    rootDir,
     write: (file: string, lines: string[]) => writeProjectFile(join(rootDir, file), [head, ...lines, ""].join("\n")),
     define: (lines: string[], schema: string) => writeProjectFile(join(rootDir, "server/databases/default/index.ts"), [
       "import { defineDatabase } from '@vite-hub/database'",
@@ -126,6 +127,37 @@ describe("links without a foreign key in new tables", { timeout: 60_000 }, () =>
     expect(result.stderr).toContain("orders.customer_id, which looks like a link to customers")
     expect(result.stderr).not.toContain("feedback.customer_id")
     expect(await project.folders()).toHaveLength(2)
+  })
+
+  it("checks each column separately through an exact schema alias", async () => {
+    const alias: Record<string, string> = {}
+    const project = await createProject("sqlite", { alias })
+    alias["#db-schema"] = join(project.rootDir, "schema.ts")
+    await project.write("schema.ts", [
+      `export ${customers}`,
+      "export const orders = table('orders', { id: text('id').primaryKey() })",
+      "export const notes = table('notes', {",
+      "  customerId: text('customer_id'), orderId: text('order_id'), // No foreign key: orders are external.",
+      "})",
+    ])
+    await project.define(["import * as schema from '#db-schema'"], "...schema")
+    const result = await project.generate()
+    expect(result.stderr).toContain("schema.ts:5 notes.customer_id")
+    expect(result.stderr).not.toContain("notes.order_id")
+  })
+
+  it("removes new migrations from earlier databases when a later link fails", async () => {
+    const project = await createProject("sqlite")
+    await project.define([customers], "customers")
+    await project.write("server/databases/second/index.ts", [
+      "import { defineDatabase } from '@vite-hub/database'",
+      customers,
+      "const notes = table('notes', { customerId: text('customer_id') })",
+      "export default defineDatabase({ schema: { customers, notes } })",
+    ])
+    const result = await project.generate()
+    expect(result.stderr).toContain("notes.customer_id")
+    expect(await project.folders()).toEqual([])
   })
 
   it("reads tables that the Definition imports by path or alias", async () => {

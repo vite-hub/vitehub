@@ -680,6 +680,8 @@ async function runDrizzleKit(
     const dropped = await reset.drop()
     if (dropped !== 0) return dropped
   }
+  const generated: { database: ResolvedDrizzleDatabaseConfig, migrationsDir: string, foldersBefore: string[] }[] = []
+  const pendingFolders: string[] = []
   let postgresMigrated = false
   for (const run of runs) {
     const { configFile, database } = run
@@ -726,9 +728,6 @@ async function runDrizzleKit(
       : undefined
     const result = protectedResult ?? await runDrizzleKitWithConfig(feature, args, context, kit)
     if (result !== 0) return result
-    if (feature === "generate" && migrationsDir && config && run.database && !args.includes("--custom")) {
-      if (!await checkNewTableForeignKeys(config, run.database, context, { alias: getAlias?.(), bin: drizzleKitBin, foldersBefore, migrationsDir })) return 1
-    }
     if (feature === "generate" && migrationsDir) {
       const { orderGeneratedMigrations } = await import("./internal/contributed-migrations.ts")
       orderGeneratedMigrations(migrationsDir, foldersBefore)
@@ -743,11 +742,24 @@ async function runDrizzleKit(
       if (snapshot !== 0) return snapshot
     }
     if (feature === "generate" && migrationsDir && run.database) {
-      await addContributedMigrations(config, run.database, migrationsDir, context, foldersBefore)
-      if (run.database.dialect === "sqlite" && run.database.cloudflare) {
-        const { recordD1MigrationNames } = await import("./internal/d1-migrations.ts")
-        recordD1MigrationNames(migrationsDir)
+      generated.push({ database: run.database, migrationsDir, foldersBefore })
+      if (config && !args.includes("--custom")) {
+        const folder = (await listMigrationFolders(migrationsDir)).find(name => !foldersBefore.includes(name))
+        if (!folder) continue
+        const dir = join(migrationsDir, folder)
+        pendingFolders.push(dir)
+        if (!await checkNewTableForeignKeys(config, run.database, context, { alias: getAlias?.(), bin: drizzleKitBin, dir, migrationsDir })) {
+          for (const path of pendingFolders) await rm(path, { recursive: true })
+          return 1
+        }
       }
+    }
+  }
+  for (const { database, migrationsDir, foldersBefore } of generated) {
+    await addContributedMigrations(config, database, migrationsDir, context, foldersBefore)
+    if (database.dialect === "sqlite" && database.cloudflare) {
+      const { recordD1MigrationNames } = await import("./internal/d1-migrations.ts")
+      recordD1MigrationNames(migrationsDir)
     }
   }
   return 0
@@ -757,11 +769,8 @@ async function checkNewTableForeignKeys(
   config: ResolvedDBViteConfig,
   database: ResolvedDrizzleDatabaseConfig,
   context: ViteHubCliContext,
-  { alias, bin, foldersBefore, migrationsDir }: { alias?: Record<string, string>, bin: string, foldersBefore: readonly string[], migrationsDir: string },
+  { alias, bin, dir, migrationsDir }: { alias?: Record<string, string>, bin: string, dir: string, migrationsDir: string },
 ): Promise<boolean> {
-  const folder = (await listMigrationFolders(migrationsDir)).find(name => !foldersBefore.includes(name))
-  if (!folder) return true
-  const dir = join(migrationsDir, folder)
   const { tablesCreatedBySql } = await import("./internal/migration-sql.ts")
   const newTables = tablesCreatedBySql(await readFile(join(dir, "migration.sql"), "utf8"), database.dialect)
   if (!newTables.length) return true
@@ -773,7 +782,6 @@ async function checkNewTableForeignKeys(
     schemaFiles: config.definitions.filter(definition => definition.name === database.name).flatMap(definition => definition.schemaSources.map(source => source.handler)),
   })
   if (!missing.length) return true
-  await rm(dir, { recursive: true })
   writeDiagnostic(context, databaseErrorDiagnostics.DATABASE_GENERATE_FOREIGN_KEY_MISSING({
     columns: missing.map(({ column, file, line, table, target }) => `${relative(config.rootDir, file)}:${line} ${table}.${column}, which looks like a link to ${target}`),
     database: database.name,

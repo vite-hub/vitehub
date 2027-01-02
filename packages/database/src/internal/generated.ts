@@ -12,6 +12,7 @@ import { localPgliteDir } from "../runtime/local-path.ts"
 import { postgresEnvNames } from "../runtime/postgres-env.ts"
 import { describeDatabaseContribution } from "../contributions.ts"
 import { databaseErrorDiagnostics } from "../error-diagnostics.ts"
+import { hostAliases } from "./source-dependencies.ts"
 import { renderManyDatabasesDrizzleConfig } from "./drizzle-config.injected.ts"
 import { assertDistinctLoadedSchemas, loadContributedDatabaseSchema, loadDefinitionSchemas, mergeLoadedSchemas } from "./schema-tables.ts"
 
@@ -174,10 +175,6 @@ function renderDbCredentials(database: ResolvedDrizzleDatabaseConfig) {
   }
 
   return []
-}
-
-function hostAliases(alias: Record<string, string> | undefined): [string, string][] {
-  return Object.entries(alias ?? {}).filter(([, target]) => isAbsolute(target)).map(([name, target]) => [name.replace(/\/+$/, ""), target])
 }
 
 function renderJitiAlias(alias: Record<string, string> | undefined) {

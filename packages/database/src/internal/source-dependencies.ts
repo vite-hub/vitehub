@@ -2,6 +2,12 @@ import { statSync } from "node:fs"
 import { isBuiltin } from "node:module"
 import { dirname, extname, resolve } from "node:path"
 
+import { isAbsolute } from "pathe"
+
+export function hostAliases(alias: Record<string, string> | undefined): [string, string][] {
+  return Object.entries(alias ?? {}).filter(([, target]) => isAbsolute(target)).map(([name, target]) => [name.replace(/\/+$/, ""), target])
+}
+
 const extensions = ["", ".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs"]
 
 const isFile = (path: string) => statSync(path, { throwIfNoEntry: false })?.isFile() === true

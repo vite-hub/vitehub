@@ -11,7 +11,7 @@ import { createRequire } from "node:module"
 import { isAbsolute, normalize, resolve } from "pathe"
 
 import { argumentExpression, objectProperties, scanSourceFile, staticString, walk } from "@vite-hub/internal/build/scan-module"
-import { resolveSourceImport } from "./source-dependencies.ts"
+import { hostAliases, resolveSourceImport } from "./source-dependencies.ts"
 
 import type { Argument, Expression, ObjectExpression, ScannedModule } from "@vite-hub/internal/build/scan-module"
 import type { SnapshotEntity } from "./owned-tables.ts"
@@ -57,7 +57,7 @@ function collectModules(file: string, alias: Record<string, string>, modules: Ma
     if (statement.type !== "ImportDeclaration" && statement.type !== "ExportNamedDeclaration" && statement.type !== "ExportAllDeclaration") continue
     const specifier = statement.source?.value
     if (!specifier) continue
-    const prefix = Object.keys(alias).find(name => specifier.startsWith(name.endsWith("/") ? name : `${name}/`))
+    const prefix = Object.keys(alias).find(name => specifier === name || specifier.startsWith(`${name}/`))
     const path = prefix ? alias[prefix] + specifier.slice(prefix.length) : specifier
     if (!path.startsWith(".") && !isAbsolute(path)) continue
     const imported = resolveSourceImport(path, file, createRequire(file))
@@ -79,21 +79,23 @@ function columnName(value: Expression | undefined): string | undefined {
 
 function readSchemaColumns(modules: Iterable<ScannedModule>): Map<string, SchemaColumn> {
   const columns = new Map<string, SchemaColumn>()
-  for (const { file, program, source } of modules) {
+  for (const { comments, file, program, source } of modules) {
     walk(program, (node) => {
       if (node.type !== "CallExpression") return
       const table = staticString(argumentExpression(node.arguments[0]))
       const object = table === undefined ? undefined : columnsObject(node.arguments[1])
       if (!object) return
       let previousEnd = object.start
-      for (const property of objectProperties(object)) {
+      const properties = objectProperties(object)
+      for (const [index, property] of properties.entries()) {
         const { end, start } = property.node
-        const between = source.slice(previousEnd, start)
-        const lineEnd = source.indexOf("\n", end)
-        const text = between.slice(Math.max(between.indexOf("\n"), 0)) + source.slice(start, lineEnd < 0 ? undefined : lineEnd)
+        const next = properties[index + 1]?.node.start ?? object.end
+        const explained = comments.some(comment => comment.start >= previousEnd && comment.end <= next
+          && (comment.start >= start ? !source.slice(end, comment.start).includes("\n") : index === 0 || source.slice(previousEnd, comment.start).includes("\n"))
+          && reason.test(source.slice(comment.start, comment.end)))
         previousEnd = end
         const name = columnName(property.value) ?? property.key
-        if (name) columns.set(JSON.stringify([table, nameKey(name)]), { explained: reason.test(text), file, line: source.slice(0, start).split("\n").length })
+        if (name) columns.set(JSON.stringify([table, nameKey(name)]), { explained, file, line: source.slice(0, start).split("\n").length })
       }
     })
   }
@@ -118,7 +120,8 @@ export function findMissingForeignKeys({ alias = {}, ddl, newTables, schemaFiles
   })
   if (!links.length) return []
   const modules = new Map<string, ScannedModule>()
-  for (const file of schemaFiles) collectModules(normalize(resolve(file)), alias, modules)
+  const aliases = Object.fromEntries(hostAliases(alias))
+  for (const file of schemaFiles) collectModules(normalize(resolve(file)), aliases, modules)
   const columns = readSchemaColumns(modules.values())
   return links.flatMap((link) => {
     const column = columns.get(JSON.stringify([link.table, nameKey(link.column)]))
