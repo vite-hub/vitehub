@@ -19,7 +19,7 @@ const spawnQuietly = (command: string, args: string[], options: { cwd?: string, 
     spawn(command, args, { cwd: options.cwd, env: options.env, stdio: "ignore" }).on("error", reject).on("close", exitCode => resolve({ exitCode }))
   })
 
-async function createProject(dialect: DatabaseDialect, { alias, tables }: { alias?: Record<string, string>, tables?: CollectedDatabaseContribution[] } = {}) {
+async function createProject(dialect: DatabaseDialect, { alias, beforeSpawn, tables }: { beforeSpawn?: () => Promise<void>, alias?: Record<string, string>, tables?: CollectedDatabaseContribution[] } = {}) {
   const rootDir = await tempDir(".missing-foreign-keys-", testDir)
   const table = dialect === "sqlite" ? "sqliteTable" : "pgTable"
   const head = `import { ${table} as table, text, primaryKey } from 'drizzle-orm/${dialect === "sqlite" ? "sqlite" : "pg"}-core'`
@@ -41,7 +41,11 @@ async function createProject(dialect: DatabaseDialect, { alias, tables }: { alia
       await writeGeneratedDatabaseArtifacts(config, { alias })
       const stderr = { write: vi.fn() }
       const command = createDbCliContributor(undefined, () => config, () => alias)!.namespaces[0]!.features.find(feature => feature.name === "generate")!
-      const exitCode = await command.run(args, { env: process.env, rootDir, spawn: spawnQuietly, stderr, stdout: { write: vi.fn() } } as never)
+      const spawn = async (...params: Parameters<typeof spawnQuietly>) => {
+        await beforeSpawn?.()
+        return spawnQuietly(...params)
+      }
+      const exitCode = await command.run(args, { env: process.env, rootDir, spawn, stderr, stdout: { write: vi.fn() } } as never)
       return { exitCode, stderr: stderr.write.mock.calls.join("") }
     },
   }
@@ -84,6 +88,17 @@ describe("links without a foreign key in new tables", { timeout: 60_000 }, () =>
     expect((await project.generate()).stderr).toContain("index.ts:5 feedback.customer_id")
     await define(" // No foreign key: keep feedback after customer deletion")
     expect((await project.generate()).exitCode).toBe(0)
+  })
+
+  it("resolves constants declared between the factory and its call", async () => {
+    const project = await createProject("sqlite")
+    await project.define([
+      customers,
+      "function makeFeedback() { return table('feedback', columns) }",
+      "const columns = { customerId: text('customer_id') }",
+      "const feedback = makeFeedback()",
+    ], "customers, feedback")
+    expect((await project.generate()).stderr).toContain("index.ts:5 feedback.customer_id")
   })
 
   it("uses the columns in the schema factory when they shadow a module constant", async () => {
@@ -186,6 +201,20 @@ describe("links without a foreign key in new tables", { timeout: 60_000 }, () =>
     const result = await project.generate()
     expect(result.stderr).toContain("schema.ts:5 notes.customer_id")
     expect(result.stderr).not.toContain("notes.order_id")
+  })
+
+  it("leaves a concurrent migration alone when generation writes nothing", async () => {
+    let concurrent = ""
+    const project = await createProject("sqlite", { beforeSpawn: async () => {
+      if (!concurrent) return
+      await writeProjectFile(join(concurrent, "migration.sql"), "CREATE TABLE other (id TEXT);")
+      await writeProjectFile(join(concurrent, "snapshot.json"), "{}")
+    } })
+    await project.define([customers], "customers")
+    expect((await project.generate()).exitCode).toBe(0)
+    concurrent = join(project.migrations, "20990101000000_other")
+    expect((await project.generate()).exitCode).toBe(0)
+    expect(await readFile(join(concurrent, "snapshot.json"), "utf8")).toBe("{}")
   })
 
   it("removes new migrations from earlier databases when a later link fails", async () => {

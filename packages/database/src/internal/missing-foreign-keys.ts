@@ -94,12 +94,16 @@ function readSchemaColumns(modules: Iterable<ScannedModule>): Map<string, Schema
       const inherited = parent && scopes.get(parent)
       const constants = !inherited || node.type === "BlockStatement" ? new Map(inherited) : inherited
       scopes.set(node, constants)
-      if (node.type === "VariableDeclaration") {
-        for (const { id, init } of node.declarations) {
-          if (id.type !== "Identifier") continue
-          const value = node.kind === "const" ? localValue(init ?? undefined, constants) : undefined
-          if (value) constants.set(id.name, value)
-          else constants.delete(id.name)
+      if (node.type === "Program" || node.type === "BlockStatement") {
+        for (const statement of node.body) {
+          const declaration = statement.type === "ExportNamedDeclaration" ? statement.declaration : statement
+          if (declaration?.type !== "VariableDeclaration") continue
+          for (const { id, init } of declaration.declarations) {
+            if (id.type !== "Identifier") continue
+            const value = declaration.kind === "const" ? localValue(init ?? undefined, constants) : undefined
+            if (value) constants.set(id.name, value)
+            else constants.delete(id.name)
+          }
         }
       }
       if (node.type !== "CallExpression") return

@@ -681,7 +681,8 @@ async function runDrizzleKit(
     if (dropped !== 0) return dropped
   }
   const generated: { database: ResolvedDrizzleDatabaseConfig, migrationsDir: string, foldersBefore: string[] }[] = []
-  const pendingFolders: string[] = []
+  const stagingDirs: string[] = []
+  const pendingFolders: { source: string, destination: string }[] = []
   try {
     let postgresMigrated = false
     for (const run of runs) {
@@ -713,7 +714,7 @@ async function runDrizzleKit(
         if (result === 0) continue
         if (result !== undefined) return result
       }
-      const migrationsDir = run.database?.migrationsDir ? resolve(projectRoot, run.database.migrationsDir) : undefined
+      let migrationsDir = run.database?.migrationsDir ? resolve(projectRoot, run.database.migrationsDir) : undefined
       if (feature === "generate" && migrationsDir && run.database?.dialect === "sqlite" && await hasUnrecordedUniques(migrationsDir)) {
         await recordConvertedUniques(context, { bin: drizzleKitBin, configFile: resolve(projectRoot, configFile), database: run.database.name, migrationsDir, projectRoot })
       }
@@ -722,8 +723,19 @@ async function runDrizzleKit(
         if (!args.includes("--custom") && tables.length && !await checkPostgresContributedTableBaseline(context, drizzleKitBin, run.database.name, migrationsDir, tables)) return 1
         await markConvertedCasedUniques(context, run.database.name, migrationsDir)
       }
-      const foldersBefore = feature === "generate" && migrationsDir ? await listMigrationFolders(migrationsDir) : []
+      const destination = migrationsDir
       const kit = { bin: drizzleKitBin, configFile: toConfigPath(projectRoot, configFile), database: run.database?.name ?? "default", projectRoot }
+      if (feature === "generate" && destination && config && !args.includes("--custom")) {
+        const parent = resolve(projectRoot, ".vitehub/database")
+        await mkdir(parent, { recursive: true })
+        const stage = await mkdtemp(join(parent, "generate-"))
+        stagingDirs.push(stage)
+        migrationsDir = join(stage, "migrations")
+        if (existsSync(destination)) await cp(destination, migrationsDir, { recursive: true })
+        kit.configFile = join(stage, "drizzle.config.ts")
+        await writeFile(kit.configFile, generationConfig(resolve(projectRoot, configFile), migrationsDir))
+      }
+      const foldersBefore = feature === "generate" && migrationsDir ? await listMigrationFolders(migrationsDir) : []
       const protectedResult = feature === "generate" && migrationsDir && !args.includes("--custom")
         ? await generateWithKeptTables(args, context, { ...kit, migrationsDir })
         : undefined
@@ -742,8 +754,8 @@ async function runDrizzleKit(
         const snapshot = await writeSchemaSnapshot(context, { bin: drizzleKitBin, configFile: resolve(projectRoot, configFile), folder, migrationsDir, projectRoot })
         if (snapshot !== 0) return snapshot
       }
-      if (feature === "generate" && migrationsDir && run.database) {
-        generated.push({ database: run.database, migrationsDir, foldersBefore })
+      if (feature === "generate" && migrationsDir && destination && run.database) {
+        generated.push({ database: run.database, migrationsDir: destination, foldersBefore })
         if (config && !args.includes("--custom")) {
           const candidates = (await listMigrationFolders(migrationsDir)).filter(name => !foldersBefore.includes(name)
             && existsSync(join(migrationsDir, name, "migration.sql")) && existsSync(join(migrationsDir, name, "snapshot.json")))
@@ -754,15 +766,19 @@ async function runDrizzleKit(
           const [folder] = candidates
           if (!folder) continue
           const dir = join(migrationsDir, folder)
-          pendingFolders.push(dir)
+          pendingFolders.push({ source: dir, destination: join(destination, folder) })
           if (!await checkNewTableForeignKeys(config, run.database, context, { alias: getAlias?.(), bin: drizzleKitBin, dir, migrationsDir })) return 1
         }
       }
     }
-    pendingFolders.length = 0
+    for (const { source, destination } of pendingFolders) {
+      await mkdir(dirname(destination), { recursive: true })
+      await mkdir(destination)
+      await cp(source, destination, { recursive: true, force: false, errorOnExist: true })
+    }
   }
   finally {
-    for (const path of pendingFolders) await rm(path, { recursive: true })
+    for (const path of stagingDirs) await rm(path, { recursive: true, force: true })
   }
   for (const { database, migrationsDir, foldersBefore } of generated) {
     await addContributedMigrations(config, database, migrationsDir, context, foldersBefore)
@@ -1273,6 +1289,10 @@ async function checkPostgresContributedTableBaseline(context: ViteHubCliContext,
   return false
 }
 
+function generationConfig(configFile: string, out: string): string {
+  return `import config from ${JSON.stringify(configFile)}\n\nexport default { ...config, out: ${JSON.stringify(out)} }\n`
+}
+
 async function generateWithKeptTables(
   args: string[],
   context: ViteHubCliContext,
@@ -1290,9 +1310,8 @@ async function generateWithKeptTables(
     const historyDir = join(dir, "history")
     const diffDir = join(dir, "diff")
     const config = join(dir, "drizzle.config.ts")
-    const configSource = (out: string) => `import config from ${JSON.stringify(resolve(projectRoot, configFile))}\n\nexport default { ...config, out: ${JSON.stringify(out)} }\n`
     await cp(migrationsDir, historyDir, { recursive: true })
-    await writeFile(config, configSource(historyDir))
+    await writeFile(config, generationConfig(resolve(projectRoot, configFile), historyDir))
     const result = await context.spawn(process.execPath, [bin, "generate", "--config", config, "--custom", "--name", "vitehub_predecessor"], {
       cwd: projectRoot,
       env: withDrizzleKitErrorExit(context.env ?? process.env),
@@ -1315,7 +1334,7 @@ async function generateWithKeptTables(
     const baseline = postgres ? { ...root, type: "base", footprints: [] } : { ...root, renames: [] }
     await mkdir(join(diffDir, latest), { recursive: true })
     await writeFile(join(diffDir, latest, "snapshot.json"), JSON.stringify(baseline, null, 2))
-    await writeFile(config, configSource(diffDir))
+    await writeFile(config, generationConfig(resolve(projectRoot, configFile), diffDir))
     const exit = await runDrizzleKitWithConfig("generate", args, context, { bin, configFile: config, database, projectRoot })
     if (exit !== 0) return exit
     for (const folder of (await listMigrationFolders(diffDir)).filter(folder => folder !== latest)) {
