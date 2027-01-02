@@ -73,7 +73,7 @@ export function mergeDurableSteerInput(entry: DurableSteerQueueMessage | undefin
     consumedById.set(message.id, consumed + 1)
     if (hasPendingChatAttachment(message)) return message
     if ((pendingIds.has(message.id) || retained.has(message)) && message.parts.some(isAttachmentPart)) {
-      return { ...message, parts: message.parts.map(part => isAttachmentPart(part) ? { ...part, pendingChatAttachment: true } : part) }
+      return { ...message, metadata: { ...message.metadata, pendingChatAttachment: true } }
     }
     return currentById.get(message.id)?.[consumed] ?? message
   })

@@ -14561,7 +14561,8 @@ describe("server helpers", () => {
       const merged = mergeDurableSteerInput({ capabilities: {}, input: payload.input }, {
         messages: [{ id: "91320", parts: [], role: "user" }, { id: "91321", parts: [], role: "user" }],
       })
-      expect(merged.messages?.[0]?.parts).toContainEqual(expect.objectContaining({ data: expect.stringContaining("base64,"), pendingChatAttachment: true }))
+      expect(merged.messages?.[0]?.metadata?.pendingChatAttachment).toBe(true)
+      expect(merged.messages?.[0]?.parts).toContainEqual(expect.objectContaining({ data: expect.stringContaining("base64,") }))
       await turns.run(payload, "earlier-version")
       expect(turns.seen[0]!["91320/attachment-1"]!.equals(photo(91_320))).toBe(true)
       expect(turns.download).not.toHaveBeenCalled()

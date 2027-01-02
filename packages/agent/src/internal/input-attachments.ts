@@ -68,7 +68,7 @@ export function chatOmittedAttachments(data: unknown): ChatOmittedAttachment[] {
 }
 
 export function hasPendingChatAttachment(message: Message): boolean {
-  return message.parts.some(part => "pendingChatAttachment" in part && part.pendingChatAttachment === true)
+  return message.metadata?.pendingChatAttachment === true
 }
 
 export function retainedUserMessages(messages: Message[], messageId?: string): Message[] {
