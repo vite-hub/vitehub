@@ -293,6 +293,16 @@ describe("authDatabase() on a Database with Better Auth tables", () => {
     expect(names(schema.organization)).toEqual(["organization_slug_unique"])
   })
 
+  it("preserves unique expressions with distinct SQL literals", () => {
+    const indexes = ["A", "a"].map((letter, index) => ({
+      name: `prefix_${index}`,
+      unique: true,
+      columns: [{ expression: `CASE WHEN substr(name, 1, 1) = '${letter}' THEN name END` }],
+    }))
+    const schema = createAuthSqliteSchema({}, { organization: { columns: {}, uniques: [], foreignKeys: [], indexes } })
+    expect(getTableConfig(schema.organization).indexes.map(index => index.config.name)).toEqual(expect.arrayContaining(["prefix_0", "prefix_1"]))
+  })
+
   it("reads nothing from a folder without a SQLite snapshot", () => {
     expect(readAuthExistingSnapshot(join(import.meta.dirname, "no-such-migrations"), tableNames)).toBeUndefined()
   })

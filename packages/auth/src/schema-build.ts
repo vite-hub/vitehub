@@ -140,7 +140,7 @@ export function buildTables<TColumn, TTable, TExtra>(dialect: Dialect<TColumn, T
     const indexSqlColumns = (entry: { columns: readonly AuthTableIndexColumn[] }) => entry.columns.map(column => typeof column === "string" ? authSqlName(column) : column)
     const constraints = (current?.uniques ?? []).map(entry => entry.columns)
     const neededIndexes = indexed.filter((entry, position) => {
-      if (entry.where !== undefined) return true
+      if (entry.where !== undefined || entry.columns.some(column => typeof column !== "string")) return true
       const columns = indexSqlColumns(entry)
       const uniques = indexed.slice(0, entry.unique ? position : undefined).filter(other => other.unique && other.where === undefined).map(indexSqlColumns)
       return ![...constraints, ...uniques].some(unique => sameIndexColumns(entry.unique ? unique : unique.slice(0, columns.length), columns))
