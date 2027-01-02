@@ -12,12 +12,12 @@ import { discoverAgentDefinitions, discoverAllAgentDefinitions } from "./discove
 import type { DiscoveredAgentDefinition } from "./types.ts"
 
 /** Check direct imports even when a Schedule runs without the Agent plugin. */
-export function assertRunnerAgentImport(file: string, root: string, serverDirs = [join(root, "server")]): void {
+export function assertRunnerAgentImport(file: string, root: string, serverDirs: string[] = [join(root, "server")]): void {
   const definition = agentDefinitionForTransform(file, root, serverDirs)
   if (definition?.runner) throw agentDiagnostics.AGENT_RUNNER_MISMATCH({ file, runner: undefined })
 }
 
-export function agentDefinitionForTransform(file: string, root: string, serverDirs: string[]) {
+export function agentDefinitionForTransform(file: string, root: string, serverDirs: string[]): DiscoveredAgentDefinition | undefined {
   const matches = (definition: DiscoveredAgentDefinition) => definition.handler.replace(/\\/g, "/") === file
   const definition = discoverProjectAgentDefinitions(root, serverDirs).find(matches)
   const runner = resolveBuildRunner()
@@ -28,7 +28,7 @@ export function agentDefinitionForTransform(file: string, root: string, serverDi
   return definition
 }
 
-export function discoverProjectAgentDefinitions(root: string, serverDirs = [join(root, "server")]): DiscoveredAgentDefinition[] {
+export function discoverProjectAgentDefinitions(root: string, serverDirs: string[] = [join(root, "server")]): DiscoveredAgentDefinition[] {
   const definitions = [
     ...discoverAgentDefinitions({ mode: "vite-suffix", rootDir: root }),
     ...discoverAgentDefinitions({ mode: "server-agents", scanDirs: serverDirs }),
